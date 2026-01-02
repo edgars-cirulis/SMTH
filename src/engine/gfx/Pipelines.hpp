@@ -1,0 +1,66 @@
+#pragma once
+
+#include "Resources.hpp"
+
+#include <span>
+
+namespace Engine::Gfx {
+class VulkanContext;
+
+enum class Blend {
+    None,
+    Alpha,
+    Additive,
+};
+
+struct PipelineDesc {
+    const char* vertexShader;
+    const char* fragmentShader;
+    VkPipelineLayout layout;
+    std::span<const VkVertexInputBindingDescription> bindings;
+    std::span<const VkVertexInputAttributeDescription> attributes;
+    VkFormat colorFormat = VK_FORMAT_UNDEFINED;
+    VkFormat depthFormat = VK_FORMAT_UNDEFINED;
+    bool depthTest = false;
+    bool depthWrite = true;
+    bool depthBias = false;
+    Blend blend = Blend::None;
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    bool alphaToCoverage = false;
+    bool writeAlpha = true;
+    bool pixelatedTextures = false;
+};
+
+UniquePipeline createPipeline(const VulkanContext& context, const PipelineDesc& desc);
+UniquePipelineLayout createLayout(VkDevice device, std::span<const VkDescriptorSetLayout> sets, const VkPushConstantRange& push);
+
+struct PipelineLayouts {
+    UniquePipelineLayout sky;
+    UniquePipelineLayout voxel;
+    UniquePipelineLayout overlay;
+    UniquePipelineLayout outline;
+};
+
+PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout frameSet, VkDescriptorSetLayout atlasSet);
+
+struct Pipelines {
+    UniquePipeline sky;
+    UniquePipeline voxel;
+    UniquePipeline water;
+    UniquePipeline precipitation;
+    UniquePipeline shadow;
+    UniquePipeline overlay;
+    UniquePipeline outline;
+};
+
+struct PipelineTargets {
+    VkFormat sceneFormat = VK_FORMAT_UNDEFINED;
+    VkSampleCountFlagBits sceneSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkFormat outputFormat = VK_FORMAT_UNDEFINED;
+};
+
+Pipelines createPipelines(const VulkanContext& context,
+                          const PipelineLayouts& layouts,
+                          const PipelineTargets& targets,
+                          bool pixelatedTextures);
+}

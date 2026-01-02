@@ -1,0 +1,93 @@
+#pragma once
+
+#include "VoxelChunk.hpp"
+
+#include <array>
+#include <optional>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace Engine::Voxel {
+inline constexpr int ChunkSnapshotSize = ChunkSize + 2;
+
+inline constexpr std::uint8_t kUnknownLight = 0xFF;
+
+struct VoxelChunkSnapshot {
+    Int3 coordinate{};
+    std::uint64_t revisionToken = 0;
+    bool hasCenterChunk = false;
+    std::array<BlockId, ChunkSnapshotSize * ChunkSnapshotSize * ChunkSnapshotSize> blocks{};
+    std::array<std::uint8_t, ChunkSnapshotSize * ChunkSnapshotSize * ChunkSnapshotSize> light{};
+    std::uint8_t unloadedSides = 0;
+
+    static constexpr std::size_t index(int x, int y, int z) noexcept
+    {
+        return static_cast<std::size_t>((x + 1) + ChunkSnapshotSize * ((z + 1) + ChunkSnapshotSize * (y + 1)));
+    }
+    BlockId get(int x, int y, int z) const noexcept { return blocks[index(x, y, z)]; }
+    std::uint8_t lightAt(int x, int y, int z) const noexcept { return light[index(x, y, z)]; }
+    bool sideUnloaded(int axis, int sign) const noexcept
+    {
+        return axis != 1 && (unloadedSides & (1u << (axis == 0 ? 0 : 2) << (sign > 0 ? 1 : 0))) != 0;
+    }
+};
+
+class VoxelWorld {
+   public:
+    VoxelChunk& ensureChunk(Int3 coord);
+    bool insertChunk(Int3 coord, VoxelChunk chunk);
+    std::optional<VoxelChunk> extractChunk(Int3 coord);
+    VoxelChunk* findChunk(Int3 coord) noexcept;
+    const VoxelChunk* findChunk(Int3 coord) const noexcept;
+
+    template <class Visit>
+    void forEachDirtyChunk(Visit&& visit)
+    {
+        for (auto it = meshCandidates.begin(); it != meshCandidates.end();) {
+            const auto found = chunks.find(*it);
+            if (found == chunks.end() || !found->second.dirtyMesh()) {
+                it = meshCandidates.erase(it);
+                continue;
+            }
+            visit(*it, found->second);
+            ++it;
+        }
+    }
+
+    VoxelChunkSnapshot snapshotChunk(Int3 coord) const;
+    std::uint64_t meshRevisionToken(Int3 coord) const noexcept;
+    bool markChunkMeshClean(Int3 coord, std::uint64_t revisionToken) noexcept;
+
+    BlockId getBlock(int x, int y, int z) const noexcept;
+    bool setBlock(int x, int y, int z, BlockId id);
+    std::uint8_t getLight(int x, int y, int z) const noexcept;
+    void markLightChanged(Int3 coord) noexcept;
+
+    std::size_t chunkCount() const noexcept { return chunks.size(); }
+    std::size_t blockCount() const noexcept;
+    void clear() noexcept
+    {
+        chunks.clear();
+        meshCandidates.clear();
+    }
+
+    const std::unordered_map<Int3, VoxelChunk, Int3Hash>& allChunks() const noexcept { return chunks; }
+    std::vector<Int3> chunkCoordinates() const;
+
+   private:
+    void markNeighboursDirty(Int3 coord) noexcept;
+
+    std::unordered_map<Int3, VoxelChunk, Int3Hash> chunks;
+    std::unordered_set<Int3, Int3Hash> meshCandidates;
+};
+
+constexpr bool chunkOrder(const Int3& a, const Int3& b) noexcept
+{
+    if (a.y != b.y)
+        return a.y < b.y;
+    if (a.z != b.z)
+        return a.z < b.z;
+    return a.x < b.x;
+}
+}

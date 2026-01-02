@@ -1,0 +1,67 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
+#include "engine/voxel/Blocks.hpp"
+#include "engine/voxel/GreedyMesher.hpp"
+#include "engine/voxel/VoxelWorld.hpp"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstddef>
+#include <iostream>
+
+using namespace Engine::Voxel;
+
+int main()
+{
+    VoxelWorld world;
+
+    world.setBlock(0, 0, 0, Blocks::Grass);
+    world.setBlock(0, 1, -1, Blocks::Stone);
+    world.setBlock(-1, 1, 0, Blocks::Stone);
+
+    const VoxelMeshData mesh = GreedyMesher::build(world, { 0, 0, 0 });
+    assert(!mesh.empty());
+
+    float minimumTopAo = 1.0f;
+    float maximumTopAo = 0.0f;
+    std::size_t targetTopVertices = 0;
+    for (const VoxelVertex& vertex : mesh.vertices) {
+        if (vertex.normal.y < 0.99f || std::abs(vertex.position.y - 1.0f) > 1.0e-4f)
+            continue;
+        if (vertex.position.x < -1.0e-4f || vertex.position.x > 1.0001f || vertex.position.z < -1.0e-4f || vertex.position.z > 1.0001f)
+            continue;
+        minimumTopAo = std::min(minimumTopAo, vertex.ambientOcclusion);
+        maximumTopAo = std::max(maximumTopAo, vertex.ambientOcclusion);
+        ++targetTopVertices;
+    }
+
+    assert(targetTopVertices == 4);
+    assert(minimumTopAo < 0.90f);
+    assert(maximumTopAo > 0.99f);
+    assert(maximumTopAo - minimumTopAo > 0.15f);
+
+    for (const VoxelVertex& vertex : mesh.vertices) {
+        assert(vertex.ambientOcclusion >= float(kAoLevels.back()) / 255.0f - 1.0e-4f);
+        assert(vertex.ambientOcclusion <= 1.0f);
+        const int quantizedByte = static_cast<int>(std::lround(vertex.ambientOcclusion * 255.0f));
+        assert(std::ranges::find(kAoLevels, quantizedByte) != kAoLevels.end());
+    }
+
+    for (std::size_t index = 0; index + 2 < mesh.indices.size(); index += 3) {
+        const VoxelVertex& a = mesh.vertices[mesh.indices[index + 0]];
+        const VoxelVertex& b = mesh.vertices[mesh.indices[index + 1]];
+        const VoxelVertex& c = mesh.vertices[mesh.indices[index + 2]];
+        const Float3 ab{ b.position.x - a.position.x, b.position.y - a.position.y, b.position.z - a.position.z };
+        const Float3 ac{ c.position.x - a.position.x, c.position.y - a.position.y, c.position.z - a.position.z };
+        const Float3 face{ ab.y * ac.z - ab.z * ac.y, ab.z * ac.x - ab.x * ac.z, ab.x * ac.y - ab.y * ac.x };
+        const float facing = face.x * a.normal.x + face.y * a.normal.y + face.z * a.normal.z;
+        assert(facing > 0.0f);
+    }
+
+    std::cout << "Voxel AO smoke passed: targetTopVertices=" << targetTopVertices << " minAO=" << minimumTopAo << " maxAO=" << maximumTopAo
+              << '\n';
+    return 0;
+}

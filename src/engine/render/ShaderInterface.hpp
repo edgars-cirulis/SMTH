@@ -1,0 +1,91 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <glm/glm.hpp>
+
+namespace Engine::Render {
+struct FrameUniforms {
+    glm::mat4 view{ 1.0f };
+    glm::mat4 proj{ 1.0f };
+    glm::mat4 cascadeViewProj[4]{ glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f) };
+    glm::vec4 cameraPosition{ 0.0f };
+    glm::vec4 sunDirection{ 0.0f };
+    glm::vec4 sunColor{ 1.0f };
+    glm::vec4 cascadeSplits{ 0.0f };
+    float cameraNear = 0.1f;
+    float cascadeBlendFraction = 0.0f;
+    float shadowDepthRange = 1.0f;
+    std::uint32_t debugView = 0;
+    glm::vec4 skyZenith{ 0.0f };
+    glm::vec4 skyHorizon{ 0.0f };
+    glm::vec4 fogColor{ 0.0f };
+    glm::vec4 fogRange{ 0.0f };
+    glm::vec4 ambientSky{ 0.0f };
+    glm::vec4 ambientGround{ 0.0f };
+    glm::vec4 worldOrigin{ 0.0f };
+    glm::vec4 weather{ 0.0f };
+    glm::vec4 weatherSky{ 0.0f };
+    glm::vec4 airLight{ 0.0f };
+    glm::vec4 airDirection{ 0.0f };
+};
+static_assert(offsetof(FrameUniforms, cascadeViewProj) == 128);
+static_assert(offsetof(FrameUniforms, cameraPosition) == 384);
+static_assert(offsetof(FrameUniforms, cascadeSplits) == 432);
+static_assert(offsetof(FrameUniforms, cameraNear) == 448);
+static_assert(offsetof(FrameUniforms, debugView) == 460);
+static_assert(offsetof(FrameUniforms, skyZenith) == 464);
+static_assert(sizeof(FrameUniforms) == 640);
+
+struct VoxelPush {
+    glm::mat4 shadowViewProj{ 1.0f };
+};
+static_assert(sizeof(VoxelPush) == 64);
+
+struct SkyPush {
+    glm::vec3 forward{};
+    float tanHalfFov = 0.0f;
+    glm::vec3 right{};
+    float aspect = 1.0f;
+    glm::vec3 up{};
+    float time = 0.0f;
+    glm::vec3 sunDirection{};
+    float padding = 0.0f;
+    glm::vec3 moonDirection{};
+    float starVisibility = 0.0f;
+    glm::vec3 zenith{};
+    float twilight = 0.0f;
+    glm::vec3 horizon{};
+    float dayAmount = 1.0f;
+    glm::vec3 underwaterColor{};
+    float underwater = 0.0f;
+};
+static_assert(sizeof(SkyPush) == 128);
+
+struct PostPush {
+    glm::vec2 texelSize{};
+    float bloomStrength = 0.0f;
+    float vignette = 0.0f;
+    std::uint32_t debugView = 0;
+    std::uint32_t manualSrgb = 0;
+    float time = 0.0f;
+    float threshold = 1.0f;
+    float knee = 0.5f;
+    std::uint32_t prefilter = 0;
+};
+static_assert(sizeof(PostPush) == 40);
+
+struct OutlinePush {
+    glm::mat4 viewProj{ 1.0f };
+    glm::vec4 block{ 0.0f };
+    glm::vec4 camera{ 0.0f };
+    glm::vec2 viewport{ 1.0f };
+    glm::vec2 unused{ 0.0f };
+};
+static_assert(sizeof(OutlinePush) == 112);
+inline constexpr std::uint32_t kOutlineVertexCount = 12 * 6;
+
+struct OverlayPush {
+    glm::vec2 viewportSize{};
+};
+}
