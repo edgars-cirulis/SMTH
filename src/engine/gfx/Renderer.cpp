@@ -15,6 +15,8 @@ struct CullPush {
     uint32_t drawCount = 0;
     uint32_t indexCount = 0;
 };
+
+constexpr uint32_t kMaxTransforms = 4096;
 }  // namespace
 
 #include <GLFW/glfw3.h>
@@ -891,7 +893,9 @@ uint32_t Renderer::recordGpuCulling(VulkanContext& vk, VkCommandBuffer cmd, cons
     for (const DrawItem& d : scene.draws) {
         if (d.meshId != 0)
             continue;
-        if (d.transformIndex >= scene.transforms.size())
+        // The per-frame transform SSBO is allocated for kMaxTransforms.
+        // Never allow either the GPU culler or gl_InstanceIndex to read past it.
+        if (d.transformIndex >= scene.transforms.size() || d.transformIndex >= kMaxTransforms)
             continue;
         outT[written++] = d.transformIndex;
     }
@@ -988,7 +992,6 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
     std::memcpy(frames[fi].cameraUboMapped, &camUbo, sizeof(camUbo));
     std::memcpy(frames[fi].lightUboMapped, &lightUbo, sizeof(lightUbo));
     std::memcpy(materialUboMapped, &matUbo, sizeof(matUbo));
-    constexpr uint32_t kMaxTransforms = 4096;
     const uint32_t transformCount = (uint32_t)std::min<size_t>(scene.transforms.size(), kMaxTransforms);
     if (transformCount > 0) {
         std::memcpy(frames[fi].transformSsboMapped, scene.transforms.data(), sizeof(glm::mat4) * transformCount);
@@ -1089,7 +1092,7 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
             for (const DrawItem& d : scene.draws) {
                 if (d.meshId != 0)
                     continue;
-                if (d.transformIndex >= scene.transforms.size())
+                if (d.transformIndex >= scene.transforms.size() || d.transformIndex >= kMaxTransforms)
                     continue;
 
                 glm::vec3 wmin{}, wmax{};

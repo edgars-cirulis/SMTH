@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.28)
 project("Counterforce: Global Conflict" LANGUAGES C CXX)
 
+# CMake's MSVC defaults add /W3. Replace it globally with /W4 rather than
+# adding /W4 per-target, which causes warning D9025 (/W3 overridden by /W4).
+if (MSVC)
+  string(REPLACE "/W3" "/W4" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+endif()
+
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -87,6 +93,7 @@ target_link_libraries(CSOS PRIVATE engine)
 if (WIN32)
   target_link_libraries(engine PRIVATE windowscodecs)
 endif()
+
 target_compile_definitions(engine PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_definitions(engine PRIVATE
   $<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:CFGC_DIAGNOSTICS=1>
@@ -95,36 +102,53 @@ target_compile_definitions(engine PRIVATE
 set_property(TARGET engine PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 set_property(TARGET CSOS PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
-target_compile_options(engine PRIVATE
-  /W4 /permissive- /EHsc
-  /Zc:__cplusplus /Zc:inline
+if (MSVC)
+  target_compile_options(engine PRIVATE
+    /permissive-
+    /EHsc
+    /Zc:__cplusplus
+    /Zc:inline
 
-  $<$<CONFIG:Debug>:/Od /Ob0 /Zi /RTC1 /Oy->
-  $<$<CONFIG:RelWithDebInfo>:/O2 /Ob2 /Zi /DNDEBUG>
-  $<$<CONFIG:Release>:/O2 /Ob2 /DNDEBUG>
+    "$<$<CONFIG:Debug>:/Od>"
+    "$<$<CONFIG:Debug>:/Ob0>"
+    "$<$<CONFIG:Debug>:/Zi>"
+    "$<$<CONFIG:Debug>:/RTC1>"
+    "$<$<CONFIG:Debug>:/Oy->"
 
-  $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/Gy /Gw>
-)
+    # RelWithDebInfo: omit /Ob2 so it does not override MSVC's /Ob1 default.
+    "$<$<CONFIG:RelWithDebInfo>:/O2>"
+    "$<$<CONFIG:RelWithDebInfo>:/Zi>"
+    "$<$<CONFIG:RelWithDebInfo>:/DNDEBUG>"
 
-target_link_options(engine PRIVATE
-  $<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:/DEBUG:FULL>
-  $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/OPT:REF /OPT:ICF /INCREMENTAL:NO>
-)
+    "$<$<CONFIG:Release>:/O2>"
+    "$<$<CONFIG:Release>:/DNDEBUG>"
+
+    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/Gy>"
+    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/Gw>"
+  )
+
+  target_link_options(engine PRIVATE
+    "$<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:/DEBUG:FULL>"
+    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/OPT:REF>"
+    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/OPT:ICF>"
+    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/INCREMENTAL:NO>"
+  )
+endif()
 
 option(LTO "Enable LTO in Release/RelWithDebInfo" ON)
 if (LTO AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   target_compile_options(engine PRIVATE
-    $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-flto>
+    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-flto>"
   )
   target_link_options(engine PRIVATE
-    $<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-flto>
+    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-flto>"
   )
 endif()
 
 option(ASAN "Enable AddressSanitizer in Debug (clang-cl)" OFF)
 if (ASAN AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  target_compile_options(engine PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
-  target_link_options(engine PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
+  target_compile_options(engine PRIVATE "$<$<CONFIG:Debug>:-fsanitize=address>")
+  target_link_options(engine PRIVATE "$<$<CONFIG:Debug>:-fsanitize=address>")
 endif()
 
 add_custom_command(TARGET CSOS POST_BUILD

@@ -4,6 +4,7 @@
 #include "engine/gfx/VulkanHelpers.hpp"
 
 #include <algorithm>
+#include <stdexcept>
 
 template <typename Vec>
 static void addUniqueImageAccess(Vec& v, uint32_t id, RenderGraph::ImageUse use, bool write)
@@ -106,6 +107,12 @@ VkCommandBuffer RenderGraph::begin(VulkanContext& vk)
     if (buffers.capacity() < 32)
         buffers.reserve(32);
 
+    if (!vk.dynamicRenderingEnabled()) {
+        throw std::runtime_error(
+            "RenderGraph requires Vulkan dynamic rendering. The legacy fixed-framebuffer path "
+            "cannot safely represent arbitrary graph attachments and inter-pass barriers.");
+    }
+
     cmdBuf = vk.beginFrame();
     if (!cmdBuf)
         return VK_NULL_HANDLE;
@@ -190,7 +197,7 @@ void RenderGraph::stagesAccessForImageUse(ImageUse use,
             break;
         case ImageUse::Sampled:
             stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-            access = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT;
+            access = VK_ACCESS_2_SHADER_READ_BIT;
             layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             aspect = VK_IMAGE_ASPECT_COLOR_BIT;
             break;
@@ -251,6 +258,8 @@ void RenderGraph::applyBarriers(VulkanContext& vk, VkCommandBuffer cmd, const Pa
         VkImageLayout desiredLayout{};
         VkImageAspectFlags aspect{};
         stagesAccessForImageUse(ia.use, ia.write, dstStage, dstAccess, desiredLayout, aspect);
+        if (ia.use == ImageUse::DepthAttachment && res.aspectMask != 0)
+            aspect = res.aspectMask;
 
         VkImageLayout oldLayout = curLayout;
 
@@ -348,87 +357,68 @@ void RenderGraph::execute(VulkanContext& vk)
 {
     if (!cmdBuf)
         return;
+    if (!vk.dynamicRenderingEnabled())
+        throw std::runtime_error("RenderGraph execution requires dynamic rendering");
 
-    const bool dyn = vk.dynamicRenderingEnabled();
+    for (const Pass& pass : passes) {
+        vk.cmdBeginLabel(cmdBuf, pass.name.c_str());
+        // Resource transitions are always recorded outside rendering scopes.
+        applyBarriers(vk, cmdBuf, pass);
 
-    bool legacyRenderPassOpen = false;
-    for (size_t i = 0; i < passes.size(); ++i) {
-        const Pass& p = passes[i];
-
-        vk.cmdBeginLabel(cmdBuf, p.name.c_str());
-
-        applyBarriers(vk, cmdBuf, p);
-
-        if (p.type == PassType::Graphics) {
-            if (dyn) {
-                scratchColorAtts.clear();
-                scratchColorAtts.reserve(p.colorAttachments.size());
-
-                for (size_t ci = 0; ci < p.colorAttachments.size(); ++ci) {
-                    const uint32_t imgId = p.colorAttachments[ci];
-                    const auto& img = images[imgId];
-
-                    VkRenderingAttachmentInfoKHR a{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR };
-                    a.imageView = img.view;
-                    a.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-                    a.loadOp = p.colorLoad[ci];
-                    a.storeOp = p.colorStore[ci];
-                    if (p.colorHasClear[ci]) {
-                        a.clearValue = p.colorClear[ci];
-                    } else if (a.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) {
-                        a.clearValue = defaultColorClear();
-                    }
-                    scratchColorAtts.push_back(a);
-                }
-
-                VkRenderingAttachmentInfoKHR depthAtt{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR };
-                const VkRenderingAttachmentInfoKHR* depthPtr = nullptr;
-                if (p.hasDepth) {
-                    const auto& img = images[p.depthAttachment];
-                    depthAtt.imageView = img.view;
-                    depthAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-                    depthAtt.loadOp = p.depthLoad;
-                    depthAtt.storeOp = p.depthStore;
-                    if (p.depthHasClear) {
-                        depthAtt.clearValue = p.depthClear;
-                    } else if (depthAtt.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) {
-                        depthAtt.clearValue = defaultDepthClear();
-                    }
-                    depthPtr = &depthAtt;
-                }
-
-                VkRenderingInfoKHR ri{ VK_STRUCTURE_TYPE_RENDERING_INFO_KHR };
-                ri.renderArea = VkRect2D{ { 0, 0 }, vk.swapchainExtent() };
-                ri.layerCount = 1;
-                ri.colorAttachmentCount = (uint32_t)scratchColorAtts.size();
-                ri.pColorAttachments = scratchColorAtts.empty() ? nullptr : scratchColorAtts.data();
-                ri.pDepthAttachment = depthPtr;
-
-                vk.beginRendering(cmdBuf, ri);
-                if (p.exec)
-                    p.exec(cmdBuf);
-                vk.endRendering(cmdBuf);
-                vk.cmdEndLabel(cmdBuf);
-            } else {
-                if (!legacyRenderPassOpen) {
-                    vk.beginMainPass(cmdBuf);
-                    legacyRenderPassOpen = true;
-                }
-                if (p.exec)
-                    p.exec(cmdBuf);
-
-                const bool nextIsGraphics = (i + 1 < passes.size()) && (passes[i + 1].type == PassType::Graphics);
-                if (!nextIsGraphics) {
-                    vk.endMainPass(cmdBuf);
-                    legacyRenderPassOpen = false;
-                }
-                vk.cmdEndLabel(cmdBuf);
+        if (pass.type == PassType::Graphics) {
+            scratchColorAtts.clear();
+            scratchColorAtts.reserve(pass.colorAttachments.size());
+            for (size_t ci = 0; ci < pass.colorAttachments.size(); ++ci) {
+                const uint32_t id = pass.colorAttachments[ci];
+                if (id >= images.size())
+                    throw std::runtime_error("Invalid RenderGraph color attachment handle");
+                const ImageResource& image = images[id];
+                VkRenderingAttachmentInfoKHR attachment{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR };
+                attachment.imageView = image.view;
+                attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                attachment.loadOp = pass.colorLoad[ci];
+                attachment.storeOp = pass.colorStore[ci];
+                if (pass.colorHasClear[ci])
+                    attachment.clearValue = pass.colorClear[ci];
+                else if (attachment.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR)
+                    attachment.clearValue = defaultColorClear();
+                scratchColorAtts.push_back(attachment);
             }
-        } else {
-            if (p.exec)
-                p.exec(cmdBuf);
-            vk.cmdEndLabel(cmdBuf);
+
+            VkRenderingAttachmentInfoKHR depthAttachment{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR };
+            const VkRenderingAttachmentInfoKHR* depthPtr = nullptr;
+            if (pass.hasDepth) {
+                if (pass.depthAttachment >= images.size())
+                    throw std::runtime_error("Invalid RenderGraph depth attachment handle");
+                const ImageResource& image = images[pass.depthAttachment];
+                depthAttachment.imageView = image.view;
+                depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                depthAttachment.loadOp = pass.depthLoad;
+                depthAttachment.storeOp = pass.depthStore;
+                if (pass.depthHasClear)
+                    depthAttachment.clearValue = pass.depthClear;
+                else if (depthAttachment.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR)
+                    depthAttachment.clearValue = defaultDepthClear();
+                depthPtr = &depthAttachment;
+            }
+
+            VkRenderingInfoKHR info{ VK_STRUCTURE_TYPE_RENDERING_INFO_KHR };
+            info.renderArea = { { 0, 0 }, vk.swapchainExtent() };
+            info.layerCount = 1;
+            info.colorAttachmentCount = static_cast<uint32_t>(scratchColorAtts.size());
+            info.pColorAttachments = scratchColorAtts.empty() ? nullptr : scratchColorAtts.data();
+            info.pDepthAttachment = depthPtr;
+            if (pass.hasDepth && (images[pass.depthAttachment].aspectMask & VK_IMAGE_ASPECT_STENCIL_BIT))
+                info.pStencilAttachment = depthPtr;
+
+            vk.beginRendering(cmdBuf, info);
+            if (pass.exec)
+                pass.exec(cmdBuf);
+            vk.endRendering(cmdBuf);
+        } else if (pass.exec) {
+            pass.exec(cmdBuf);
         }
+        vk.cmdEndLabel(cmdBuf);
     }
 }
 
@@ -520,6 +510,8 @@ RenderGraph::ImageHandle RenderGraph::importDepth(VulkanContext& vk)
     r.lastStage = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
     r.lastAccess = 0;
     r.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    if (r.format == VK_FORMAT_D32_SFLOAT_S8_UINT || r.format == VK_FORMAT_D24_UNORM_S8_UINT)
+        r.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
 
     const uint32_t id = (uint32_t)images.size();
     images.push_back(r);

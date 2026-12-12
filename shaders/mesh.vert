@@ -20,10 +20,17 @@ void main() {
     vec4 posW4 = model * vec4(inPos, 1.0);
     vPosW = posW4.xyz;
 
-    mat3 nrmMat = mat3(transpose(inverse(model)));
-    vNrm = normalize(nrmMat * inNrm);
+    mat3 model3 = mat3(model);
+    mat3 normalMatrix = transpose(inverse(model3));
 
+    vec3 worldNormal = normalize(normalMatrix * inNrm);
+    vec3 worldTangent = normalize(model3 * inTangent.xyz);
+    worldTangent = normalize(worldTangent - worldNormal * dot(worldNormal, worldTangent));
+
+    vNrm = worldNormal;
     vUv = inUv;
-    vTangent = inTangent;
+    // Keep the tangent basis in world space, matching vNrm and vPosW.
+    // A mirrored model transform flips tangent-space handedness.
+    vTangent = vec4(worldTangent, inTangent.w * sign(determinant(model3)));
     gl_Position = uCamera.proj * uCamera.view * posW4;
 }

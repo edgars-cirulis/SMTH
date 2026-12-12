@@ -3,10 +3,16 @@
 #include "VulkanHelpers.hpp"
 
 #include <cstring>
+#include <limits>
 
 VkDeviceSize UploadManager::alignUp(VkDeviceSize v, VkDeviceSize a)
 {
-    return (v + a - 1) & ~(a - 1);
+    if (a == 0 || (a & (a - 1)) != 0)
+        return 0;  // Alignment must be a non-zero power of two.
+    const VkDeviceSize mask = a - 1;
+    if (v > std::numeric_limits<VkDeviceSize>::max() - mask)
+        return 0;
+    return (v + mask) & ~mask;
 }
 
 void UploadManager::init(VulkanContext& vk, VkDeviceSize perFrameBytes)
@@ -79,7 +85,7 @@ void UploadManager::beginFrame(VulkanContext& vk)
     VkDevice dev = vk.device();
     vkCheck(vkWaitForFences(dev, 1, &f.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences(upload)");
     vkCheck(vkResetFences(dev, 1, &f.fence), "vkResetFences(upload)");
-    vkResetCommandPool(dev, f.pool, 0);
+    vkCheck(vkResetCommandPool(dev, f.pool, 0), "vkResetCommandPool(upload)");
     f.head = 0;
     f.recorded = false;
 
@@ -116,8 +122,11 @@ UploadManager::Allocation UploadManager::alloc(VkDeviceSize size, VkDeviceSize a
     if (!cur)
         return a;
 
-    VkDeviceSize off = alignUp(cur->head, alignment);
-    if (off + size > cur->capacity)
+    if (size == 0 || alignment == 0 || (alignment & (alignment - 1)) != 0)
+        return a;
+
+    const VkDeviceSize off = alignUp(cur->head, alignment);
+    if (off < cur->head || off > cur->capacity || size > cur->capacity - off)
         return a;
 
     a.cpu = cur->mapped + off;

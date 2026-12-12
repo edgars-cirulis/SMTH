@@ -2,11 +2,19 @@
 
 #include "VulkanHelpers.hpp"
 
+#include <limits>
+
 bool Mesh::create(VulkanContext& vk, UploadManager& up, const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices)
 {
     destroy(vk);
-    if (vertices.empty() || indices.empty())
+    if (vertices.empty() || indices.empty() || indices.size() > static_cast<size_t>(std::numeric_limits<uint32_t>::max()) ||
+        vertices.size() > static_cast<size_t>(std::numeric_limits<uint32_t>::max()))
         return false;
+
+    for (uint32_t index : indices) {
+        if (index >= vertices.size())
+            return false;
+    }
 
     bmin = vertices[0].pos;
     bmax = vertices[0].pos;
@@ -27,10 +35,11 @@ bool Mesh::create(VulkanContext& vk, UploadManager& up, const std::vector<Vertex
     createBuffer(dev, phys, ibytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                  VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, ib, ibMem, "vkCreateBuffer(mesh ib)");
 
-    if (!up.uploadToBuffer(vb, 0, vertices.data(), vbytes, alignof(Vertex)))
+    if (!up.uploadToBuffer(vb, 0, vertices.data(), vbytes, alignof(Vertex)) ||
+        !up.uploadToBuffer(ib, 0, indices.data(), ibytes, alignof(uint32_t))) {
+        destroy(vk);
         return false;
-    if (!up.uploadToBuffer(ib, 0, indices.data(), ibytes, alignof(uint32_t)))
-        return false;
+    }
 
     idxCount = static_cast<uint32_t>(indices.size());
     return true;
