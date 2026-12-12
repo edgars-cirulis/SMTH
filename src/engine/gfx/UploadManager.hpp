@@ -42,7 +42,10 @@ class UploadManager {
     };
 
     static VkDeviceSize alignUp(VkDeviceSize v, VkDeviceSize a);
+    void flushCurrentBatch();
 
+    VkDevice device = VK_NULL_HANDLE;
+    VkQueue queue = VK_NULL_HANDLE;
     std::vector<Frame> frames;
     Frame* cur = nullptr;
     VkCommandBuffer currentCmd = VK_NULL_HANDLE;

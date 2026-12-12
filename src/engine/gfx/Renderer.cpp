@@ -5,6 +5,7 @@
 #include "engine/assets/GltfLoader.hpp"
 #include "engine/assets/ObjLoader.hpp"
 #include "engine/render/Frustum.hpp"
+#include "engine/core/Log.hpp"
 
 namespace {
 struct CullingUBO {
@@ -209,37 +210,29 @@ void Renderer::shutdown(VulkanContext& vk)
 void Renderer::createScene(VulkanContext& vk)
 {
     upload.beginFrame(vk);
-
     std::string err;
     sceneAsset = assets.loadMesh("assets/Sponza.gltf", err);
     const Engine::MeshAsset* asset = assets.getMesh(sceneAsset);
     std::vector<Vertex> fallbackVertices;
     std::vector<uint32_t> fallbackIndices;
 
-    if (asset) {
-        sceneBaseColorFactor[0] = asset->material.baseColorFactor.r;
-        sceneBaseColorFactor[1] = asset->material.baseColorFactor.g;
-        sceneBaseColorFactor[2] = asset->material.baseColorFactor.b;
-        sceneBaseColorFactor[3] = asset->material.baseColorFactor.a;
-        sceneMetallicRoughness[0] = asset->material.metallicFactor;
-        sceneMetallicRoughness[1] = asset->material.roughnessFactor;
-    } else {
+    if (!asset) {
         ObjMeshData obj;
         std::string objError;
         if (loadObj("assets/Sponza.obj", obj, objError)) {
             fallbackVertices.reserve(obj.vertices.size());
-            for (const auto& v : obj.vertices)
-                fallbackVertices.push_back(Vertex{v.pos, v.nrm, v.uv});
+            for (const auto& v : obj.vertices) fallbackVertices.push_back(Vertex{v.pos, v.nrm, v.uv});
             fallbackIndices = std::move(obj.indices);
         } else {
-            fallbackVertices = {
-                {{-50, 0, -50}, {0, 1, 0}, {0, 0}},
-                {{50, 0, -50}, {0, 1, 0}, {1, 0}},
-                {{50, 0, 50}, {0, 1, 0}, {1, 1}},
-                {{-50, 0, 50}, {0, 1, 0}, {0, 1}},
-            };
+            fallbackVertices = {{{-50, 0, -50}, {0, 1, 0}, {0, 0}}, {{50, 0, -50}, {0, 1, 0}, {1, 0}},
+                                {{50, 0, 50}, {0, 1, 0}, {1, 1}}, {{-50, 0, 50}, {0, 1, 0}, {0, 1}}};
             fallbackIndices = {0, 1, 2, 0, 2, 3};
         }
+        sceneSubmeshes = {{0, static_cast<uint32_t>(fallbackIndices.size()), 0}};
+    } else {
+        sceneSubmeshes = asset->submeshes;
+        CFGC_LOGF("Loaded glTF scene: %zu vertices, %zu indices, %zu submeshes, %zu materials",
+                  asset->vertices.size(), asset->indices.size(), asset->submeshes.size(), asset->materials.size());
     }
 
     const auto& vertices = asset ? asset->vertices : fallbackVertices;
@@ -249,29 +242,30 @@ void Renderer::createScene(VulkanContext& vk)
         throw std::runtime_error("Failed to upload scene mesh: " + err);
     }
 
-    auto createFromAssetOrSolid = [&](const std::filesystem::path& path, Renderer::Texture& outTex,
-                                      VkFormat fmt, uint8_t sr, uint8_t sg, uint8_t sb, uint8_t sa) {
+    auto createMaterialTexture = [&](const std::filesystem::path& path, Texture& texture, VkFormat format,
+                                     uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
         if (!path.empty()) {
             std::string imageError;
-            if (const ImageRGBA8* img = assets.loadTexture(path, imageError)) {
-                createTexture2D(vk, upload, outTex, img->width, img->height, fmt, img->pixels.data());
+            if (const ImageRGBA8* image = assets.loadTexture(path, imageError)) {
+                createTexture2D(vk, upload, texture, image->width, image->height, format, image->pixels.data());
                 return;
             }
+            CFGC_LOGF("Material texture fallback: %s (%s)", path.string().c_str(), imageError.c_str());
         }
-        createSolidTexture(vk, upload, outTex, fmt, sr, sg, sb, sa);
+        createSolidTexture(vk, upload, texture, format, r, g, b, a);
     };
 
-    baseColorTex.destroy(vk);
-    normalTex.destroy(vk);
-    metalRoughTex.destroy(vk);
-    if (asset) {
-        createFromAssetOrSolid(asset->material.baseColorTexture, baseColorTex, VK_FORMAT_R8G8B8A8_SRGB, 255, 255, 255, 255);
-        createFromAssetOrSolid(asset->material.normalTexture, normalTex, VK_FORMAT_R8G8B8A8_UNORM, 128, 128, 255, 255);
-        createFromAssetOrSolid(asset->material.metallicRoughnessTexture, metalRoughTex, VK_FORMAT_R8G8B8A8_UNORM, 0, 255, 0, 255);
-    } else {
-        createSolidTexture(vk, upload, baseColorTex, VK_FORMAT_R8G8B8A8_SRGB, 255, 255, 255, 255);
-        createSolidTexture(vk, upload, normalTex, VK_FORMAT_R8G8B8A8_UNORM, 128, 128, 255, 255);
-        createSolidTexture(vk, upload, metalRoughTex, VK_FORMAT_R8G8B8A8_UNORM, 0, 255, 0, 255);
+    gpuMaterials.clear();
+    const size_t materialCount = asset ? asset->materials.size() : 1;
+    gpuMaterials.resize(std::max<size_t>(materialCount, 1));
+    for (size_t i = 0; i < gpuMaterials.size(); ++i) {
+        const Engine::MaterialAsset material = asset && i < asset->materials.size() ? asset->materials[i] : Engine::MaterialAsset{};
+        auto& gpu = gpuMaterials[i];
+        createMaterialTexture(material.baseColorTexture, gpu.baseColor, VK_FORMAT_R8G8B8A8_SRGB, 255, 255, 255, 255);
+        createMaterialTexture(material.normalTexture, gpu.normal, VK_FORMAT_R8G8B8A8_UNORM, 128, 128, 255, 255);
+        createMaterialTexture(material.metallicRoughnessTexture, gpu.metalRough, VK_FORMAT_R8G8B8A8_UNORM, 0, 255, 0, 255);
+        createMaterialTexture(material.occlusionTexture, gpu.occlusion, VK_FORMAT_R8G8B8A8_UNORM, 255, 255, 255, 255);
+        createMaterialTexture(material.emissiveTexture, gpu.emissive, VK_FORMAT_R8G8B8A8_SRGB, 0, 0, 0, 255);
     }
 
     upload.endFrame(vk);
@@ -281,9 +275,15 @@ void Renderer::createScene(VulkanContext& vk)
 void Renderer::destroyScene(VulkanContext& vk)
 {
     sceneMesh.destroy(vk);
-    baseColorTex.destroy(vk);
-    normalTex.destroy(vk);
-    metalRoughTex.destroy(vk);
+    for (auto& material : gpuMaterials) {
+        material.baseColor.destroy(vk);
+        material.normal.destroy(vk);
+        material.metalRough.destroy(vk);
+        material.occlusion.destroy(vk);
+        material.emissive.destroy(vk);
+    }
+    gpuMaterials.clear();
+    sceneSubmeshes.clear();
     assets.clear();
     sceneAsset = {};
 }
@@ -447,122 +447,114 @@ void Renderer::destroyFrameResources(VulkanContext& vk)
 void Renderer::createMaterialResources(VulkanContext& vk)
 {
     VkDevice dev = vk.device();
-    VkPhysicalDevice phys = vk.physicalDevice();
+    const uint32_t count = static_cast<uint32_t>(std::max<size_t>(gpuMaterials.size(), 1));
 
-    VkDescriptorSetLayoutBinding bs[4]{};
+    VkDescriptorSetLayoutBinding bindings[6]{};
     for (uint32_t i = 0; i < 3; ++i) {
-        bs[i].binding = i;
-        bs[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        bs[i].descriptorCount = 1;
-        bs[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        bindings[i].binding = i;
+        bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        bindings[i].descriptorCount = 1;
+        bindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    bs[3].binding = ShaderLayout::BIND_MATERIAL;
-    bs[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    bs[3].descriptorCount = 1;
-    bs[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[3].binding = ShaderLayout::BIND_OCCLUSION;
+    bindings[3].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    bindings[3].descriptorCount = 1;
+    bindings[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[4].binding = ShaderLayout::BIND_EMISSIVE;
+    bindings[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    bindings[4].descriptorCount = 1;
+    bindings[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    bindings[5].binding = ShaderLayout::BIND_MATERIAL;
+    bindings[5].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    bindings[5].descriptorCount = 1;
+    bindings[5].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 
-    VkDescriptorSetLayoutCreateInfo lci{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-    lci.bindingCount = 4;
-    lci.pBindings = bs;
-    vkCheck(vkCreateDescriptorSetLayout(dev, &lci, nullptr, &materialSetLayout), "vkCreateDescriptorSetLayout(materialSetLayout)");
+    VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    layoutInfo.bindingCount = 6;
+    layoutInfo.pBindings = bindings;
+    vkCheck(vkCreateDescriptorSetLayout(dev, &layoutInfo, nullptr, &materialSetLayout), "vkCreateDescriptorSetLayout(material)");
 
-    VkDescriptorPoolSize ps[2]{};
-    ps[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    ps[0].descriptorCount = 3;
-    ps[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    ps[1].descriptorCount = 1;
+    VkDescriptorPoolSize poolSizes[2]{};
+    poolSizes[0] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 5};
+    poolSizes[1] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count};
+    VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    poolInfo.maxSets = count;
+    poolInfo.poolSizeCount = 2;
+    poolInfo.pPoolSizes = poolSizes;
+    vkCheck(vkCreateDescriptorPool(dev, &poolInfo, nullptr, &materialPool), "vkCreateDescriptorPool(material)");
 
-    VkDescriptorPoolCreateInfo pci{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-    pci.maxSets = 1;
-    pci.poolSizeCount = 2;
-    pci.pPoolSizes = ps;
-    vkCheck(vkCreateDescriptorPool(dev, &pci, nullptr, &materialPool), "vkCreateDescriptorPool(materialPool)");
+    std::vector<VkDescriptorSetLayout> layouts(count, materialSetLayout);
+    std::vector<VkDescriptorSet> sets(count);
+    VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    allocInfo.descriptorPool = materialPool;
+    allocInfo.descriptorSetCount = count;
+    allocInfo.pSetLayouts = layouts.data();
+    vkCheck(vkAllocateDescriptorSets(dev, &allocInfo, sets.data()), "vkAllocateDescriptorSets(materials)");
 
-    VkDescriptorSetAllocateInfo asi{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
-    asi.descriptorPool = materialPool;
-    asi.descriptorSetCount = 1;
-    asi.pSetLayouts = &materialSetLayout;
-    vkCheck(vkAllocateDescriptorSets(dev, &asi, &materialSet), "vkAllocateDescriptorSets(materialSet)");
+    for (uint32_t i = 0; i < count; ++i) {
+        auto& material = gpuMaterials[i];
+        material.descriptorSet = sets[i];
+        createBuffer(dev, vk.physicalDevice(), sizeof(ShaderLayout::MaterialUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                     material.ubo, material.uboMem, "vkCreateBuffer(material UBO)");
+        material.uboMapped = mapMemory(dev, material.uboMem, sizeof(ShaderLayout::MaterialUBO));
+        ShaderLayout::MaterialUBO materialData{};
+        if (const Engine::MeshAsset* sourceAsset = assets.getMesh(sceneAsset); sourceAsset && i < sourceAsset->materials.size()) {
+            const auto& source = sourceAsset->materials[i];
+            materialData.baseColorFactor = source.baseColorFactor;
+            materialData.metallicRoughnessFactor = glm::vec2(source.metallicFactor, source.roughnessFactor);
+            materialData.emissiveFactor = glm::vec4(source.emissiveFactor, 0.0f);
+            materialData.occlusionParams.x = source.occlusionStrength;
+            materialData.surfaceParams.x = source.alphaCutoff;
+            materialData.surfaceParams.y = source.alphaMask ? 1.0f : 0.0f;
+        }
+        std::memcpy(material.uboMapped, &materialData, sizeof(materialData));
 
-    constexpr VkDeviceSize MAT_SIZE = sizeof(ShaderLayout::MaterialUBO);
-    createBuffer(dev, phys, MAT_SIZE, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, materialUbo, materialUboMem,
-                 "vkCreateBuffer(material ubo)");
-    materialUboMapped = mapMemory(dev, materialUboMem, MAT_SIZE);
-
-    VkDescriptorImageInfo imgBase{};
-    imgBase.sampler = baseColorTex.sampler;
-    imgBase.imageView = baseColorTex.view;
-    imgBase.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-    VkDescriptorImageInfo imgNrm{};
-    imgNrm.sampler = normalTex.sampler;
-    imgNrm.imageView = normalTex.view;
-    imgNrm.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-    VkDescriptorImageInfo imgMR{};
-    imgMR.sampler = metalRoughTex.sampler;
-    imgMR.imageView = metalRoughTex.view;
-    imgMR.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-    VkDescriptorBufferInfo mbi{};
-    mbi.buffer = materialUbo;
-    mbi.offset = 0;
-    mbi.range = MAT_SIZE;
-
-    VkWriteDescriptorSet ws[4]{};
-    ws[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    ws[0].dstSet = materialSet;
-    ws[0].dstBinding = ShaderLayout::BIND_BASE_COLOR;
-    ws[0].descriptorCount = 1;
-    ws[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    ws[0].pImageInfo = &imgBase;
-
-    ws[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    ws[1].dstSet = materialSet;
-    ws[1].dstBinding = ShaderLayout::BIND_NORMAL;
-    ws[1].descriptorCount = 1;
-    ws[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    ws[1].pImageInfo = &imgNrm;
-
-    ws[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    ws[2].dstSet = materialSet;
-    ws[2].dstBinding = ShaderLayout::BIND_METAL_ROUGH;
-    ws[2].descriptorCount = 1;
-    ws[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    ws[2].pImageInfo = &imgMR;
-
-    ws[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    ws[3].dstSet = materialSet;
-    ws[3].dstBinding = ShaderLayout::BIND_MATERIAL;
-    ws[3].descriptorCount = 1;
-    ws[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    ws[3].pBufferInfo = &mbi;
-
-    vkUpdateDescriptorSets(dev, 4, ws, 0, nullptr);
+        VkDescriptorImageInfo images[5]{};
+        const Texture* textures[5] = {&material.baseColor, &material.normal, &material.metalRough, &material.occlusion, &material.emissive};
+        for (uint32_t t = 0; t < 5; ++t) {
+            images[t].sampler = textures[t]->sampler;
+            images[t].imageView = textures[t]->view;
+            images[t].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+        VkDescriptorBufferInfo bufferInfo{material.ubo, 0, sizeof(ShaderLayout::MaterialUBO)};
+        VkWriteDescriptorSet writes[6]{};
+        for (uint32_t b = 0; b < 5; ++b) {
+            writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[b].dstSet = material.descriptorSet;
+            writes[b].dstBinding = b;
+            writes[b].descriptorCount = 1;
+            writes[b].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            writes[b].pImageInfo = &images[b];
+        }
+        writes[5].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[5].dstSet = material.descriptorSet;
+        writes[5].dstBinding = ShaderLayout::BIND_MATERIAL;
+        writes[5].descriptorCount = 1;
+        writes[5].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        writes[5].pBufferInfo = &bufferInfo;
+        vkUpdateDescriptorSets(dev, 6, writes, 0, nullptr);
+    }
 }
 
 void Renderer::destroyMaterialResources(VulkanContext& vk)
 {
     VkDevice dev = vk.device();
-    if (materialUboMapped) {
-        vkUnmapMemory(dev, materialUboMem);
-        materialUboMapped = nullptr;
+    for (auto& material : gpuMaterials) {
+        if (material.uboMapped) {
+            vkUnmapMemory(dev, material.uboMem);
+            material.uboMapped = nullptr;
+        }
+        if (material.ubo) vkDestroyBuffer(dev, material.ubo, nullptr);
+        if (material.uboMem) vkFreeMemory(dev, material.uboMem, nullptr);
+        material.ubo = {};
+        material.uboMem = {};
+        material.descriptorSet = {};
     }
-    if (materialUbo)
-        vkDestroyBuffer(dev, materialUbo, nullptr);
-    if (materialUboMem)
-        vkFreeMemory(dev, materialUboMem, nullptr);
-    materialUbo = {};
-    materialUboMem = {};
-
-    if (materialPool)
-        vkDestroyDescriptorPool(dev, materialPool, nullptr);
-    if (materialSetLayout)
-        vkDestroyDescriptorSetLayout(dev, materialSetLayout, nullptr);
+    if (materialPool) vkDestroyDescriptorPool(dev, materialPool, nullptr);
+    if (materialSetLayout) vkDestroyDescriptorSetLayout(dev, materialSetLayout, nullptr);
     materialPool = {};
     materialSetLayout = {};
-    materialSet = {};
 }
 
 void Renderer::createGpuDrivenResources(VulkanContext& vk)
@@ -994,13 +986,8 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
     lightUbo.lightColor = scene.sun.color;
     lightUbo.exposure = scene.exposure;
 
-    ShaderLayout::MaterialUBO matUbo{};
-    matUbo.baseColorFactor = glm::vec4(sceneBaseColorFactor[0], sceneBaseColorFactor[1], sceneBaseColorFactor[2], sceneBaseColorFactor[3]);
-    matUbo.metallicRoughnessFactor = glm::vec2(sceneMetallicRoughness[0], sceneMetallicRoughness[1]);
-
     std::memcpy(frames[fi].cameraUboMapped, &camUbo, sizeof(camUbo));
     std::memcpy(frames[fi].lightUboMapped, &lightUbo, sizeof(lightUbo));
-    std::memcpy(materialUboMapped, &matUbo, sizeof(matUbo));
     const uint32_t transformCount = (uint32_t)std::min<size_t>(scene.transforms.size(), kMaxTransforms);
     if (transformCount > 0) {
         std::memcpy(frames[fi].transformSsboMapped, scene.transforms.data(), sizeof(glm::mat4) * transformCount);
@@ -1081,10 +1068,11 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
             VkBuffer vb = sceneMesh.vertexBuffer();
             vkCmdBindVertexBuffers(pcmd, 0, 1, &vb, &off);
             vkCmdBindIndexBuffer(pcmd, sceneMesh.indexBuffer(), 0, VK_INDEX_TYPE_UINT32);
-            VkDescriptorSet sets[2] = { frames[fi].frameSet, materialSet };
-            vkCmdBindDescriptorSets(pcmd, VK_PIPELINE_BIND_POINT_GRAPHICS, meshLayout, 0, 2, sets, 0, nullptr);
+            vkCmdBindDescriptorSets(pcmd, VK_PIPELINE_BIND_POINT_GRAPHICS, meshLayout, 0, 1, &frames[fi].frameSet, 0, nullptr);
 
-            if (gpuDriven) {
+            if (gpuDriven && sceneSubmeshes.size() == 1 && sceneSubmeshes[0].materialIndex == 0) {
+                const VkDescriptorSet materialSet = gpuMaterials.front().descriptorSet;
+                vkCmdBindDescriptorSets(pcmd, VK_PIPELINE_BIND_POINT_GRAPHICS, meshLayout, 1, 1, &materialSet, 0, nullptr);
                 if (visibleDrawCount > 0) {
                     vk.cmdDrawIndexedIndirectCount(pcmd, frames[fi].indirectCmdBuffer, 0, frames[fi].drawCountBuffer, 0,
                                                    frames[fi].indirectMaxDraws, sizeof(VkDrawIndexedIndirectCommand));
@@ -1121,7 +1109,12 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
             });
 
             for (const DrawItem* pd : visible) {
-                vkCmdDrawIndexed(pcmd, sceneMesh.indexCount(), 1, 0, 0, pd->transformIndex);
+                for (const auto& submesh : sceneSubmeshes) {
+                    const uint32_t materialIndex = std::min<uint32_t>(submesh.materialIndex, static_cast<uint32_t>(gpuMaterials.size() - 1));
+                    const VkDescriptorSet materialSet = gpuMaterials[materialIndex].descriptorSet;
+                    vkCmdBindDescriptorSets(pcmd, VK_PIPELINE_BIND_POINT_GRAPHICS, meshLayout, 1, 1, &materialSet, 0, nullptr);
+                    vkCmdDrawIndexed(pcmd, submesh.indexCount, 1, submesh.firstIndex, 0, pd->transformIndex);
+                }
             }
         });
 
@@ -1301,7 +1294,9 @@ void Renderer::createPipelines(VulkanContext& vk)
 
         VkPipelineRasterizationStateCreateInfo rs{ VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
         rs.polygonMode = VK_POLYGON_MODE_FILL;
-        rs.cullMode = VK_CULL_MODE_BACK_BIT;
+        // glTF materials may be double-sided; keep both orientations visible until
+        // per-material rasterization variants are introduced.
+        rs.cullMode = VK_CULL_MODE_NONE;
         rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         rs.lineWidth = 1.0f;
 

@@ -62,8 +62,10 @@ void main() {
     mat3 TBN = mat3(T, B, N);
 
     
-    vec3 baseTex = texture(tBaseColor, vUv).rgb;
-    vec3 albedo = (uMaterial.baseColorFactor.rgb * baseTex);
+    vec4 baseTexel = texture(tBaseColor, vUv);
+    float alpha = uMaterial.baseColorFactor.a * baseTexel.a;
+    if (uMaterial.surfaceParams.y > 0.5 && alpha < uMaterial.surfaceParams.x) discard;
+    vec3 albedo = uMaterial.baseColorFactor.rgb * baseTexel.rgb;
 
     vec3 nTex = texture(tNormal, vUv).xyz * 2.0 - 1.0;
     vec3 Nw = normalize(TBN * nTex);
@@ -103,8 +105,11 @@ void main() {
 
     float hemi = clamp(Nw.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 skyAmb = mix(vec3(0.02, 0.02, 0.025), vec3(0.12, 0.15, 0.20), pow(hemi, 1.4));
-    col += (albedo / PI) * skyAmb;
+    float occlusionSample = texture(tOcclusion, vUv).r;
+    float occlusion = mix(1.0, occlusionSample, clamp(uMaterial.occlusionParams.x, 0.0, 1.0));
+    col += (albedo / PI) * skyAmb * occlusion;
     col += F0 * 0.02;
+    col += texture(tEmissive, vUv).rgb * uMaterial.emissiveFactor.rgb;
 
     col *= max(uLight.exposure, 0.0001);
     col = acesTonemap(col);

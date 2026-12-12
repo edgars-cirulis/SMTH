@@ -19,6 +19,8 @@ void UploadManager::init(VulkanContext& vk, VkDeviceSize perFrameBytes)
 {
     VkDevice dev = vk.device();
     VkPhysicalDevice phys = vk.physicalDevice();
+    device = dev;
+    queue = vk.graphicsQueue();
 
     frames.clear();
     frames.resize(2);
@@ -72,6 +74,8 @@ void UploadManager::shutdown(VulkanContext& vk)
     frames.clear();
     cur = nullptr;
     currentCmd = VK_NULL_HANDLE;
+    device = VK_NULL_HANDLE;
+    queue = VK_NULL_HANDLE;
 }
 
 void UploadManager::beginFrame(VulkanContext& vk)
@@ -116,6 +120,34 @@ void UploadManager::endFrame(VulkanContext& vk)
     currentCmd = VK_NULL_HANDLE;
 }
 
+void UploadManager::flushCurrentBatch()
+{
+    if (!cur || !device || !queue)
+        return;
+
+    Frame& f = *cur;
+    if (f.recorded) {
+        vkCheck(vkEndCommandBuffer(f.cmd), "vkEndCommandBuffer(upload flush)");
+
+        VkSubmitInfo si{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
+        si.commandBufferCount = 1;
+        si.pCommandBuffers = &f.cmd;
+        vkCheck(vkQueueSubmit(queue, 1, &si, f.fence), "vkQueueSubmit(upload flush)");
+        vkCheck(vkWaitForFences(device, 1, &f.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences(upload flush)");
+        vkCheck(vkResetFences(device, 1, &f.fence), "vkResetFences(upload flush)");
+    }
+
+    // All commands using the current staging range have completed, so the
+    // same mapped buffer can safely be reused from offset zero.
+    vkCheck(vkResetCommandPool(device, f.pool, 0), "vkResetCommandPool(upload flush)");
+    VkCommandBufferBeginInfo bi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkCheck(vkBeginCommandBuffer(f.cmd, &bi), "vkBeginCommandBuffer(upload flush)");
+    f.head = 0;
+    f.recorded = false;
+    currentCmd = f.cmd;
+}
+
 UploadManager::Allocation UploadManager::alloc(VkDeviceSize size, VkDeviceSize alignment)
 {
     Allocation a{};
@@ -125,9 +157,20 @@ UploadManager::Allocation UploadManager::alloc(VkDeviceSize size, VkDeviceSize a
     if (size == 0 || alignment == 0 || (alignment & (alignment - 1)) != 0)
         return a;
 
-    const VkDeviceSize off = alignUp(cur->head, alignment);
-    if (off < cur->head || off > cur->capacity || size > cur->capacity - off)
+    VkDeviceSize off = alignUp(cur->head, alignment);
+    if (off < cur->head)
         return a;
+
+    // The staging arena is a batch, not a hard limit on total scene size.
+    // Submit and wait when it fills, then reuse it for the next upload batch.
+    if (off > cur->capacity || size > cur->capacity - off) {
+        if (size > cur->capacity)
+            return a; // A single allocation larger than the configured arena needs a larger arena.
+        flushCurrentBatch();
+        off = alignUp(cur->head, alignment);
+        if (off > cur->capacity || size > cur->capacity - off)
+            return a;
+    }
 
     a.cpu = cur->mapped + off;
     a.srcOffset = off;

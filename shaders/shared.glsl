@@ -11,7 +11,9 @@
 #define BIND_BASE_COLOR 0
 #define BIND_NORMAL 1
 #define BIND_METAL_ROUGH 2
-#define BIND_MATERIAL 3
+#define BIND_OCCLUSION 3
+#define BIND_EMISSIVE 4
+#define BIND_MATERIAL 5
 
 layout(std140, set = SET_FRAME, binding = BIND_CAMERA) uniform CameraUBO {
     mat4 view;
@@ -35,10 +37,15 @@ layout(std140, set = SET_MATERIAL, binding = BIND_MATERIAL) uniform MaterialUBO 
     vec4 baseColorFactor;
     vec2 metallicRoughnessFactor;
     vec2 _pad0;
+    vec4 emissiveFactor;
+    vec4 occlusionParams;
+    vec4 surfaceParams;
 } uMaterial;
 
 layout(set = SET_MATERIAL, binding = BIND_BASE_COLOR) uniform sampler2D tBaseColor;
 layout(set = SET_MATERIAL, binding = BIND_NORMAL) uniform sampler2D tNormal;
 layout(set = SET_MATERIAL, binding = BIND_METAL_ROUGH) uniform sampler2D tMetalRough;
+layout(set = SET_MATERIAL, binding = BIND_OCCLUSION) uniform sampler2D tOcclusion;
+layout(set = SET_MATERIAL, binding = BIND_EMISSIVE) uniform sampler2D tEmissive;
 
 #endif

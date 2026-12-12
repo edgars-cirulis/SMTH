@@ -82,22 +82,25 @@ class Renderer {
     Engine::AssetManager assets;
     Engine::AssetHandle sceneAsset{};
 
-    Texture baseColorTex;
-    Texture normalTex;
-    Texture metalRoughTex;
-
-    float sceneBaseColorFactor[4]{ 1.0f, 1.0f, 1.0f, 1.0f };
-    float sceneMetallicRoughness[2]{ 1.0f, 1.0f };
+    struct GpuMaterial {
+        Texture baseColor;
+        Texture normal;
+        Texture metalRough;
+        Texture occlusion;
+        Texture emissive;
+        VkBuffer ubo{};
+        VkDeviceMemory uboMem{};
+        void* uboMapped = nullptr;
+        VkDescriptorSet descriptorSet{};
+    };
+    std::vector<GpuMaterial> gpuMaterials;
+    std::vector<Engine::SubmeshAsset> sceneSubmeshes;
 
     VkDescriptorSetLayout frameSetLayout{};
     VkDescriptorPool framePool{};
 
     VkDescriptorSetLayout materialSetLayout{};
     VkDescriptorPool materialPool{};
-    VkDescriptorSet materialSet{};
-    VkBuffer materialUbo{};
-    VkDeviceMemory materialUboMem{};
-    void* materialUboMapped = nullptr;
 
     struct FrameResources {
         VkDescriptorSet frameSet{};

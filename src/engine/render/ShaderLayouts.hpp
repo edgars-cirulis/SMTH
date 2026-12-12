@@ -15,7 +15,9 @@ static constexpr uint32_t BIND_TRANSFORMS = 2;
 static constexpr uint32_t BIND_BASE_COLOR = 0;
 static constexpr uint32_t BIND_NORMAL = 1;
 static constexpr uint32_t BIND_METAL_ROUGH = 2;
-static constexpr uint32_t BIND_MATERIAL = 3;
+static constexpr uint32_t BIND_OCCLUSION = 3;
+static constexpr uint32_t BIND_EMISSIVE = 4;
+static constexpr uint32_t BIND_MATERIAL = 5;
 
 struct CameraUBO {
     glm::mat4 view{ 1.0f };
@@ -35,6 +37,9 @@ struct MaterialUBO {
     glm::vec4 baseColorFactor{ 1.0f };
     glm::vec2 metallicRoughnessFactor{ 1.0f, 1.0f };
     glm::vec2 _pad0{ 0.0f };
+    glm::vec4 emissiveFactor{ 0.0f };
+    glm::vec4 occlusionParams{ 1.0f, 0.0f, 0.0f, 0.0f };
+    glm::vec4 surfaceParams{ 0.5f, 0.0f, 0.0f, 0.0f };
 };
 
 struct SkyPC {

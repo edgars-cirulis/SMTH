@@ -2,7 +2,7 @@
 
 #include "engine/assets/GltfLoader.hpp"
 #include "engine/assets/ImageLoaderWIC.hpp"
-#include "engine/gfx/Mesh.hpp"
+#include "AssetTypes.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -26,13 +26,27 @@ struct MaterialAsset {
     std::filesystem::path baseColorTexture;
     std::filesystem::path normalTexture;
     std::filesystem::path metallicRoughnessTexture;
+    std::filesystem::path occlusionTexture;
+    std::filesystem::path emissiveTexture;
+    glm::vec3 emissiveFactor{0.0f};
+    float occlusionStrength = 1.0f;
+    float alphaCutoff = 0.5f;
+    bool alphaMask = false;
+    bool doubleSided = false;
+};
+
+struct SubmeshAsset {
+    std::uint32_t firstIndex = 0;
+    std::uint32_t indexCount = 0;
+    std::uint32_t materialIndex = 0;
 };
 
 struct MeshAsset {
     std::string sourcePath;
     std::vector<Vertex> vertices;
     std::vector<std::uint32_t> indices;
-    MaterialAsset material;
+    std::vector<MaterialAsset> materials;
+    std::vector<SubmeshAsset> submeshes;
     glm::vec3 boundsMin{0.0f};
     glm::vec3 boundsMax{0.0f};
 };

@@ -170,3 +170,15 @@ if (BUILD_TESTING)
   target_compile_features(scene_ecs_smoke PRIVATE cxx_std_23)
   add_test(NAME scene_ecs_smoke COMMAND scene_ecs_smoke)
 endif()
+
+# CPU-only glTF importer smoke test: deliberately does not link Vulkan/GLFW.
+if (BUILD_TESTING)
+  add_executable(gltf_asset_smoke
+    tests/gltf_asset_smoke.cpp
+    src/engine/assets/GltfLoader.cpp
+  )
+  target_include_directories(gltf_asset_smoke PRIVATE src external/glm)
+  target_compile_features(gltf_asset_smoke PRIVATE cxx_std_23)
+  add_test(NAME gltf_asset_smoke COMMAND gltf_asset_smoke)
+  set_tests_properties(gltf_asset_smoke PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endif()

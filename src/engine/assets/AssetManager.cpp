@@ -31,13 +31,28 @@ bool AssetManager::loadMeshFile(const std::filesystem::path& path, MeshAsset& ou
         if (!loadGltfScene(path.string(), scene, error)) return false;
         out.vertices = std::move(scene.vertices);
         out.indices = std::move(scene.indices);
-        out.material.baseColorFactor = scene.material.baseColorFactor;
-        out.material.metallicFactor = scene.material.metallicFactor;
-        out.material.roughnessFactor = scene.material.roughnessFactor;
         const auto dir = path.parent_path();
-        if (!scene.material.baseColorUri.empty()) out.material.baseColorTexture = dir / scene.material.baseColorUri;
-        if (!scene.material.normalUri.empty()) out.material.normalTexture = dir / scene.material.normalUri;
-        if (!scene.material.metallicRoughnessUri.empty()) out.material.metallicRoughnessTexture = dir / scene.material.metallicRoughnessUri;
+        out.materials.reserve(scene.materials.size());
+        for (const auto& source : scene.materials) {
+            MaterialAsset material;
+            material.baseColorFactor = source.baseColorFactor;
+            material.metallicFactor = source.metallicFactor;
+            material.roughnessFactor = source.roughnessFactor;
+            if (!source.baseColorUri.empty()) material.baseColorTexture = dir / source.baseColorUri;
+            if (!source.normalUri.empty()) material.normalTexture = dir / source.normalUri;
+            if (!source.metallicRoughnessUri.empty()) material.metallicRoughnessTexture = dir / source.metallicRoughnessUri;
+            if (!source.occlusionUri.empty()) material.occlusionTexture = dir / source.occlusionUri;
+            if (!source.emissiveUri.empty()) material.emissiveTexture = dir / source.emissiveUri;
+            material.emissiveFactor = source.emissiveFactor;
+            material.occlusionStrength = source.occlusionStrength;
+            material.alphaCutoff = source.alphaCutoff;
+            material.alphaMask = source.alphaMask;
+            material.doubleSided = source.doubleSided;
+            out.materials.push_back(std::move(material));
+        }
+        out.submeshes.reserve(scene.submeshes.size());
+        for (const auto& source : scene.submeshes)
+            out.submeshes.push_back(SubmeshAsset{source.firstIndex, source.indexCount, source.materialIndex});
     } else if (ext == ".obj") {
         ObjMeshData mesh;
         if (!loadObj(path.string(), mesh, error)) return false;
@@ -48,14 +63,25 @@ bool AssetManager::loadMeshFile(const std::filesystem::path& path, MeshAsset& ou
             out.vertices.push_back(dst);
         }
         out.indices = std::move(mesh.indices);
+        out.materials.push_back(MaterialAsset{});
+        out.submeshes.push_back(SubmeshAsset{0, static_cast<std::uint32_t>(out.indices.size()), 0});
     } else {
         error = "Unsupported mesh format: " + path.extension().string() + " (supported: .gltf, .obj)";
         return false;
     }
 
+    if (out.materials.empty()) out.materials.push_back(MaterialAsset{});
+    if (out.submeshes.empty()) out.submeshes.push_back(SubmeshAsset{0, static_cast<std::uint32_t>(out.indices.size()), 0});
     if (out.vertices.empty() || out.indices.empty()) {
         error = "Mesh contains no renderable geometry: " + path.string();
         return false;
+    }
+    for (const auto& submesh : out.submeshes) {
+        if (submesh.indexCount == 0 || static_cast<std::uint64_t>(submesh.firstIndex) + submesh.indexCount > out.indices.size() ||
+            submesh.materialIndex >= out.materials.size()) {
+            error = "Invalid submesh range or material index: " + path.string();
+            return false;
+        }
     }
     for (const auto index : out.indices) {
         if (index >= out.vertices.size()) {
