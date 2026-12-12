@@ -211,7 +211,7 @@ void Renderer::createScene(VulkanContext& vk)
     upload.beginFrame(vk);
 
     std::string err;
-    sceneAsset = assets.loadMesh("assets/map.gltf", err);
+    sceneAsset = assets.loadMesh("assets/Sponza.gltf", err);
     const Engine::MeshAsset* asset = assets.getMesh(sceneAsset);
     std::vector<Vertex> fallbackVertices;
     std::vector<uint32_t> fallbackIndices;
@@ -226,7 +226,7 @@ void Renderer::createScene(VulkanContext& vk)
     } else {
         ObjMeshData obj;
         std::string objError;
-        if (loadObj("assets/map.obj", obj, objError)) {
+        if (loadObj("assets/Sponza.obj", obj, objError)) {
             fallbackVertices.reserve(obj.vertices.size());
             for (const auto& v : obj.vertices)
                 fallbackVertices.push_back(Vertex{v.pos, v.nrm, v.uv});
