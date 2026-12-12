@@ -1,5 +1,6 @@
 #include "App.hpp"
 #include "../engine/render/RenderScene.hpp"
+#include "../engine/scene/TransformSystem.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -11,6 +12,11 @@ void App::run()
     vk.initVulkan();
 
     renderer.init(vk);
+
+    // The sample scene is now represented by reusable ECS components.
+    sceneModel = sceneRegistry.create();
+    sceneRegistry.emplace<Engine::TransformComponent>(sceneModel);
+    sceneRegistry.emplace<Engine::MeshRendererComponent>(sceneModel);
 
     simCamera.setPosition({ 0.0f, 1.7f, 5.0f });
     simCamera.setYawPitch(3.14159f, 0.0f);
@@ -111,14 +117,23 @@ void App::render(float alpha)
     scene.exposure = 1.0f;
     scene.timeSeconds = (float)glfwGetTime();
 
-    scene.transforms.push_back(glm::mat4(1.0f));
-    DrawItem d{};
-    d.meshId = 0;
-    d.materialId = 0;
-    d.transformIndex = 0;
-    d.baseColorFactor = glm::vec4(1.0f);
-    d.metallicRoughnessFactor = glm::vec2(1.0f, 1.0f);
-    scene.draws.push_back(d);
+    Engine::TransformSystem::updateWorldTransforms(sceneRegistry);
+    constexpr std::size_t kMaxGpuTransforms = 4096;
+    sceneRegistry.each<Engine::TransformComponent, Engine::MeshRendererComponent>(
+        [&](Engine::Entity, Engine::TransformComponent& transform, Engine::MeshRendererComponent& mesh) {
+            if (!mesh.visible || scene.transforms.size() >= kMaxGpuTransforms)
+                return;
+            const auto transformIndex = static_cast<std::uint32_t>(scene.transforms.size());
+            scene.transforms.push_back(transform.worldMatrix);
+
+            DrawItem draw{};
+            draw.meshId = mesh.meshId;
+            draw.materialId = mesh.materialId;
+            draw.transformIndex = transformIndex;
+            draw.baseColorFactor = mesh.baseColorFactor;
+            draw.metallicRoughnessFactor = mesh.metallicRoughnessFactor;
+            scene.draws.push_back(draw);
+        });
 
     renderer.drawFrame(vk, scene);
 }

@@ -50,25 +50,31 @@ void Camera::updateFPS(const Input& in, float dt)
     f = glm::normalize(f);
     const glm::vec3 r = glm::normalize(glm::cross(f, glm::vec3{ 0.0f, 1.0f, 0.0f }));
 
-    float spd = moveSpeed;
+    float speed = moveSpeed;
     if (in.keyDown(GLFW_KEY_LEFT_SHIFT))
-        spd *= 200.0f;
+        speed *= 4.0f;
 
+    glm::vec3 movement{ 0.0f };
     if (in.keyDown(GLFW_KEY_W))
-        pos += f * (spd * dt);
+        movement += f;
     if (in.keyDown(GLFW_KEY_S))
-        pos -= f * (spd * dt);
+        movement -= f;
     if (in.keyDown(GLFW_KEY_D))
-        pos += r * (spd * dt);
+        movement += r;
     if (in.keyDown(GLFW_KEY_A))
-        pos -= r * (spd * dt);
+        movement -= r;
 
     const glm::vec3 upW{ 0.0f, 1.0f, 0.0f };
     if (in.keyDown(GLFW_KEY_UP) || in.keyDown(GLFW_KEY_SPACE))
-        pos += upW * (spd * dt);
+        movement += upW;
     if (in.keyDown(GLFW_KEY_DOWN) || in.keyDown(GLFW_KEY_LEFT_CONTROL))
-        pos -= upW * (spd * dt);
+        movement -= upW;
+
+    // Normalize combined input so diagonal and vertical movement are not faster.
+    const float movementLength2 = glm::dot(movement, movement);
+    if (movementLength2 > 1.0e-6f)
+        pos += movement * (speed * dt / std::sqrt(movementLength2));
 
     if (in.scrollDy() != 0.0)
-        pos += upW * (float)(in.scrollDy() * (spd * 0.25f));
+        pos += upW * static_cast<float>(in.scrollDy() * (speed * 0.25f));
 }

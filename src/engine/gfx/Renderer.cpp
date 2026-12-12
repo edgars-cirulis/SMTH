@@ -25,6 +25,8 @@ constexpr uint32_t kMaxTransforms = 4096;
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -209,65 +211,70 @@ void Renderer::createScene(VulkanContext& vk)
     upload.beginFrame(vk);
 
     std::string err;
-    std::vector<Vertex> verts;
-    std::vector<uint32_t> idx;
+    sceneAsset = assets.loadMesh("assets/map.gltf", err);
+    const Engine::MeshAsset* asset = assets.getMesh(sceneAsset);
+    std::vector<Vertex> fallbackVertices;
+    std::vector<uint32_t> fallbackIndices;
 
-    GltfSceneData gltf;
-    if (loadGltfScene("assets/map.gltf", gltf, err)) {
-        verts = std::move(gltf.vertices);
-        idx = std::move(gltf.indices);
-
-        sceneBaseColorFactor[0] = gltf.material.baseColorFactor.x;
-        sceneBaseColorFactor[1] = gltf.material.baseColorFactor.y;
-        sceneBaseColorFactor[2] = gltf.material.baseColorFactor.z;
-        sceneBaseColorFactor[3] = gltf.material.baseColorFactor.w;
-        sceneMetallicRoughness[0] = gltf.material.metallicFactor;
-        sceneMetallicRoughness[1] = gltf.material.roughnessFactor;
-
-        baseColorTex.destroy(vk);
-        normalTex.destroy(vk);
-        metalRoughTex.destroy(vk);
-
-        auto createFromGltfOrSolid = [&](const std::string& rel, Renderer::Texture& outTex, VkFormat fmt, uint8_t sr, uint8_t sg,
-                                         uint8_t sb, uint8_t sa) {
-            if (!rel.empty()) {
-                ImageRGBA8 img;
-                std::string imErr;
-                std::string fullPath = std::string("assets/") + rel;
-                if (loadImageRGBA8_WIC(fullPath, img, imErr)) {
-                    createTexture2D(vk, upload, outTex, img.width, img.height, fmt, img.pixels.data());
-                    return;
-                }
-            }
-            createSolidTexture(vk, upload, outTex, fmt, sr, sg, sb, sa);
-        };
-
-        createFromGltfOrSolid(gltf.material.baseColorUri, baseColorTex, VK_FORMAT_R8G8B8A8_SRGB, 255, 255, 255, 255);
-        createFromGltfOrSolid(gltf.material.normalUri, normalTex, VK_FORMAT_R8G8B8A8_UNORM, 128, 128, 255, 255);
-        createFromGltfOrSolid(gltf.material.metallicRoughnessUri, metalRoughTex, VK_FORMAT_R8G8B8A8_UNORM, 0, 255, 0, 255);
+    if (asset) {
+        sceneBaseColorFactor[0] = asset->material.baseColorFactor.r;
+        sceneBaseColorFactor[1] = asset->material.baseColorFactor.g;
+        sceneBaseColorFactor[2] = asset->material.baseColorFactor.b;
+        sceneBaseColorFactor[3] = asset->material.baseColorFactor.a;
+        sceneMetallicRoughness[0] = asset->material.metallicFactor;
+        sceneMetallicRoughness[1] = asset->material.roughnessFactor;
     } else {
         ObjMeshData obj;
-        std::string objErr;
-        if (loadObj("assets/map.obj", obj, objErr)) {
-            verts.reserve(obj.vertices.size());
-            for (auto& v : obj.vertices) {
-                verts.push_back(Vertex{ v.pos, v.nrm, v.uv });
-            }
-            idx = std::move(obj.indices);
+        std::string objError;
+        if (loadObj("assets/map.obj", obj, objError)) {
+            fallbackVertices.reserve(obj.vertices.size());
+            for (const auto& v : obj.vertices)
+                fallbackVertices.push_back(Vertex{v.pos, v.nrm, v.uv});
+            fallbackIndices = std::move(obj.indices);
         } else {
-            verts = {
-                { { -50, 0, -50 }, { 0, 1, 0 }, { 0, 0 } },
-                { { 50, 0, -50 }, { 0, 1, 0 }, { 1, 0 } },
-                { { 50, 0, 50 }, { 0, 1, 0 }, { 1, 1 } },
-                { { -50, 0, 50 }, { 0, 1, 0 }, { 0, 1 } },
+            fallbackVertices = {
+                {{-50, 0, -50}, {0, 1, 0}, {0, 0}},
+                {{50, 0, -50}, {0, 1, 0}, {1, 0}},
+                {{50, 0, 50}, {0, 1, 0}, {1, 1}},
+                {{-50, 0, 50}, {0, 1, 0}, {0, 1}},
             };
-            idx = { 0, 1, 2, 0, 2, 3 };
+            fallbackIndices = {0, 1, 2, 0, 2, 3};
         }
     }
 
-    sceneMesh.create(vk, upload, verts, idx);
-    upload.endFrame(vk);
+    const auto& vertices = asset ? asset->vertices : fallbackVertices;
+    const auto& indices = asset ? asset->indices : fallbackIndices;
+    if (!sceneMesh.create(vk, upload, vertices, indices)) {
+        upload.endFrame(vk);
+        throw std::runtime_error("Failed to upload scene mesh: " + err);
+    }
 
+    auto createFromAssetOrSolid = [&](const std::filesystem::path& path, Renderer::Texture& outTex,
+                                      VkFormat fmt, uint8_t sr, uint8_t sg, uint8_t sb, uint8_t sa) {
+        if (!path.empty()) {
+            std::string imageError;
+            if (const ImageRGBA8* img = assets.loadTexture(path, imageError)) {
+                createTexture2D(vk, upload, outTex, img->width, img->height, fmt, img->pixels.data());
+                return;
+            }
+        }
+        createSolidTexture(vk, upload, outTex, fmt, sr, sg, sb, sa);
+    };
+
+    baseColorTex.destroy(vk);
+    normalTex.destroy(vk);
+    metalRoughTex.destroy(vk);
+    if (asset) {
+        createFromAssetOrSolid(asset->material.baseColorTexture, baseColorTex, VK_FORMAT_R8G8B8A8_SRGB, 255, 255, 255, 255);
+        createFromAssetOrSolid(asset->material.normalTexture, normalTex, VK_FORMAT_R8G8B8A8_UNORM, 128, 128, 255, 255);
+        createFromAssetOrSolid(asset->material.metallicRoughnessTexture, metalRoughTex, VK_FORMAT_R8G8B8A8_UNORM, 0, 255, 0, 255);
+    } else {
+        createSolidTexture(vk, upload, baseColorTex, VK_FORMAT_R8G8B8A8_SRGB, 255, 255, 255, 255);
+        createSolidTexture(vk, upload, normalTex, VK_FORMAT_R8G8B8A8_UNORM, 128, 128, 255, 255);
+        createSolidTexture(vk, upload, metalRoughTex, VK_FORMAT_R8G8B8A8_UNORM, 0, 255, 0, 255);
+    }
+
+    upload.endFrame(vk);
     vkQueueWaitIdle(vk.graphicsQueue());
 }
 
@@ -277,6 +284,8 @@ void Renderer::destroyScene(VulkanContext& vk)
     baseColorTex.destroy(vk);
     normalTex.destroy(vk);
     metalRoughTex.destroy(vk);
+    assets.clear();
+    sceneAsset = {};
 }
 
 void Renderer::createFrameResources(VulkanContext& vk)

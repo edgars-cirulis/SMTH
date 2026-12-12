@@ -74,6 +74,7 @@ add_library(engine STATIC
   src/engine/gfx/VulkanContext.cpp
   src/engine/gfx/VulkanHelpers.cpp
   src/engine/assets/GltfLoader.cpp
+  src/engine/assets/AssetManager.cpp
   src/engine/assets/ImageLoaderWIC.cpp
   src/engine/assets/ObjLoader.cpp
   src/engine/platform/Input.cpp
@@ -161,3 +162,11 @@ add_custom_command(TARGET CSOS POST_BUILD
           ${CMAKE_SOURCE_DIR}/assets
           $<TARGET_FILE_DIR:CSOS>/assets
 )
+include(CTest)
+if (BUILD_TESTING)
+  add_executable(scene_ecs_smoke tests/scene_ecs_smoke.cpp)
+  target_link_libraries(scene_ecs_smoke PRIVATE glm_header)
+  target_include_directories(scene_ecs_smoke PRIVATE src)
+  target_compile_features(scene_ecs_smoke PRIVATE cxx_std_23)
+  add_test(NAME scene_ecs_smoke COMMAND scene_ecs_smoke)
+endif()

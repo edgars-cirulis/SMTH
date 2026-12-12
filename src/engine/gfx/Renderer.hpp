@@ -4,6 +4,7 @@
 #include "VulkanContext.hpp"
 
 #include "Mesh.hpp"
+#include "engine/assets/AssetManager.hpp"
 #include "RenderGraph.hpp"
 #include "UploadManager.hpp"
 
@@ -78,6 +79,8 @@ class Renderer {
 
     UploadManager upload;
     Mesh sceneMesh;
+    Engine::AssetManager assets;
+    Engine::AssetHandle sceneAsset{};
 
     Texture baseColorTex;
     Texture normalTex;
