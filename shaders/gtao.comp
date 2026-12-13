@@ -1,0 +1,60 @@
+#version 450
+// Half-resolution GTAO. Depth is sampled in the source depth convention (0..1).
+layout(local_size_x=8, local_size_y=8) in;
+layout(set=0,binding=0) uniform sampler2D uDepth;
+layout(r16f,set=0,binding=1) writeonly uniform image2D uAoOut;
+layout(push_constant) uniform Params {
+    mat4 invProjection;
+    vec2 fullResolution;
+    vec2 aoResolution;
+    float radius;
+    float bias;
+    float intensity;
+    float _pad;
+} pc;
+
+vec3 reconstructView(vec2 uv, float depth) {
+    vec4 clip = vec4(uv * 2.0 - 1.0, depth, 1.0);
+    vec4 v = pc.invProjection * clip;
+    return v.xyz / max(abs(v.w), 1e-6) * sign(v.w);
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(pc.aoResolution);
+    if (any(greaterThanEqual(p, size))) return;
+    vec2 uv = (vec2(p) + 0.5) / pc.aoResolution;
+    float d = texture(uDepth, uv).r;
+    if (d >= 0.999999) { imageStore(uAoOut,p,vec4(1.0)); return; }
+    vec3 center = reconstructView(uv,d);
+    vec3 px = reconstructView(uv + vec2(1.0/pc.fullResolution.x,0), texture(uDepth,uv+vec2(1.0/pc.fullResolution.x,0)).r);
+    vec3 py = reconstructView(uv + vec2(0,1.0/pc.fullResolution.y), texture(uDepth,uv+vec2(0,1.0/pc.fullResolution.y)).r);
+    vec3 n = normalize(cross(px-center,py-center));
+    const int DIRECTIONS=8;
+    const int STEPS=4;
+    float occ=0.0;
+    float valid=0.0;
+    float golden=2.39996323;
+    for(int i=0;i<DIRECTIONS;i++) {
+        float a=float(i)*golden;
+        vec2 dir=vec2(cos(a),sin(a));
+        float horizon=0.0;
+        for(int s=1;s<=STEPS;s++) {
+            float r=pc.radius*(float(s)/float(STEPS));
+            vec2 suv=uv+dir*r/pc.fullResolution;
+            if(any(lessThan(suv,vec2(0)))||any(greaterThan(suv,vec2(1)))) continue;
+            float sd=texture(uDepth,suv).r;
+            if(sd>=0.999999) continue;
+            vec3 delta=reconstructView(suv,sd)-center;
+            float len=length(delta);
+            if(len<1e-4) continue;
+            float facing=max(dot(n,delta/len)-pc.bias,0.0);
+            float rangeW=1.0-smoothstep(pc.radius*0.35,pc.radius,len);
+            horizon=max(horizon,facing*rangeW);
+        }
+        occ+=horizon;
+        valid+=1.0;
+    }
+    float ao=clamp(1.0-pc.intensity*occ/max(valid,1.0),0.0,1.0);
+    imageStore(uAoOut,p,vec4(ao));
+}

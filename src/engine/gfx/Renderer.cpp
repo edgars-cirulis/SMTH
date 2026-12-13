@@ -324,10 +324,23 @@ void Renderer::makeCascadeViewProjections(const RenderScene& scene, glm::mat4 ou
         const float split = kSplitLambda * logarithmic + (1.0f - kSplitLambda) * uniform;
         outSplits[cascade] = split;
 
-        // Reconstruct the eight world-space corners of this camera-frustum slice.
+        // Give each cascade (except the first) a 10% overlap with the
+        // preceding split interval. The fragment shader blends into this
+        // cascade before the split, so its shadow projection must already
+        // contain those world-space positions.
+        float sliceNear = previousSplit;
+        if (cascade > 0) {
+            const float previousIntervalStart = (cascade == 1) ? cameraNear : outSplits[cascade - 2];
+            const float previousIntervalLength = std::max(previousSplit - previousIntervalStart, 0.001f);
+            const float overlap = previousIntervalLength * 0.10f;
+            sliceNear = std::max(cameraNear, previousSplit - overlap);
+        }
+
+        // Reconstruct the eight world-space corners of this (possibly
+        // overlapped) camera-frustum slice.
         glm::vec3 corners[8]{};
         uint32_t cornerIndex = 0;
-        for (float distance : { previousSplit, split }) {
+        for (float distance : { sliceNear, split }) {
             const float halfHeight = tanHalfFov * distance;
             const float halfWidth = halfHeight * aspect;
             const glm::vec3 sliceCenter = scene.camera.position + forward * distance;
@@ -1198,6 +1211,7 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
     lightUbo.lightColor = scene.sun.color;
     lightUbo.exposure = scene.exposure;
     makeCascadeViewProjections(scene, lightUbo.cascadeViewProj, lightUbo.cascadeSplits);
+    lightUbo.cascadeBlendParams = glm::vec4(std::max(scene.camera.nearPlane, 0.01f), 0.10f, 0.0f, 0.0f);
     lightUbo.lightViewProj = lightUbo.cascadeViewProj[0];  // Compatibility alias.
 
     std::memcpy(frames[fi].cameraUboMapped, &camUbo, sizeof(camUbo));

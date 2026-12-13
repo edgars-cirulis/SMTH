@@ -31,6 +31,7 @@ layout(std140, set = SET_FRAME, binding = BIND_LIGHT) uniform LightUBO {
     mat4 lightViewProj;
     mat4 cascadeViewProj[4];
     vec4 cascadeSplits;
+    vec4 cascadeBlendParams;
 } uLight;
 
 // Four independently addressable 2D depth views, one descriptor per cascade.

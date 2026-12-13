@@ -80,12 +80,38 @@ float sampleCascadeShadow(vec3 worldPos, vec3 N, vec3 L, int cascade) {
 
 float sampleSunShadow(vec3 worldPos, vec3 N, vec3 L) {
     float viewDepth = -(uCamera.view * vec4(worldPos, 1.0)).z;
+
+    // Outside the final camera split, the directional shadow is not covered.
+    if (viewDepth <= 0.0 || viewDepth > uLight.cascadeSplits.w)
+        return 1.0;
+
     int cascade = 0;
     if (viewDepth > uLight.cascadeSplits.x) cascade = 1;
     if (viewDepth > uLight.cascadeSplits.y) cascade = 2;
     if (viewDepth > uLight.cascadeSplits.z) cascade = 3;
-    if (viewDepth > uLight.cascadeSplits.w) return 1.0;
-    return sampleCascadeShadow(worldPos, N, L, cascade);
+
+    float currentVisibility = sampleCascadeShadow(worldPos, N, L, cascade);
+
+    // Blend over the final 10% of each cascade interval. The next cascade's
+    // frustum is expanded backwards by the same amount on the CPU, so both
+    // projections validly cover the complete transition region.
+    if (cascade < 3) {
+        float intervalStart = (cascade == 0)
+            ? uLight.cascadeBlendParams.x
+            : uLight.cascadeSplits[cascade - 1];
+        float intervalEnd = uLight.cascadeSplits[cascade];
+        float intervalLength = max(intervalEnd - intervalStart, 0.001);
+        float blendStart = intervalEnd -
+            intervalLength * clamp(uLight.cascadeBlendParams.y, 0.01, 0.25);
+
+        if (viewDepth > blendStart) {
+            float nextVisibility = sampleCascadeShadow(worldPos, N, L, cascade + 1);
+            float blend = smoothstep(blendStart, intervalEnd, viewDepth);
+            currentVisibility = mix(currentVisibility, nextVisibility, blend);
+        }
+    }
+
+    return currentVisibility;
 }
 
 void main() {

@@ -35,6 +35,8 @@ struct LightUBO {
     glm::mat4 lightViewProj{ 1.0f };  // Compatibility alias for cascade 0.
     glm::mat4 cascadeViewProj[4]{ glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f) };
     glm::vec4 cascadeSplits{ 1.0f, 10.0f, 40.0f, 160.0f };
+    // x = camera near plane; y = cascade transition fraction.
+    glm::vec4 cascadeBlendParams{ 0.1f, 0.10f, 0.0f, 0.0f };
 };
 
 struct MaterialUBO {
