@@ -4,8 +4,8 @@
 #include "VulkanHelpers.hpp"
 #include "engine/assets/GltfLoader.hpp"
 #include "engine/assets/ObjLoader.hpp"
-#include "engine/render/Frustum.hpp"
 #include "engine/core/Log.hpp"
+#include "engine/render/Frustum.hpp"
 
 namespace {
 struct CullingUBO {
@@ -140,6 +140,8 @@ static void createTexture2D(VulkanContext& vk,
 
     vkCmdCopyBufferToImage(up.cmd(), up.stagingBuffer(), tex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
 
+    up.markRecorded();
+
     transitionImage(up.cmd(), tex.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
@@ -221,18 +223,21 @@ void Renderer::createScene(VulkanContext& vk)
         std::string objError;
         if (loadObj("assets/Sponza.obj", obj, objError)) {
             fallbackVertices.reserve(obj.vertices.size());
-            for (const auto& v : obj.vertices) fallbackVertices.push_back(Vertex{v.pos, v.nrm, v.uv});
+            for (const auto& v : obj.vertices)
+                fallbackVertices.push_back(Vertex{ v.pos, v.nrm, v.uv });
             fallbackIndices = std::move(obj.indices);
         } else {
-            fallbackVertices = {{{-50, 0, -50}, {0, 1, 0}, {0, 0}}, {{50, 0, -50}, {0, 1, 0}, {1, 0}},
-                                {{50, 0, 50}, {0, 1, 0}, {1, 1}}, {{-50, 0, 50}, {0, 1, 0}, {0, 1}}};
-            fallbackIndices = {0, 1, 2, 0, 2, 3};
+            fallbackVertices = { { { -50, 0, -50 }, { 0, 1, 0 }, { 0, 0 } },
+                                 { { 50, 0, -50 }, { 0, 1, 0 }, { 1, 0 } },
+                                 { { 50, 0, 50 }, { 0, 1, 0 }, { 1, 1 } },
+                                 { { -50, 0, 50 }, { 0, 1, 0 }, { 0, 1 } } };
+            fallbackIndices = { 0, 1, 2, 0, 2, 3 };
         }
-        sceneSubmeshes = {{0, static_cast<uint32_t>(fallbackIndices.size()), 0}};
+        sceneSubmeshes = { { 0, static_cast<uint32_t>(fallbackIndices.size()), 0 } };
     } else {
         sceneSubmeshes = asset->submeshes;
-        CFGC_LOGF("Loaded glTF scene: %zu vertices, %zu indices, %zu submeshes, %zu materials",
-                  asset->vertices.size(), asset->indices.size(), asset->submeshes.size(), asset->materials.size());
+        CFGC_LOGF("Loaded glTF scene: %zu vertices, %zu indices, %zu submeshes, %zu materials", asset->vertices.size(),
+                  asset->indices.size(), asset->submeshes.size(), asset->materials.size());
     }
 
     const auto& vertices = asset ? asset->vertices : fallbackVertices;
@@ -242,8 +247,8 @@ void Renderer::createScene(VulkanContext& vk)
         throw std::runtime_error("Failed to upload scene mesh: " + err);
     }
 
-    auto createMaterialTexture = [&](const std::filesystem::path& path, Texture& texture, VkFormat format,
-                                     uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    auto createMaterialTexture = [&](const std::filesystem::path& path, Texture& texture, VkFormat format, uint8_t r, uint8_t g, uint8_t b,
+                                     uint8_t a) {
         if (!path.empty()) {
             std::string imageError;
             if (const ImageRGBA8* image = assets.loadTexture(path, imageError)) {
@@ -469,15 +474,15 @@ void Renderer::createMaterialResources(VulkanContext& vk)
     bindings[5].descriptorCount = 1;
     bindings[5].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 
-    VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    VkDescriptorSetLayoutCreateInfo layoutInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
     layoutInfo.bindingCount = 6;
     layoutInfo.pBindings = bindings;
     vkCheck(vkCreateDescriptorSetLayout(dev, &layoutInfo, nullptr, &materialSetLayout), "vkCreateDescriptorSetLayout(material)");
 
     VkDescriptorPoolSize poolSizes[2]{};
-    poolSizes[0] = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 5};
-    poolSizes[1] = {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count};
-    VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    poolSizes[0] = { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, count * 5 };
+    poolSizes[1] = { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, count };
+    VkDescriptorPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     poolInfo.maxSets = count;
     poolInfo.poolSizeCount = 2;
     poolInfo.pPoolSizes = poolSizes;
@@ -485,7 +490,7 @@ void Renderer::createMaterialResources(VulkanContext& vk)
 
     std::vector<VkDescriptorSetLayout> layouts(count, materialSetLayout);
     std::vector<VkDescriptorSet> sets(count);
-    VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    VkDescriptorSetAllocateInfo allocInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
     allocInfo.descriptorPool = materialPool;
     allocInfo.descriptorSetCount = count;
     allocInfo.pSetLayouts = layouts.data();
@@ -495,8 +500,8 @@ void Renderer::createMaterialResources(VulkanContext& vk)
         auto& material = gpuMaterials[i];
         material.descriptorSet = sets[i];
         createBuffer(dev, vk.physicalDevice(), sizeof(ShaderLayout::MaterialUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                     material.ubo, material.uboMem, "vkCreateBuffer(material UBO)");
+                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, material.ubo, material.uboMem,
+                     "vkCreateBuffer(material UBO)");
         material.uboMapped = mapMemory(dev, material.uboMem, sizeof(ShaderLayout::MaterialUBO));
         ShaderLayout::MaterialUBO materialData{};
         if (const Engine::MeshAsset* sourceAsset = assets.getMesh(sceneAsset); sourceAsset && i < sourceAsset->materials.size()) {
@@ -507,17 +512,19 @@ void Renderer::createMaterialResources(VulkanContext& vk)
             materialData.occlusionParams.x = source.occlusionStrength;
             materialData.surfaceParams.x = source.alphaCutoff;
             materialData.surfaceParams.y = source.alphaMask ? 1.0f : 0.0f;
+            materialData.surfaceParams.z = source.doubleSided ? 1.0f : 0.0f;
         }
         std::memcpy(material.uboMapped, &materialData, sizeof(materialData));
 
         VkDescriptorImageInfo images[5]{};
-        const Texture* textures[5] = {&material.baseColor, &material.normal, &material.metalRough, &material.occlusion, &material.emissive};
+        const Texture* textures[5] = { &material.baseColor, &material.normal, &material.metalRough, &material.occlusion,
+                                       &material.emissive };
         for (uint32_t t = 0; t < 5; ++t) {
             images[t].sampler = textures[t]->sampler;
             images[t].imageView = textures[t]->view;
             images[t].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
-        VkDescriptorBufferInfo bufferInfo{material.ubo, 0, sizeof(ShaderLayout::MaterialUBO)};
+        VkDescriptorBufferInfo bufferInfo{ material.ubo, 0, sizeof(ShaderLayout::MaterialUBO) };
         VkWriteDescriptorSet writes[6]{};
         for (uint32_t b = 0; b < 5; ++b) {
             writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -545,14 +552,18 @@ void Renderer::destroyMaterialResources(VulkanContext& vk)
             vkUnmapMemory(dev, material.uboMem);
             material.uboMapped = nullptr;
         }
-        if (material.ubo) vkDestroyBuffer(dev, material.ubo, nullptr);
-        if (material.uboMem) vkFreeMemory(dev, material.uboMem, nullptr);
+        if (material.ubo)
+            vkDestroyBuffer(dev, material.ubo, nullptr);
+        if (material.uboMem)
+            vkFreeMemory(dev, material.uboMem, nullptr);
         material.ubo = {};
         material.uboMem = {};
         material.descriptorSet = {};
     }
-    if (materialPool) vkDestroyDescriptorPool(dev, materialPool, nullptr);
-    if (materialSetLayout) vkDestroyDescriptorSetLayout(dev, materialSetLayout, nullptr);
+    if (materialPool)
+        vkDestroyDescriptorPool(dev, materialPool, nullptr);
+    if (materialSetLayout)
+        vkDestroyDescriptorSetLayout(dev, materialSetLayout, nullptr);
     materialPool = {};
     materialSetLayout = {};
 }
@@ -1110,7 +1121,8 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
 
             for (const DrawItem* pd : visible) {
                 for (const auto& submesh : sceneSubmeshes) {
-                    const uint32_t materialIndex = std::min<uint32_t>(submesh.materialIndex, static_cast<uint32_t>(gpuMaterials.size() - 1));
+                    const uint32_t materialIndex =
+                        std::min<uint32_t>(submesh.materialIndex, static_cast<uint32_t>(gpuMaterials.size() - 1));
                     const VkDescriptorSet materialSet = gpuMaterials[materialIndex].descriptorSet;
                     vkCmdBindDescriptorSets(pcmd, VK_PIPELINE_BIND_POINT_GRAPHICS, meshLayout, 1, 1, &materialSet, 0, nullptr);
                     vkCmdDrawIndexed(pcmd, submesh.indexCount, 1, submesh.firstIndex, 0, pd->transformIndex);

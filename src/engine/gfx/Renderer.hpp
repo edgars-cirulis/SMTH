@@ -4,9 +4,9 @@
 #include "VulkanContext.hpp"
 
 #include "Mesh.hpp"
-#include "engine/assets/AssetManager.hpp"
 #include "RenderGraph.hpp"
 #include "UploadManager.hpp"
+#include "engine/assets/AssetManager.hpp"
 
 #include "../render/ShaderLayouts.hpp"
 

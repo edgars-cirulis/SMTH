@@ -1,8 +1,8 @@
 #pragma once
 
+#include "AssetTypes.hpp"
 #include "engine/assets/GltfLoader.hpp"
 #include "engine/assets/ImageLoaderWIC.hpp"
-#include "AssetTypes.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -20,7 +20,7 @@ struct AssetHandle {
 };
 
 struct MaterialAsset {
-    glm::vec4 baseColorFactor{1.0f};
+    glm::vec4 baseColorFactor{ 1.0f };
     float metallicFactor = 1.0f;
     float roughnessFactor = 1.0f;
     std::filesystem::path baseColorTexture;
@@ -28,7 +28,7 @@ struct MaterialAsset {
     std::filesystem::path metallicRoughnessTexture;
     std::filesystem::path occlusionTexture;
     std::filesystem::path emissiveTexture;
-    glm::vec3 emissiveFactor{0.0f};
+    glm::vec3 emissiveFactor{ 0.0f };
     float occlusionStrength = 1.0f;
     float alphaCutoff = 0.5f;
     bool alphaMask = false;
@@ -47,12 +47,12 @@ struct MeshAsset {
     std::vector<std::uint32_t> indices;
     std::vector<MaterialAsset> materials;
     std::vector<SubmeshAsset> submeshes;
-    glm::vec3 boundsMin{0.0f};
-    glm::vec3 boundsMax{0.0f};
+    glm::vec3 boundsMin{ 0.0f };
+    glm::vec3 boundsMax{ 0.0f };
 };
 
 class AssetManager {
-public:
+   public:
     // Repeated loads of the same normalized path return the same live handle.
     [[nodiscard]] AssetHandle loadMesh(const std::filesystem::path& path, std::string& error);
     [[nodiscard]] const MeshAsset* getMesh(AssetHandle handle) const noexcept;
@@ -66,7 +66,7 @@ public:
     [[nodiscard]] std::size_t meshCount() const noexcept;
     [[nodiscard]] std::size_t textureCount() const noexcept;
 
-private:
+   private:
     struct MeshSlot {
         std::uint32_t generation = 1;
         bool occupied = false;
@@ -81,4 +81,4 @@ private:
     std::unordered_map<std::string, ImageRGBA8> textureCache_;
 };
 
-} // namespace Engine
+}  // namespace Engine

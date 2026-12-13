@@ -1,8 +1,8 @@
 #pragma once
 
-#include "engine/assets/AssetTypes.hpp"
 #include "UploadManager.hpp"
 #include "VulkanContext.hpp"
+#include "engine/assets/AssetTypes.hpp"
 
 #include <cstdint>
 #include <vector>

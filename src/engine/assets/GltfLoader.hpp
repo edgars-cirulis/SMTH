@@ -16,7 +16,7 @@ struct GltfMaterialData {
     std::string metallicRoughnessUri;
     std::string occlusionUri;
     std::string emissiveUri;
-    glm::vec3 emissiveFactor{0.0f};
+    glm::vec3 emissiveFactor{ 0.0f };
     float occlusionStrength = 1.0f;
     float alphaCutoff = 0.5f;
     bool alphaMask = false;

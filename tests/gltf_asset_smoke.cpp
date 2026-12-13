@@ -29,7 +29,7 @@ int main()
             return 4;
         }
     }
-    std::cout << "Sponza: " << scene.vertices.size() << " vertices, " << scene.indices.size() << " indices, "
-              << scene.submeshes.size() << " submeshes, " << scene.materials.size() << " materials\n";
+    std::cout << "Sponza: " << scene.vertices.size() << " vertices, " << scene.indices.size() << " indices, " << scene.submeshes.size()
+              << " submeshes, " << scene.materials.size() << " materials\n";
     return 0;
 }

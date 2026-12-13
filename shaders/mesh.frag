@@ -56,6 +56,13 @@ void main() {
     
     vec3 N = normalize(vNrm);
     vec3 T = normalize(vTangent.xyz);
+
+    // glTF doubleSided materials must shade their back faces with the
+    // normal reversed. The renderer currently keeps one no-cull pipeline
+    // for all materials, so apply the glTF rule in the fragment stage.
+    if (!gl_FrontFacing && uMaterial.surfaceParams.z > 0.5) {
+        N = -N;
+    }
     
     T = normalize(T - N * dot(N, T));
     vec3 B = cross(N, T) * vTangent.w;
@@ -104,11 +111,18 @@ void main() {
     vec3 col = (diffuse + specular) * radiance * NoL;
 
     float hemi = clamp(Nw.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 skyAmb = mix(vec3(0.02, 0.02, 0.025), vec3(0.12, 0.15, 0.20), pow(hemi, 1.4));
+    // A practical indoor-friendly hemispherical ambient term. This is not
+    // a replacement for image-based lighting, but prevents unlit interior
+    // faces from collapsing to black while an HDR environment is unavailable.
+    vec3 groundAmbient = vec3(0.16, 0.15, 0.14);
+    vec3 skyAmbient = vec3(0.48, 0.54, 0.62);
+    vec3 skyAmb = mix(groundAmbient, skyAmbient, pow(hemi, 1.15));
     float occlusionSample = texture(tOcclusion, vUv).r;
     float occlusion = mix(1.0, occlusionSample, clamp(uMaterial.occlusionParams.x, 0.0, 1.0));
+    // Keep ambient occlusion confined to indirect light. Direct sun remains
+    // unaffected, matching the intended glTF PBR separation.
     col += (albedo / PI) * skyAmb * occlusion;
-    col += F0 * 0.02;
+    col += F0 * 0.035;
     col += texture(tEmissive, vUv).rgb * uMaterial.emissiveFactor.rgb;
 
     col *= max(uLight.exposure, 0.0001);

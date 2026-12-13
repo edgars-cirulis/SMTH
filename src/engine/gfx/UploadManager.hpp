@@ -1,3 +1,4 @@
+
 #pragma once
 
 #include "VulkanContext.hpp"
@@ -14,16 +15,23 @@ class UploadManager {
     };
 
     void init(VulkanContext& vk, VkDeviceSize perFrameBytes = 64ull * 1024ull * 1024ull);
+
     void shutdown(VulkanContext& vk);
 
     void beginFrame(VulkanContext& vk);
     void endFrame(VulkanContext& vk);
 
     Allocation alloc(VkDeviceSize size, VkDeviceSize alignment = 16);
+
     void copyToBuffer(VkBuffer dst, VkDeviceSize dstOffset, VkDeviceSize srcOffset, VkDeviceSize size);
+
     bool uploadToBuffer(VkBuffer dst, VkDeviceSize dstOffset, const void* data, VkDeviceSize size, VkDeviceSize alignment = 16);
 
+    // Call after recording direct commands using cmd().
+    void markRecorded();
+
     VkCommandBuffer cmd() const { return currentCmd; }
+
     VkBuffer stagingBuffer() const { return cur ? cur->staging : VK_NULL_HANDLE; }
 
    private:
@@ -42,11 +50,11 @@ class UploadManager {
     };
 
     static VkDeviceSize alignUp(VkDeviceSize v, VkDeviceSize a);
+
     void flushCurrentBatch();
 
-    VkDevice device = VK_NULL_HANDLE;
-    VkQueue queue = VK_NULL_HANDLE;
     std::vector<Frame> frames;
     Frame* cur = nullptr;
+    VulkanContext* context = nullptr;
     VkCommandBuffer currentCmd = VK_NULL_HANDLE;
 };

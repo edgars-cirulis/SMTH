@@ -464,7 +464,8 @@ static void gatherNodeRecursive(int nodeIndex,
                     uint32_t materialIndex = UINT32_MAX;
                     if (auto itMat = prim.find("material"); itMat != prim.end() && itMat->second.is_num()) {
                         const int parsed = static_cast<int>(itMat->second.as_num());
-                        if (parsed >= 0) materialIndex = static_cast<uint32_t>(parsed);
+                        if (parsed >= 0)
+                            materialIndex = static_cast<uint32_t>(parsed);
                     }
                     uint32_t base = (uint32_t)outV.size();
                     outV.resize(outV.size() + pos.size() / 3);
@@ -496,7 +497,7 @@ static void gatherNodeRecursive(int nodeIndex,
                         }
                         outI.push_back(base + v);
                     }
-                    outSubmeshes.push_back(GltfSubmeshData{firstIndex, static_cast<uint32_t>(idx.size()), materialIndex});
+                    outSubmeshes.push_back(GltfSubmeshData{ firstIndex, static_cast<uint32_t>(idx.size()), materialIndex });
                 }
             }
         }
@@ -595,53 +596,68 @@ bool loadGltfScene(const std::string& path, GltfSceneData& out, std::string& err
 
     auto parseMaterial = [&](const mini_json::Value& matValue) {
         GltfMaterialData material{};
-        if (!matValue.is_obj()) return material;
+        if (!matValue.is_obj())
+            return material;
         const auto& mat = matValue.as_obj();
         if (auto itP = mat.find("pbrMetallicRoughness"); itP != mat.end() && itP->second.is_obj()) {
             const auto& pbr = itP->second.as_obj();
             if (auto it = pbr.find("baseColorFactor"); it != pbr.end() && it->second.is_arr()) {
                 const auto& a = it->second.as_arr();
                 if (a.size() >= 4 && a[0].is_num() && a[1].is_num() && a[2].is_num() && a[3].is_num())
-                    material.baseColorFactor = glm::vec4((float)a[0].as_num(), (float)a[1].as_num(), (float)a[2].as_num(), (float)a[3].as_num());
+                    material.baseColorFactor =
+                        glm::vec4((float)a[0].as_num(), (float)a[1].as_num(), (float)a[2].as_num(), (float)a[3].as_num());
             }
-            if (auto it = pbr.find("metallicFactor"); it != pbr.end() && it->second.is_num()) material.metallicFactor = (float)it->second.as_num();
-            if (auto it = pbr.find("roughnessFactor"); it != pbr.end() && it->second.is_num()) material.roughnessFactor = (float)it->second.as_num();
+            if (auto it = pbr.find("metallicFactor"); it != pbr.end() && it->second.is_num())
+                material.metallicFactor = (float)it->second.as_num();
+            if (auto it = pbr.find("roughnessFactor"); it != pbr.end() && it->second.is_num())
+                material.roughnessFactor = (float)it->second.as_num();
             if (auto it = pbr.find("baseColorTexture"); it != pbr.end() && it->second.is_obj()) {
                 auto ti = it->second.as_obj().find("index");
-                if (ti != it->second.as_obj().end() && ti->second.is_num()) material.baseColorUri = resolveTextureUri((int)ti->second.as_num());
+                if (ti != it->second.as_obj().end() && ti->second.is_num())
+                    material.baseColorUri = resolveTextureUri((int)ti->second.as_num());
             }
             if (auto it = pbr.find("metallicRoughnessTexture"); it != pbr.end() && it->second.is_obj()) {
                 auto ti = it->second.as_obj().find("index");
-                if (ti != it->second.as_obj().end() && ti->second.is_num()) material.metallicRoughnessUri = resolveTextureUri((int)ti->second.as_num());
+                if (ti != it->second.as_obj().end() && ti->second.is_num())
+                    material.metallicRoughnessUri = resolveTextureUri((int)ti->second.as_num());
             }
         }
         if (auto it = mat.find("normalTexture"); it != mat.end() && it->second.is_obj()) {
             auto ti = it->second.as_obj().find("index");
-            if (ti != it->second.as_obj().end() && ti->second.is_num()) material.normalUri = resolveTextureUri((int)ti->second.as_num());
+            if (ti != it->second.as_obj().end() && ti->second.is_num())
+                material.normalUri = resolveTextureUri((int)ti->second.as_num());
         }
         if (auto it = mat.find("occlusionTexture"); it != mat.end() && it->second.is_obj()) {
             const auto& texture = it->second.as_obj();
             auto ti = texture.find("index");
-            if (ti != texture.end() && ti->second.is_num()) material.occlusionUri = resolveTextureUri((int)ti->second.as_num());
+            if (ti != texture.end() && ti->second.is_num())
+                material.occlusionUri = resolveTextureUri((int)ti->second.as_num());
             auto strength = texture.find("strength");
-            if (strength != texture.end() && strength->second.is_num()) material.occlusionStrength = (float)strength->second.as_num();
+            if (strength != texture.end() && strength->second.is_num())
+                material.occlusionStrength = (float)strength->second.as_num();
         }
         if (auto it = mat.find("emissiveTexture"); it != mat.end() && it->second.is_obj()) {
             auto ti = it->second.as_obj().find("index");
-            if (ti != it->second.as_obj().end() && ti->second.is_num()) material.emissiveUri = resolveTextureUri((int)ti->second.as_num());
+            if (ti != it->second.as_obj().end() && ti->second.is_num())
+                material.emissiveUri = resolveTextureUri((int)ti->second.as_num());
         }
         if (auto it = mat.find("emissiveFactor"); it != mat.end() && it->second.is_arr() && it->second.as_arr().size() >= 3) {
             const auto& e = it->second.as_arr();
-            if (e[0].is_num() && e[1].is_num() && e[2].is_num()) material.emissiveFactor = glm::vec3((float)e[0].as_num(), (float)e[1].as_num(), (float)e[2].as_num());
+            if (e[0].is_num() && e[1].is_num() && e[2].is_num())
+                material.emissiveFactor = glm::vec3((float)e[0].as_num(), (float)e[1].as_num(), (float)e[2].as_num());
         }
-        if (auto it = mat.find("alphaMode"); it != mat.end() && it->second.is_str()) material.alphaMask = it->second.as_str() == "MASK";
-        if (auto it = mat.find("alphaCutoff"); it != mat.end() && it->second.is_num()) material.alphaCutoff = (float)it->second.as_num();
-        if (auto it = mat.find("doubleSided"); it != mat.end() && it->second.is_bool()) material.doubleSided = it->second.as_bool();
+        if (auto it = mat.find("alphaMode"); it != mat.end() && it->second.is_str())
+            material.alphaMask = it->second.as_str() == "MASK";
+        if (auto it = mat.find("alphaCutoff"); it != mat.end() && it->second.is_num())
+            material.alphaCutoff = (float)it->second.as_num();
+        if (auto it = mat.find("doubleSided"); it != mat.end() && it->second.is_bool())
+            material.doubleSided = it->second.as_bool();
         return material;
     };
     if (auto* mats = root.get("materials"); mats && mats->is_arr()) {
         out.materials.reserve(mats->as_arr().size() + 1);
-        for (const auto& m : mats->as_arr()) out.materials.push_back(parseMaterial(m));
+        for (const auto& m : mats->as_arr())
+            out.materials.push_back(parseMaterial(m));
     }
     // glTF primitives without a material use the glTF default material.
     out.materials.push_back(GltfMaterialData{});
@@ -671,9 +687,12 @@ bool loadGltfScene(const std::string& path, GltfSceneData& out, std::string& err
     if (!ok)
         return false;
     for (auto& submesh : out.submeshes) {
-        if (submesh.materialIndex == UINT32_MAX || submesh.materialIndex >= defaultMaterialIndex) submesh.materialIndex = defaultMaterialIndex;
+        if (submesh.materialIndex == UINT32_MAX || submesh.materialIndex >= defaultMaterialIndex)
+            submesh.materialIndex = defaultMaterialIndex;
     }
-    out.submeshes.erase(std::remove_if(out.submeshes.begin(), out.submeshes.end(), [](const GltfSubmeshData& sm) { return sm.indexCount == 0; }), out.submeshes.end());
+    out.submeshes.erase(
+        std::remove_if(out.submeshes.begin(), out.submeshes.end(), [](const GltfSubmeshData& sm) { return sm.indexCount == 0; }),
+        out.submeshes.end());
     if (out.vertices.empty() || out.indices.empty()) {
         err = "Loaded glTF but got no triangles";
         return false;
