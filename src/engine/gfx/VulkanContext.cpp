@@ -25,6 +25,7 @@ struct DeviceFeatureSupport {
     bool hasShaderDrawParametersExtension = false;
     bool hasDrawIndirectCountExtension = false;
     bool shaderDrawParameters = false;
+    bool shaderStorageImageExtendedFormats = false;
     bool dynamicRendering = false;
     bool synchronization2 = false;
     bool drawIndirectCount = false;
@@ -100,6 +101,7 @@ DeviceFeatureSupport queryDeviceFeatureSupport(VkPhysicalDevice device, PFN_vkGe
 
     result.multiDrawIndirect = supported.features.multiDrawIndirect == VK_TRUE;
     result.drawIndirectFirstInstance = supported.features.drawIndirectFirstInstance == VK_TRUE;
+    result.shaderStorageImageExtendedFormats = supported.features.shaderStorageImageExtendedFormats == VK_TRUE;
     result.shaderDrawParameters =
         (result.core11 || result.hasShaderDrawParametersExtension) && shaderDrawQuery.shaderDrawParameters == VK_TRUE;
     result.dynamicRendering = (result.core13 || result.hasDynamicRenderingExtension) && dynamicQuery.dynamicRendering == VK_TRUE;
@@ -149,6 +151,11 @@ VkImage VulkanContext::depthImage() const
 VkImageView VulkanContext::depthView() const
 {
     return acquiredImage < depthResources.size() ? depthResources[acquiredImage].view : VK_NULL_HANDLE;
+}
+
+VkImageView VulkanContext::depthSampleView() const
+{
+    return acquiredImage < depthResources.size() ? depthResources[acquiredImage].sampledView : VK_NULL_HANDLE;
 }
 
 VkImageLayout* VulkanContext::depthImageLayoutPtr()
@@ -269,6 +276,8 @@ void VulkanContext::shutdown()
 
     if (dev) {
         for (auto& image : transientImagesFree) {
+            if (image.sampledView && image.sampledView != image.view)
+                vkDestroyImageView(dev, image.sampledView, nullptr);
             if (image.view)
                 vkDestroyImageView(dev, image.view, nullptr);
             if (image.image)
@@ -280,6 +289,8 @@ void VulkanContext::shutdown()
 
         for (uint32_t i = 0; i < MAX_FRAMES; ++i) {
             for (auto& image : transientImagesInFlight[i]) {
+                if (image.sampledView && image.sampledView != image.view)
+                    vkDestroyImageView(dev, image.sampledView, nullptr);
                 if (image.view)
                     vkDestroyImageView(dev, image.view, nullptr);
                 if (image.image)
@@ -369,6 +380,8 @@ void VulkanContext::cleanupSwapchain()
 
     if (dev) {
         for (auto& depth : depthResources) {
+            if (depth.sampledView && depth.sampledView != depth.view)
+                vkDestroyImageView(dev, depth.sampledView, nullptr);
             if (depth.view)
                 vkDestroyImageView(dev, depth.view, nullptr);
             if (depth.image)
@@ -594,6 +607,7 @@ void VulkanContext::createDevice()
     useDynamicRendering = caps.dynamicRendering;
     useSync2 = caps.synchronization2;
     shaderDrawParametersSupported = caps.shaderDrawParameters;
+    storageImageExtendedFormatsSupported = caps.shaderStorageImageExtendedFormats;
     indirectCountSupported = caps.drawIndirectCount;
     multiDrawIndirectSupported = caps.multiDrawIndirect;
     drawIndirectFirstInstanceSupported = caps.drawIndirectFirstInstance;
@@ -666,6 +680,9 @@ void VulkanContext::createDevice()
     enabled.features = {};
     enabled.features.multiDrawIndirect = multiDrawIndirectSupported ? VK_TRUE : VK_FALSE;
     enabled.features.drawIndirectFirstInstance = drawIndirectFirstInstanceSupported ? VK_TRUE : VK_FALSE;
+    // Optional feature: enables storage-image formats beyond the Vulkan core set
+    // (for example compact single/dual-channel AO targets) when the GPU supports it.
+    enabled.features.shaderStorageImageExtendedFormats = storageImageExtendedFormatsSupported ? VK_TRUE : VK_FALSE;
     enabled.pNext = enableChain;
 
     VkDeviceCreateInfo dci{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
@@ -687,6 +704,7 @@ void VulkanContext::createDevice()
               VK_VERSION_PATCH(props.apiVersion), props.vendorID, props.deviceID);
     CFGC_LOGF("VRAM (device-local heap): %.0f MiB", deviceLocalBytes / 1048576.0);
     CFGC_LOGF("Shader draw parameters: %s", shaderDrawParametersSupported ? "enabled" : "disabled");
+    CFGC_LOGF("Extended storage image formats: %s", storageImageExtendedFormatsSupported ? "enabled" : "disabled");
     CFGC_LOGF("Multi draw indirect: %s", multiDrawIndirectSupported ? "enabled" : "disabled");
     CFGC_LOGF("Draw indirect first instance: %s", drawIndirectFirstInstanceSupported ? "enabled" : "disabled");
     CFGC_LOGF("Dynamic rendering: %s", useDynamicRendering ? "enabled" : "disabled");
@@ -880,14 +898,16 @@ void VulkanContext::createDepthResources()
     for (const VkFormat format : candidates) {
         VkFormatProperties properties{};
         vkGetPhysicalDeviceFormatProperties(phys, format, &properties);
-        if (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) {
+        constexpr VkFormatFeatureFlags requiredFeatures =
+            VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        if ((properties.optimalTilingFeatures & requiredFeatures) == requiredFeatures) {
             depthFmt = format;
             break;
         }
     }
 
     if (depthFmt == VK_FORMAT_UNDEFINED)
-        throw std::runtime_error("No supported depth attachment format");
+        throw std::runtime_error("No depth format supports both depth/stencil attachment and sampled-image usage");
 
     const VkImageAspectFlags aspect = (depthFmt == VK_FORMAT_D32_SFLOAT_S8_UINT || depthFmt == VK_FORMAT_D24_UNORM_S8_UINT)
                                           ? (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
@@ -904,7 +924,7 @@ void VulkanContext::createDepthResources()
             imageInfo.arrayLayers = 1;
             imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
             imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-            imageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+            imageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
             imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
             imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -930,11 +950,23 @@ void VulkanContext::createDepthResources()
             viewInfo.subresourceRange.baseArrayLayer = 0;
             viewInfo.subresourceRange.layerCount = 1;
 
-            vkCheck(vkCreateImageView(dev, &viewInfo, nullptr, &depth.view), "vkCreateImageView(depth)");
+            vkCheck(vkCreateImageView(dev, &viewInfo, nullptr, &depth.view), "vkCreateImageView(depth-attachment)");
+
+            // A combined depth/stencil attachment view is correct for rendering,
+            // but sampled depth descriptors should expose only the depth aspect.
+            if (aspect & VK_IMAGE_ASPECT_STENCIL_BIT) {
+                VkImageViewCreateInfo sampledViewInfo = viewInfo;
+                sampledViewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+                vkCheck(vkCreateImageView(dev, &sampledViewInfo, nullptr, &depth.sampledView), "vkCreateImageView(depth-sampled)");
+            } else {
+                depth.sampledView = depth.view;
+            }
             depth.layout = VK_IMAGE_LAYOUT_UNDEFINED;
         }
     } catch (...) {
         for (auto& depth : depthResources) {
+            if (depth.sampledView && depth.sampledView != depth.view)
+                vkDestroyImageView(dev, depth.sampledView, nullptr);
             if (depth.view)
                 vkDestroyImageView(dev, depth.view, nullptr);
             if (depth.image)
@@ -964,7 +996,7 @@ void VulkanContext::createRenderPass()
     attachments[1].format = depthFmt;
     attachments[1].samples = VK_SAMPLE_COUNT_1_BIT;
     attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    attachments[1].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     attachments[1].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -1149,12 +1181,20 @@ void VulkanContext::beginMainPass(VkCommandBuffer cmd)
                                                        : VK_IMAGE_ASPECT_DEPTH_BIT;
         depthBarrier.subresourceRange.levelCount = 1;
         depthBarrier.subresourceRange.layerCount = 1;
-        depthBarrier.srcAccessMask = 0;
+        VkPipelineStageFlags sourceDepthStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        if (depth.layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) {
+            sourceDepthStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+            depthBarrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        } else if (depth.layout != VK_IMAGE_LAYOUT_UNDEFINED) {
+            sourceDepthStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            depthBarrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        } else {
+            depthBarrier.srcAccessMask = 0;
+        }
         depthBarrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                             VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, 0, 0, nullptr, 0,
-                             nullptr, 1, &depthBarrier);
+        vkCmdPipelineBarrier(cmd, sourceDepthStage, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &depthBarrier);
         depth.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
         VkClearValue colorClear{};
@@ -1173,7 +1213,7 @@ void VulkanContext::beginMainPass(VkCommandBuffer cmd)
         depthAttachment.imageView = depth.view;
         depthAttachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         depthAttachment.clearValue = depthClear;
 
         VkRenderingInfoKHR renderingInfo{ VK_STRUCTURE_TYPE_RENDERING_INFO_KHR };
@@ -1398,6 +1438,20 @@ VulkanContext::TransientImage2D VulkanContext::acquireTransientImage2D(std::stri
         return r;
     }
 
+    VkFormatProperties formatProperties{};
+    vkGetPhysicalDeviceFormatProperties(phys, format, &formatProperties);
+    VkFormatFeatureFlags requiredFormatFeatures = 0;
+    if (usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+        requiredFormatFeatures |= VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    if (usage & VK_IMAGE_USAGE_STORAGE_BIT)
+        requiredFormatFeatures |= VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
+    if (usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+        requiredFormatFeatures |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+    if (usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
+        requiredFormatFeatures |= VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    if ((formatProperties.optimalTilingFeatures & requiredFormatFeatures) != requiredFormatFeatures)
+        throw std::runtime_error("Transient image format lacks the optimal-tiling features required by its VkImageUsage flags");
+
     TransientImage2D r{};
     r.format = format;
     r.extent = extent;
@@ -1417,7 +1471,25 @@ VulkanContext::TransientImage2D VulkanContext::acquireTransientImage2D(std::stri
     ici.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
     createImage2D(dev, phys, ici, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, r.image, r.memory, "acquireTransientImage2D");
-    r.view = createImageView2D(dev, r.image, format, aspect, 1);
+    try {
+        r.view = createImageView2D(dev, r.image, format, aspect, 1);
+        if (usage & VK_IMAGE_USAGE_SAMPLED_BIT) {
+            if ((aspect & VK_IMAGE_ASPECT_DEPTH_BIT) && (aspect & VK_IMAGE_ASPECT_STENCIL_BIT))
+                r.sampledView = createImageView2D(dev, r.image, format, VK_IMAGE_ASPECT_DEPTH_BIT, 1);
+            else
+                r.sampledView = r.view;
+        }
+    } catch (...) {
+        if (r.sampledView && r.sampledView != r.view)
+            vkDestroyImageView(dev, r.sampledView, nullptr);
+        if (r.view)
+            vkDestroyImageView(dev, r.view, nullptr);
+        if (r.image)
+            vkDestroyImage(dev, r.image, nullptr);
+        if (r.memory)
+            vkFreeMemory(dev, r.memory, nullptr);
+        throw;
+    }
     if (!debugName.empty()) {
         setObjectName(VK_OBJECT_TYPE_IMAGE, (uint64_t)r.image, std::string(debugName).c_str());
         setObjectName(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)r.view, std::string(debugName).c_str());

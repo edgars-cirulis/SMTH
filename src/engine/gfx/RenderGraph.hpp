@@ -30,6 +30,8 @@ class RenderGraph {
         ColorAttachment,
         DepthAttachment,
         Sampled,
+        SampledDepth,
+        Storage,
         Present,
     };
 
@@ -66,6 +68,14 @@ class RenderGraph {
 
     ImageHandle backbuffer() const { return backbufferHandle; }
     ImageHandle depth() const { return depthHandle; }
+
+    // Resolve the view appropriate for the declared use. Depth images may have
+    // a depth-only sampled view distinct from their depth/stencil attachment view.
+    VkImageView imageView(ImageHandle h, ImageUse use) const;
+    VkImage image(ImageHandle h) const;
+    VkFormat imageFormat(ImageHandle h) const;
+    VkExtent2D imageExtent(ImageHandle h) const;
+    static VkImageLayout layoutForImageUse(ImageUse use);
 
     BufferHandle importBuffer(VkBuffer buffer);
     ImageHandle createTransientImage2D(VulkanContext& vk,
@@ -134,7 +144,9 @@ class RenderGraph {
         std::pmr::string name;
         VkImage image = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
+        VkImageView sampledView = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkImageUsageFlags usage = 0;
         VkFormat format = VK_FORMAT_UNDEFINED;
         VkExtent2D extent{};
         VkImageAspectFlags aspectMask = 0;
@@ -188,6 +200,7 @@ class RenderGraph {
         VkImageAspectFlags aspect = 0;
         VkImage image = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
+        VkImageView sampledView = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
     };
 

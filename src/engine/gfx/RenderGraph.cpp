@@ -133,6 +133,74 @@ RenderGraph::BufferHandle RenderGraph::importBuffer(VkBuffer buffer)
     return BufferHandle{ id };
 }
 
+VkImageView RenderGraph::imageView(ImageHandle h, ImageUse use) const
+{
+    if (h.id >= images.size())
+        throw std::out_of_range("Invalid RenderGraph image handle");
+    const ImageResource& resource = images[h.id];
+    if (use == ImageUse::SampledDepth) {
+        if ((resource.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) == 0)
+            throw std::runtime_error("SampledDepth view requested for a non-depth RenderGraph image");
+        if ((resource.usage & VK_IMAGE_USAGE_SAMPLED_BIT) == 0)
+            throw std::runtime_error("SampledDepth view requested for an image without sampled usage");
+        const VkImageView view = resource.sampledView ? resource.sampledView : resource.view;
+        if (!view)
+            throw std::runtime_error("RenderGraph sampled depth image has no image view");
+        return view;
+    }
+    if (use == ImageUse::Sampled) {
+        if ((resource.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) == 0)
+            throw std::runtime_error("Sampled color view requested for a non-color RenderGraph image; use SampledDepth for depth");
+        if ((resource.usage & VK_IMAGE_USAGE_SAMPLED_BIT) == 0)
+            throw std::runtime_error("Sampled view requested for an image without sampled usage");
+    } else if (use == ImageUse::Storage && (resource.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0) {
+        throw std::runtime_error("Storage view requested for an image without storage usage");
+    }
+    if (!resource.view)
+        throw std::runtime_error("RenderGraph image has no image view");
+    return resource.view;
+}
+
+VkImage RenderGraph::image(ImageHandle h) const
+{
+    if (h.id >= images.size())
+        throw std::out_of_range("Invalid RenderGraph image handle");
+    return images[h.id].image;
+}
+
+VkFormat RenderGraph::imageFormat(ImageHandle h) const
+{
+    if (h.id >= images.size())
+        throw std::out_of_range("Invalid RenderGraph image handle");
+    return images[h.id].format;
+}
+
+VkExtent2D RenderGraph::imageExtent(ImageHandle h) const
+{
+    if (h.id >= images.size())
+        throw std::out_of_range("Invalid RenderGraph image handle");
+    return images[h.id].extent;
+}
+
+VkImageLayout RenderGraph::layoutForImageUse(ImageUse use)
+{
+    switch (use) {
+        case ImageUse::ColorAttachment:
+            return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        case ImageUse::DepthAttachment:
+            return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        case ImageUse::Sampled:
+            return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        case ImageUse::SampledDepth:
+            return VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+        case ImageUse::Storage:
+            return VK_IMAGE_LAYOUT_GENERAL;
+        case ImageUse::Present:
+            return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    }
+    return VK_IMAGE_LAYOUT_UNDEFINED;
+}
+
 void RenderGraph::addPass(std::string_view name, PassType type, SetupFn setup, ExecFn exec)
 {
     Pass p;
@@ -185,13 +253,15 @@ void RenderGraph::stagesAccessForImageUse(ImageUse use,
     switch (use) {
         case ImageUse::ColorAttachment:
             stage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-            access = write ? VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT : VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+            access = write ? (VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)
+                           : VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
             layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             aspect = VK_IMAGE_ASPECT_COLOR_BIT;
             break;
         case ImageUse::DepthAttachment:
             stage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-            access = write ? VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT : VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+            access = write ? (VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
+                           : VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
             layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
             aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
             break;
@@ -199,6 +269,18 @@ void RenderGraph::stagesAccessForImageUse(ImageUse use,
             stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
             access = VK_ACCESS_2_SHADER_READ_BIT;
             layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+            break;
+        case ImageUse::SampledDepth:
+            stage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            access = VK_ACCESS_2_SHADER_READ_BIT;
+            layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+            aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+            break;
+        case ImageUse::Storage:
+            stage = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            access = write ? (VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT) : VK_ACCESS_2_SHADER_READ_BIT;
+            layout = VK_IMAGE_LAYOUT_GENERAL;
             aspect = VK_IMAGE_ASPECT_COLOR_BIT;
             break;
         case ImageUse::Present:
@@ -258,8 +340,44 @@ void RenderGraph::applyBarriers(VulkanContext& vk, VkCommandBuffer cmd, const Pa
         VkImageLayout desiredLayout{};
         VkImageAspectFlags aspect{};
         stagesAccessForImageUse(ia.use, ia.write, dstStage, dstAccess, desiredLayout, aspect);
-        if (ia.use == ImageUse::DepthAttachment && res.aspectMask != 0)
+
+        VkImageUsageFlags requiredUsage = 0;
+        switch (ia.use) {
+            case ImageUse::ColorAttachment:
+                requiredUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+                break;
+            case ImageUse::DepthAttachment:
+                requiredUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+                break;
+            case ImageUse::Sampled:
+            case ImageUse::SampledDepth:
+                requiredUsage = VK_IMAGE_USAGE_SAMPLED_BIT;
+                break;
+            case ImageUse::Storage:
+                requiredUsage = VK_IMAGE_USAGE_STORAGE_BIT;
+                break;
+            case ImageUse::Present:
+                break;
+        }
+        if (requiredUsage != 0 && (res.usage & requiredUsage) != requiredUsage)
+            throw std::runtime_error("RenderGraph image '" + std::string(res.name.data(), res.name.size()) +
+                                     "' was used without the required VkImageUsage flag");
+
+        if (ia.use == ImageUse::DepthAttachment || ia.use == ImageUse::SampledDepth) {
+            if ((res.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) == 0)
+                throw std::runtime_error("RenderGraph depth image use requires a depth aspect");
+            // Without separateDepthStencilLayouts enabled, depth and stencil of a
+            // combined format must transition together. The sampled view remains
+            // depth-only so texture sampling never exposes stencil data.
             aspect = res.aspectMask;
+        } else if (ia.use == ImageUse::Sampled || ia.use == ImageUse::Storage || ia.use == ImageUse::ColorAttachment) {
+            if ((res.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) == 0)
+                throw std::runtime_error("RenderGraph color image use requires a color aspect");
+            aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+        }
+
+        if (ia.use == ImageUse::SampledDepth && !res.sampledView && !res.view)
+            throw std::runtime_error("RenderGraph depth image has no sampled image view");
 
         VkImageLayout oldLayout = curLayout;
 
@@ -274,7 +392,6 @@ void RenderGraph::applyBarriers(VulkanContext& vk, VkCommandBuffer cmd, const Pa
         if (sameLayout && !needsMemoryBarrier) {
             res.lastStage = dstStage;
             res.lastAccess = dstAccess;
-            res.aspectMask = aspect;
             continue;
         }
 
@@ -299,7 +416,6 @@ void RenderGraph::applyBarriers(VulkanContext& vk, VkCommandBuffer cmd, const Pa
         curLayout = desiredLayout;
         res.lastStage = dstStage;
         res.lastAccess = dstAccess;
-        res.aspectMask = aspect;
     }
 
     for (const auto& ba : pass.buffers) {
@@ -447,8 +563,11 @@ void RenderGraph::end(VulkanContext& vk)
         VkDevice dev = vk.device();
         VkImage img = r.image;
         VkImageView view = r.view;
+        VkImageView sampledView = r.sampledView;
         VkDeviceMemory mem = r.memory;
-        vk.frameDeletionQueue().push([dev, img, view, mem]() {
+        vk.frameDeletionQueue().push([dev, img, view, sampledView, mem]() {
+            if (sampledView && sampledView != view)
+                vkDestroyImageView(dev, sampledView, nullptr);
             if (view)
                 vkDestroyImageView(dev, view, nullptr);
             if (img)
@@ -472,7 +591,7 @@ void RenderGraph::end(VulkanContext& vk)
     }
 
     for (const auto& ri : retireImages)
-        vk.retireTransientImage2D({ ri.format, ri.extent, ri.usage, ri.aspect, ri.image, ri.view, ri.memory });
+        vk.retireTransientImage2D({ ri.format, ri.extent, ri.usage, ri.aspect, ri.image, ri.view, ri.sampledView, ri.memory });
     for (const auto& rb : retireBuffers)
         vk.retireTransientBuffer({ rb.size, rb.usage, rb.memFlags, rb.buffer, rb.memory });
 
@@ -486,6 +605,8 @@ RenderGraph::ImageHandle RenderGraph::importBackbuffer(VulkanContext& vk)
     r.name = std::pmr::string("backbuffer", arena.resource());
     r.image = vk.currentSwapchainImage();
     r.view = vk.currentSwapchainImageView();
+    r.sampledView = r.view;
+    r.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     r.format = vk.swapchainFormat();
     r.extent = vk.swapchainExtent();
     r.externalLayoutPtr = vk.currentSwapchainImageLayoutPtr();
@@ -504,6 +625,8 @@ RenderGraph::ImageHandle RenderGraph::importDepth(VulkanContext& vk)
     r.name = std::pmr::string("depth", arena.resource());
     r.image = vk.depthImage();
     r.view = vk.depthView();
+    r.sampledView = vk.depthSampleView();
+    r.usage = vk.depthImageUsage();
     r.format = vk.depthFormat();
     r.extent = vk.swapchainExtent();
     r.externalLayoutPtr = vk.depthImageLayoutPtr();
@@ -530,18 +653,20 @@ RenderGraph::ImageHandle RenderGraph::createTransientImage2D(VulkanContext& vk,
     r.format = format;
     r.extent = extent;
     r.aspectMask = aspect;
+    r.usage = usage;
     r.pooled = true;
 
     auto t = vk.acquireTransientImage2D(r.name, format, extent, usage, aspect);
     r.image = t.image;
     r.view = t.view;
+    r.sampledView = t.sampledView;
     r.memory = t.memory;
     r.layout = VK_IMAGE_LAYOUT_UNDEFINED;
     r.externalLayoutPtr = nullptr;
     r.lastStage = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
     r.lastAccess = 0;
 
-    retireImages.push_back(RetireImage2D{ format, extent, usage, aspect, r.image, r.view, r.memory });
+    retireImages.push_back(RetireImage2D{ format, extent, usage, aspect, r.image, r.view, r.sampledView, r.memory });
 
     const uint32_t id = (uint32_t)images.size();
     images.push_back(r);

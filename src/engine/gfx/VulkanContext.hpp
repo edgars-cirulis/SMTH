@@ -31,6 +31,8 @@ class VulkanContext {
     VkImageLayout currentSwapchainImageLayout() const;
     VkImageLayout* currentSwapchainImageLayoutPtr();
     VkImageView depthView() const;
+    VkImageView depthSampleView() const;
+    VkImageUsageFlags depthImageUsage() const { return VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT; }
     VkFormat depthFormat() const { return depthFmt; }
     VkImage depthImage() const;
     VkImageLayout depthImageLayout() const;
@@ -43,6 +45,7 @@ class VulkanContext {
     bool gpuDrivenIndirectEnabled() const { return gpuDrivenIndirectSupported; }
     uint32_t maxDrawIndirectCount() const { return maxDrawIndirectCountLimit; }
     bool shaderDrawParametersEnabled() const { return shaderDrawParametersSupported; }
+    bool storageImageExtendedFormatsEnabled() const { return storageImageExtendedFormatsSupported; }
     bool synchronization2Enabled() const { return useSync2; }
     void cmdBeginLabel(VkCommandBuffer cmd, const char* name) const;
     void cmdEndLabel(VkCommandBuffer cmd) const;
@@ -55,6 +58,7 @@ class VulkanContext {
         VkImageAspectFlags aspect = 0;
         VkImage image = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
+        VkImageView sampledView = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
     };
     struct TransientBuffer {
@@ -100,6 +104,7 @@ class VulkanContext {
         VkImage image = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
+        VkImageView sampledView = VK_NULL_HANDLE;
         VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     };
     void createInstance();
@@ -141,6 +146,7 @@ class VulkanContext {
     uint32_t maxDrawIndirectCountLimit = 1;
     bool indirectCountUsesExtension = false;
     bool shaderDrawParametersSupported = false;
+    bool storageImageExtendedFormatsSupported = false;
     PFN_vkCmdBeginRenderingKHR pfnCmdBeginRendering = nullptr;
     PFN_vkCmdEndRenderingKHR pfnCmdEndRendering = nullptr;
     PFN_vkCmdDrawIndexedIndirectCount pfnCmdDrawIndexedIndirectCount = nullptr;

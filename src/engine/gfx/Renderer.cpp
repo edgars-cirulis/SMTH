@@ -1380,7 +1380,9 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
         "opaque", RenderGraph::PassType::Graphics,
         [&](RenderGraph::PassBuilder& b) {
             b.colorAttachment(graph.backbuffer(), VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE);
-            b.depthAttachment(graph.depth(), VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_DONT_CARE, dclear);
+            // Preserve the depth contents so a following compute pass can sample them
+            // (GTAO, depth-aware filters, and other screen-space effects).
+            b.depthAttachment(graph.depth(), VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE, dclear);
             if (useGpuDrivenFrame) {
                 b.readBuffer(indirectH, RenderGraph::BufferUse::Indirect);
                 b.readBuffer(countH, RenderGraph::BufferUse::Indirect);

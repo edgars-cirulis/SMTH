@@ -205,3 +205,11 @@ if (BUILD_TESTING)
   target_compile_features(vulkan_feature_policy_smoke PRIVATE cxx_std_23)
   add_test(NAME vulkan_feature_policy_smoke COMMAND vulkan_feature_policy_smoke)
 endif()
+
+# CPU-only RenderGraph image-use mapping smoke test.
+if (BUILD_TESTING)
+  add_executable(render_graph_image_use_smoke tests/render_graph_image_use_smoke.cpp)
+  target_link_libraries(render_graph_image_use_smoke PRIVATE engine)
+  target_compile_features(render_graph_image_use_smoke PRIVATE cxx_std_23)
+  add_test(NAME render_graph_image_use_smoke COMMAND render_graph_image_use_smoke)
+endif()
