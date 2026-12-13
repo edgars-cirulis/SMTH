@@ -82,8 +82,10 @@ class Renderer {
 
     VkImage shadowImage{};
     VkDeviceMemory shadowMemory{};
-    VkImageView shadowView{};
+    VkImageView shadowArrayView{};
+    VkImageView shadowLayerViews[4]{};
     VkSampler shadowSampler{};
+    static constexpr uint32_t kShadowCascadeCount = 4;
     VkImageLayout shadowImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     static constexpr uint32_t kShadowResolution = 2048;
 

@@ -32,7 +32,9 @@ struct LightUBO {
     float lightIntensity = 1.0f;
     glm::vec3 lightColor{ 1.0f };
     float exposure = 1.0f;
-    glm::mat4 lightViewProj{ 1.0f };
+    glm::mat4 lightViewProj{ 1.0f };  // Compatibility alias for cascade 0.
+    glm::mat4 cascadeViewProj[4]{ glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f) };
+    glm::vec4 cascadeSplits{ 1.0f, 10.0f, 40.0f, 160.0f };
 };
 
 struct MaterialUBO {

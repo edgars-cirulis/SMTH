@@ -332,27 +332,44 @@ void Renderer::createShadowResources(VulkanContext& vk)
     ici.format = VK_FORMAT_D32_SFLOAT;
     ici.extent = { kShadowResolution, kShadowResolution, 1 };
     ici.mipLevels = 1;
-    ici.arrayLayers = 1;
+    ici.arrayLayers = kShadowCascadeCount;
     ici.samples = VK_SAMPLE_COUNT_1_BIT;
     ici.tiling = VK_IMAGE_TILING_OPTIMAL;
     ici.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    vkCheck(vkCreateImage(dev, &ici, nullptr, &shadowImage), "vkCreateImage(shadow)");
+    vkCheck(vkCreateImage(dev, &ici, nullptr, &shadowImage), "vkCreateImage(shadow array)");
     VkMemoryRequirements req{};
     vkGetImageMemoryRequirements(dev, shadowImage, &req);
     VkMemoryAllocateInfo mai{ VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = findMemoryType(phys, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    vkCheck(vkAllocateMemory(dev, &mai, nullptr, &shadowMemory), "vkAllocateMemory(shadow)");
-    vkCheck(vkBindImageMemory(dev, shadowImage, shadowMemory, 0), "vkBindImageMemory(shadow)");
+    vkCheck(vkAllocateMemory(dev, &mai, nullptr, &shadowMemory), "vkAllocateMemory(shadow array)");
+    vkCheck(vkBindImageMemory(dev, shadowImage, shadowMemory, 0), "vkBindImageMemory(shadow array)");
+
+    // Array view is useful for diagnostics/future array-sampler variants; the
+    // current frame layout binds each layer as an individual sampler2D.
     VkImageViewCreateInfo vci{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
     vci.image = shadowImage;
-    vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vci.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
     vci.format = VK_FORMAT_D32_SFLOAT;
     vci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
     vci.subresourceRange.levelCount = 1;
-    vci.subresourceRange.layerCount = 1;
-    vkCheck(vkCreateImageView(dev, &vci, nullptr, &shadowView), "vkCreateImageView(shadow)");
+    vci.subresourceRange.baseArrayLayer = 0;
+    vci.subresourceRange.layerCount = kShadowCascadeCount;
+    vkCheck(vkCreateImageView(dev, &vci, nullptr, &shadowArrayView), "vkCreateImageView(shadow array)");
+
+    for (uint32_t layer = 0; layer < kShadowCascadeCount; ++layer) {
+        VkImageViewCreateInfo layerVci{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+        layerVci.image = shadowImage;
+        layerVci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        layerVci.format = VK_FORMAT_D32_SFLOAT;
+        layerVci.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        layerVci.subresourceRange.levelCount = 1;
+        layerVci.subresourceRange.baseArrayLayer = layer;
+        layerVci.subresourceRange.layerCount = 1;
+        vkCheck(vkCreateImageView(dev, &layerVci, nullptr, &shadowLayerViews[layer]), "vkCreateImageView(shadow cascade layer)");
+    }
+
     VkSamplerCreateInfo sci{ VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
     sci.magFilter = VK_FILTER_NEAREST;
     sci.minFilter = VK_FILTER_NEAREST;
@@ -370,14 +387,19 @@ void Renderer::destroyShadowResources(VulkanContext& vk)
     VkDevice dev = vk.device();
     if (shadowSampler)
         vkDestroySampler(dev, shadowSampler, nullptr);
-    if (shadowView)
-        vkDestroyImageView(dev, shadowView, nullptr);
+    for (auto& view : shadowLayerViews) {
+        if (view)
+            vkDestroyImageView(dev, view, nullptr);
+        view = {};
+    }
+    if (shadowArrayView)
+        vkDestroyImageView(dev, shadowArrayView, nullptr);
     if (shadowImage)
         vkDestroyImage(dev, shadowImage, nullptr);
     if (shadowMemory)
         vkFreeMemory(dev, shadowMemory, nullptr);
     shadowSampler = {};
-    shadowView = {};
+    shadowArrayView = {};
     shadowImage = {};
     shadowMemory = {};
     shadowImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -407,7 +429,7 @@ void Renderer::createFrameResources(VulkanContext& vk)
 
     bs[3].binding = ShaderLayout::BIND_SHADOW_MAP;
     bs[3].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    bs[3].descriptorCount = 1;
+    bs[3].descriptorCount = kShadowCascadeCount;
     bs[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
 
     VkDescriptorSetLayoutCreateInfo lci{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
@@ -421,7 +443,7 @@ void Renderer::createFrameResources(VulkanContext& vk)
     ps[1].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     ps[1].descriptorCount = kFramesInFlight;
     ps[2].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    ps[2].descriptorCount = kFramesInFlight;
+    ps[2].descriptorCount = kFramesInFlight * kShadowCascadeCount;
 
     VkDescriptorPoolCreateInfo pci{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
     pci.maxSets = kFramesInFlight;
@@ -478,10 +500,12 @@ void Renderer::createFrameResources(VulkanContext& vk)
         tbi.offset = 0;
         tbi.range = TRANSFORM_SSBO_SIZE;
 
-        VkDescriptorImageInfo shadowInfo{};
-        shadowInfo.sampler = shadowSampler;
-        shadowInfo.imageView = shadowView;
-        shadowInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+        VkDescriptorImageInfo shadowInfos[kShadowCascadeCount]{};
+        for (uint32_t cascade = 0; cascade < kShadowCascadeCount; ++cascade) {
+            shadowInfos[cascade].sampler = shadowSampler;
+            shadowInfos[cascade].imageView = shadowLayerViews[cascade];
+            shadowInfos[cascade].imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+        }
 
         VkWriteDescriptorSet ws[4]{};
 
@@ -509,9 +533,9 @@ void Renderer::createFrameResources(VulkanContext& vk)
         ws[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         ws[3].dstSet = frames[i].frameSet;
         ws[3].dstBinding = ShaderLayout::BIND_SHADOW_MAP;
-        ws[3].descriptorCount = 1;
+        ws[3].descriptorCount = kShadowCascadeCount;
         ws[3].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        ws[3].pImageInfo = &shadowInfo;
+        ws[3].pImageInfo = shadowInfos;
 
         vkUpdateDescriptorSets(dev, 4, ws, 0, nullptr);
     }
@@ -1107,6 +1131,8 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
     lightUbo.lightColor = scene.sun.color;
     lightUbo.exposure = scene.exposure;
     lightUbo.lightViewProj = makeSunViewProjection(scene);
+    for (uint32_t cascade = 0; cascade < kShadowCascadeCount; ++cascade)
+        lightUbo.cascadeViewProj[cascade] = lightUbo.lightViewProj;
 
     std::memcpy(frames[fi].cameraUboMapped, &camUbo, sizeof(camUbo));
     std::memcpy(frames[fi].lightUboMapped, &lightUbo, sizeof(lightUbo));
@@ -1192,27 +1218,14 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
             toDepth.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             toDepth.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             toDepth.image = shadowImage;
-            toDepth.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
+            toDepth.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, kShadowCascadeCount };
             VkDependencyInfo toDepthDep{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
             toDepthDep.imageMemoryBarrierCount = 1;
             toDepthDep.pImageMemoryBarriers = &toDepth;
             vk.cmdPipelineBarrier2(pcmd, toDepthDep);
 
-            VkRenderingAttachmentInfo shadowDepthAtt{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-            shadowDepthAtt.imageView = shadowView;
-            shadowDepthAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-            shadowDepthAtt.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            shadowDepthAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            shadowDepthAtt.clearValue.depthStencil = { 1.0f, 0 };
-            VkRenderingInfo shadowRendering{ VK_STRUCTURE_TYPE_RENDERING_INFO };
-            shadowRendering.renderArea = { { 0, 0 }, { kShadowResolution, kShadowResolution } };
-            shadowRendering.layerCount = 1;
-            shadowRendering.pDepthAttachment = &shadowDepthAtt;
-            vk.beginRendering(pcmd, shadowRendering);
             VkViewport shadowVp{ 0.0f, 0.0f, float(kShadowResolution), float(kShadowResolution), 0.0f, 1.0f };
             VkRect2D shadowSc{ { 0, 0 }, { kShadowResolution, kShadowResolution } };
-            vkCmdSetViewport(pcmd, 0, 1, &shadowVp);
-            vkCmdSetScissor(pcmd, 0, 1, &shadowSc);
             vkCmdBindPipeline(pcmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline);
             VkDeviceSize shadowOffset = 0;
             VkBuffer shadowVB = sceneMesh.vertexBuffer();
@@ -1220,18 +1233,35 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
             vkCmdBindIndexBuffer(pcmd, sceneMesh.indexBuffer(), 0, VK_INDEX_TYPE_UINT32);
             vkCmdBindDescriptorSets(pcmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowLayout, 0, 1, &frames[fi].frameSet, 0, nullptr);
             const glm::mat4 shadowVP = makeSunViewProjection(scene);
-            vkCmdPushConstants(pcmd, shadowLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4), &shadowVP);
-            for (const DrawItem& d : scene.draws) {
-                if (d.meshId != 0 || d.transformIndex >= scene.transforms.size() || d.transformIndex >= kMaxTransforms)
-                    continue;
-                for (const auto& sm : sceneSubmeshes) {
-                    const uint32_t mi = std::min<uint32_t>(sm.materialIndex, static_cast<uint32_t>(gpuMaterials.size() - 1));
-                    const VkDescriptorSet materialSet = gpuMaterials[mi].descriptorSet;
-                    vkCmdBindDescriptorSets(pcmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowLayout, 1, 1, &materialSet, 0, nullptr);
-                    vkCmdDrawIndexed(pcmd, sm.indexCount, 1, sm.firstIndex, 0, d.transformIndex);
+            // Resource milestone: each cascade owns and renders to a distinct image layer.
+            // Cascade-specific camera fitting/split selection is the following CSM stage.
+            for (uint32_t cascade = 0; cascade < kShadowCascadeCount; ++cascade) {
+                VkRenderingAttachmentInfo shadowDepthAtt{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+                shadowDepthAtt.imageView = shadowLayerViews[cascade];
+                shadowDepthAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+                shadowDepthAtt.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                shadowDepthAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                shadowDepthAtt.clearValue.depthStencil = { 1.0f, 0 };
+                VkRenderingInfo shadowRendering{ VK_STRUCTURE_TYPE_RENDERING_INFO };
+                shadowRendering.renderArea = { { 0, 0 }, { kShadowResolution, kShadowResolution } };
+                shadowRendering.layerCount = 1;
+                shadowRendering.pDepthAttachment = &shadowDepthAtt;
+                vk.beginRendering(pcmd, shadowRendering);
+                vkCmdSetViewport(pcmd, 0, 1, &shadowVp);
+                vkCmdSetScissor(pcmd, 0, 1, &shadowSc);
+                vkCmdPushConstants(pcmd, shadowLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4), &shadowVP);
+                for (const DrawItem& d : scene.draws) {
+                    if (d.meshId != 0 || d.transformIndex >= scene.transforms.size() || d.transformIndex >= kMaxTransforms)
+                        continue;
+                    for (const auto& sm : sceneSubmeshes) {
+                        const uint32_t mi = std::min<uint32_t>(sm.materialIndex, static_cast<uint32_t>(gpuMaterials.size() - 1));
+                        const VkDescriptorSet materialSet = gpuMaterials[mi].descriptorSet;
+                        vkCmdBindDescriptorSets(pcmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowLayout, 1, 1, &materialSet, 0, nullptr);
+                        vkCmdDrawIndexed(pcmd, sm.indexCount, 1, sm.firstIndex, 0, d.transformIndex);
+                    }
                 }
+                vk.endRendering(pcmd);
             }
-            vk.endRendering(pcmd);
 
             VkImageMemoryBarrier2 toSample{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
             toSample.srcStageMask = VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
@@ -1243,7 +1273,7 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
             toSample.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             toSample.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             toSample.image = shadowImage;
-            toSample.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
+            toSample.subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, kShadowCascadeCount };
             VkDependencyInfo toSampleDep{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
             toSampleDep.imageMemoryBarrierCount = 1;
             toSampleDep.pImageMemoryBarriers = &toSample;

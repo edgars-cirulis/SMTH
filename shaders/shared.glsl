@@ -29,9 +29,12 @@ layout(std140, set = SET_FRAME, binding = BIND_LIGHT) uniform LightUBO {
     vec3 lightColor;
     float exposure;
     mat4 lightViewProj;
+    mat4 cascadeViewProj[4];
+    vec4 cascadeSplits;
 } uLight;
 
-layout(set = SET_FRAME, binding = BIND_SHADOW_MAP) uniform sampler2D tShadowMap;
+// Four independently addressable 2D depth views, one descriptor per cascade.
+layout(set = SET_FRAME, binding = BIND_SHADOW_MAP) uniform sampler2D tShadowMaps[4];
 
 layout(std430, set = SET_FRAME, binding = BIND_TRANSFORMS) readonly buffer Transforms {
     mat4 models[];
