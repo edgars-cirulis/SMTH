@@ -52,23 +52,40 @@ vec3 acesTonemap(vec3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
-float sampleSunShadow(vec3 worldPos, vec3 N, vec3 L) {
-    vec4 clip = uLight.lightViewProj * vec4(worldPos, 1.0);
+float sampleCascadeShadow(vec3 worldPos, vec3 N, vec3 L, int cascade) {
+    vec4 clip = uLight.cascadeViewProj[cascade] * vec4(worldPos, 1.0);
     if (clip.w <= 0.0) return 1.0;
     vec3 proj = clip.xyz / clip.w;
-    // Vulkan clip-space depth is [0,1]. XY maps from [-1,1] to [0,1].
     vec2 uv = proj.xy * 0.5 + 0.5;
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || proj.z <= 0.0 || proj.z >= 1.0) return 1.0;
-    float bias = max(0.00035 * (1.0 - dot(N, L)), 0.00008);
-    vec2 texel = 1.0 / vec2(textureSize(tShadowMaps[0], 0));
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) ||
+        proj.z <= 0.0 || proj.z >= 1.0) return 1.0;
+
+    float bias = max(0.00045 * (1.0 - dot(N, L)), 0.00008);
+    // All four cascade layers use the same fixed 2048x2048 resolution.
+    vec2 texel = vec2(1.0 / 2048.0);
     float visibility = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
-            float closest = texture(tShadowMaps[0], uv + vec2(x, y) * texel).r;
+            vec2 sampleUv = uv + vec2(x, y) * texel;
+            float closest = 1.0;
+            if (cascade == 0) closest = texture(tShadowMaps[0], sampleUv).r;
+            else if (cascade == 1) closest = texture(tShadowMaps[1], sampleUv).r;
+            else if (cascade == 2) closest = texture(tShadowMaps[2], sampleUv).r;
+            else closest = texture(tShadowMaps[3], sampleUv).r;
             visibility += (proj.z - bias <= closest) ? 1.0 : 0.0;
         }
     }
     return visibility / 9.0;
+}
+
+float sampleSunShadow(vec3 worldPos, vec3 N, vec3 L) {
+    float viewDepth = -(uCamera.view * vec4(worldPos, 1.0)).z;
+    int cascade = 0;
+    if (viewDepth > uLight.cascadeSplits.x) cascade = 1;
+    if (viewDepth > uLight.cascadeSplits.y) cascade = 2;
+    if (viewDepth > uLight.cascadeSplits.z) cascade = 3;
+    if (viewDepth > uLight.cascadeSplits.w) return 1.0;
+    return sampleCascadeShadow(worldPos, N, L, cascade);
 }
 
 void main() {

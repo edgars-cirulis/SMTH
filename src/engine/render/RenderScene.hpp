@@ -11,8 +11,10 @@ struct RenderCameraData {
 
     glm::vec3 forward{ 0.0f, 0.0f, -1.0f };
     float fovRadians = 1.0f;
+    float nearPlane = 0.1f;
     glm::vec3 right{ 1.0f, 0.0f, 0.0f };
     float aspect = 1.0f;
+    float farPlane = 2000.0f;
     glm::vec3 up{ 0.0f, 1.0f, 0.0f };
     float _pad1 = 0.0f;
 };

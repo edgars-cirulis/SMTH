@@ -109,6 +109,8 @@ void App::render(float alpha)
     scene.camera.up = renderCamera.up();
     scene.camera.fovRadians = renderCamera.fovRadians();
     scene.camera.aspect = aspect;
+    scene.camera.nearPlane = 0.1f;
+    scene.camera.farPlane = 2000.0f;
 
     scene.sun.direction = glm::normalize(glm::vec3(0.35f, 0.85f, 0.15f));
     scene.sun.intensity = 6.0f;

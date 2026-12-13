@@ -62,7 +62,7 @@ class Renderer {
     void createScene(VulkanContext& vk);
     void createShadowResources(VulkanContext& vk);
     void destroyShadowResources(VulkanContext& vk);
-    glm::mat4 makeSunViewProjection(const RenderScene& scene) const;
+    void makeCascadeViewProjections(const RenderScene& scene, glm::mat4 outMatrices[4], glm::vec4& outSplits) const;
     void destroyScene(VulkanContext& vk);
 
     void createFrameResources(VulkanContext& vk);

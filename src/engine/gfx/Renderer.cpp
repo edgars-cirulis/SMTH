@@ -29,6 +29,7 @@ constexpr uint32_t kMaxTransforms = 4096;
 #include <filesystem>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/norm.hpp>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -297,30 +298,96 @@ void Renderer::destroyScene(VulkanContext& vk)
     sceneAsset = {};
 }
 
-glm::mat4 Renderer::makeSunViewProjection(const RenderScene& scene) const
+void Renderer::makeCascadeViewProjections(const RenderScene& scene, glm::mat4 outMatrices[4], glm::vec4& outSplits) const
 {
-    const glm::vec3 center = (sceneMesh.boundsMin() + sceneMesh.boundsMax()) * 0.5f;
-    const glm::vec3 extent = sceneMesh.boundsMax() - sceneMesh.boundsMin();
-    const float radius = std::max(glm::length(extent) * 0.65f, 20.0f);
-    glm::vec3 direction = glm::normalize(scene.sun.direction);
-    if (!std::isfinite(direction.x) || glm::length(direction) < 0.001f)
-        direction = glm::normalize(glm::vec3(-0.4f, -1.0f, -0.3f));
-    // RenderScene::sun.direction is the direction from the surface TOWARD the sun
-    // (the same convention used by the BRDF as L). The shadow camera must sit
-    // on the sun side of the scene and look back toward its center. The old
-    // minus sign placed the shadow camera on the opposite side, so the depth
-    // map represented lighting from below while the BRDF was lit from above.
-    const glm::vec3 eye = center + direction * radius * 2.0f;
-    const glm::vec3 up = std::abs(glm::dot(direction, glm::vec3(0, 1, 0))) > 0.95f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
-    glm::mat4 view = glm::lookAt(eye, center, up);
-    // Vulkan's viewport has a positive height; flip Y in projection so the
-    // shadow texture coordinate convention matches the main shader.
-    glm::mat4 proj = glm::ortho(-radius, radius, -radius, radius, 0.1f, radius * 4.5f);
-    proj[1][1] *= -1.0f;
-    // Convert GLM OpenGL clip depth [-1,1] to Vulkan [0,1].
-    proj[2][2] *= 0.5f;
-    proj[3][2] = proj[3][2] * 0.5f + 0.5f;
-    return proj * view;
+    // Practical Split Scheme (PSSM): blend logarithmic and uniform partitions.
+    // The camera projection currently uses these same near/far defaults.
+    constexpr float kSplitLambda = 0.65f;
+    constexpr float kDepthPadding = 80.0f;
+    constexpr float kMinShadowRadius = 8.0f;
+    const float cameraNear = std::max(scene.camera.nearPlane, 0.01f);
+    const float cameraFar = std::max(scene.camera.farPlane, cameraNear + 1.0f);
+    const glm::vec3 lightDirection =
+        glm::normalize((glm::length(scene.sun.direction) > 1.0e-4f) ? scene.sun.direction : glm::vec3(-0.4f, -1.0f, -0.3f));
+
+    const glm::vec3 forward = glm::normalize(scene.camera.forward);
+    const glm::vec3 right = glm::normalize(scene.camera.right);
+    const glm::vec3 up = glm::normalize(scene.camera.up);
+    const float tanHalfFov = std::tan(std::clamp(scene.camera.fovRadians, 0.1f, 3.0f) * 0.5f);
+    const float aspect = std::max(scene.camera.aspect, 0.1f);
+
+    float previousSplit = cameraNear;
+    for (uint32_t cascade = 0; cascade < kShadowCascadeCount; ++cascade) {
+        const float p = float(cascade + 1) / float(kShadowCascadeCount);
+        const float logarithmic = cameraNear * std::pow(cameraFar / cameraNear, p);
+        const float uniform = cameraNear + (cameraFar - cameraNear) * p;
+        const float split = kSplitLambda * logarithmic + (1.0f - kSplitLambda) * uniform;
+        outSplits[cascade] = split;
+
+        // Reconstruct the eight world-space corners of this camera-frustum slice.
+        glm::vec3 corners[8]{};
+        uint32_t cornerIndex = 0;
+        for (float distance : { previousSplit, split }) {
+            const float halfHeight = tanHalfFov * distance;
+            const float halfWidth = halfHeight * aspect;
+            const glm::vec3 sliceCenter = scene.camera.position + forward * distance;
+            corners[cornerIndex++] = sliceCenter - right * halfWidth - up * halfHeight;
+            corners[cornerIndex++] = sliceCenter + right * halfWidth - up * halfHeight;
+            corners[cornerIndex++] = sliceCenter - right * halfWidth + up * halfHeight;
+            corners[cornerIndex++] = sliceCenter + right * halfWidth + up * halfHeight;
+        }
+
+        glm::vec3 center(0.0f);
+        for (const glm::vec3& corner : corners)
+            center += corner;
+        center /= 8.0f;
+
+        // A sphere-derived square extent is rotation invariant, avoiding
+        // projection-size changes as the camera rotates.
+        float radius = 0.0f;
+        for (const glm::vec3& corner : corners)
+            radius = std::max(radius, glm::length(corner - center));
+        radius = std::max(radius, kMinShadowRadius);
+        // Quantize the radius as well as the center to reduce sub-texel shimmer.
+        radius = std::ceil(radius * 16.0f) / 16.0f;
+
+        const glm::vec3 lightUp = std::abs(glm::dot(lightDirection, glm::vec3(0, 1, 0))) > 0.95f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
+        // Build a translation-free light basis first. Its XY axes remain fixed in
+        // world space as the camera moves, which is essential for texel snapping.
+        const glm::mat4 lightOrientation = glm::lookAt(glm::vec3(0.0f), -lightDirection, lightUp);
+        glm::vec3 lightMin(std::numeric_limits<float>::max());
+        glm::vec3 lightMax(std::numeric_limits<float>::lowest());
+        for (const glm::vec3& corner : corners) {
+            const glm::vec3 q = glm::vec3(lightOrientation * glm::vec4(corner, 1.0f));
+            lightMin = glm::min(lightMin, q);
+            lightMax = glm::max(lightMax, q);
+        }
+
+        // Keep a square XY footprint. Snap its center in the fixed light basis,
+        // not in a camera-following view matrix (which would cancel the snap).
+        const float halfExtent = radius + 2.0f;
+        const float texelWorld = (halfExtent * 2.0f) / float(kShadowResolution);
+        const float centerX = std::round(((lightMin.x + lightMax.x) * 0.5f) / texelWorld) * texelWorld;
+        const float centerY = std::round(((lightMin.y + lightMax.y) * 0.5f) / texelWorld) * texelWorld;
+
+        // Move the light camera only along its forward axis. This preserves the
+        // snapped XY coordinates while placing the entire slice in front of it.
+        const float eyeDistance = lightMax.z + kDepthPadding;
+        const glm::vec3 lightEye = lightDirection * eyeDistance;
+        const glm::mat4 lightView = glm::lookAt(lightEye, lightEye - lightDirection, lightUp);
+        const float nearDistance = 0.1f;
+        const float farDistance = std::max(nearDistance + 1.0f, eyeDistance - lightMin.z + kDepthPadding);
+        glm::mat4 lightProj =
+            glm::ortho(centerX - halfExtent, centerX + halfExtent, centerY - halfExtent, centerY + halfExtent, nearDistance, farDistance);
+        // GLM's default ortho is OpenGL depth [-1,1]; convert to Vulkan [0,1].
+        // The Y flip matches the positive-height Vulkan shadow viewport.
+        lightProj[1][1] *= -1.0f;
+        lightProj[2][2] *= 0.5f;
+        lightProj[3][2] = lightProj[3][2] * 0.5f + 0.5f;
+
+        outMatrices[cascade] = lightProj * lightView;
+        previousSplit = split;
+    }
 }
 
 void Renderer::createShadowResources(VulkanContext& vk)
@@ -1130,9 +1197,8 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
     lightUbo.lightIntensity = scene.sun.intensity;
     lightUbo.lightColor = scene.sun.color;
     lightUbo.exposure = scene.exposure;
-    lightUbo.lightViewProj = makeSunViewProjection(scene);
-    for (uint32_t cascade = 0; cascade < kShadowCascadeCount; ++cascade)
-        lightUbo.cascadeViewProj[cascade] = lightUbo.lightViewProj;
+    makeCascadeViewProjections(scene, lightUbo.cascadeViewProj, lightUbo.cascadeSplits);
+    lightUbo.lightViewProj = lightUbo.cascadeViewProj[0];  // Compatibility alias.
 
     std::memcpy(frames[fi].cameraUboMapped, &camUbo, sizeof(camUbo));
     std::memcpy(frames[fi].lightUboMapped, &lightUbo, sizeof(lightUbo));
@@ -1232,10 +1298,9 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
             vkCmdBindVertexBuffers(pcmd, 0, 1, &shadowVB, &shadowOffset);
             vkCmdBindIndexBuffer(pcmd, sceneMesh.indexBuffer(), 0, VK_INDEX_TYPE_UINT32);
             vkCmdBindDescriptorSets(pcmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowLayout, 0, 1, &frames[fi].frameSet, 0, nullptr);
-            const glm::mat4 shadowVP = makeSunViewProjection(scene);
-            // Resource milestone: each cascade owns and renders to a distinct image layer.
-            // Cascade-specific camera fitting/split selection is the following CSM stage.
+            // Render each camera-frustum slice using its own stabilized light projection.
             for (uint32_t cascade = 0; cascade < kShadowCascadeCount; ++cascade) {
+                const glm::mat4& shadowVP = lightUbo.cascadeViewProj[cascade];
                 VkRenderingAttachmentInfo shadowDepthAtt{ VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
                 shadowDepthAtt.imageView = shadowLayerViews[cascade];
                 shadowDepthAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
