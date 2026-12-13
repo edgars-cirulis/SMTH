@@ -8,20 +8,27 @@ struct FrustumPlanes {
 
 inline FrustumPlanes makeFrustumPlanes(const glm::mat4& viewProj)
 {
-    FrustumPlanes f{};
+    // Extract the rows of the column-major GLM matrix. Vulkan's clip volume is
+    // -w <= x <= w, -w <= y <= w, and 0 <= z <= w. Therefore the near plane
+    // is row 2 (not row 3 + row 2, which is the OpenGL [-1, 1] formula).
     const glm::mat4& m = viewProj;
+    const glm::vec4 row0{ m[0][0], m[1][0], m[2][0], m[3][0] };
+    const glm::vec4 row1{ m[0][1], m[1][1], m[2][1], m[3][1] };
+    const glm::vec4 row2{ m[0][2], m[1][2], m[2][2], m[3][2] };
+    const glm::vec4 row3{ m[0][3], m[1][3], m[2][3], m[3][3] };
 
-    f.p[0] = glm::vec4(m[0][3] + m[0][0], m[1][3] + m[1][0], m[2][3] + m[2][0], m[3][3] + m[3][0]);  // left
-    f.p[1] = glm::vec4(m[0][3] - m[0][0], m[1][3] - m[1][0], m[2][3] - m[2][0], m[3][3] - m[3][0]);  // right
-    f.p[2] = glm::vec4(m[0][3] + m[0][1], m[1][3] + m[1][1], m[2][3] + m[2][1], m[3][3] + m[3][1]);  // bottom
-    f.p[3] = glm::vec4(m[0][3] - m[0][1], m[1][3] - m[1][1], m[2][3] - m[2][1], m[3][3] - m[3][1]);  // top
-    f.p[4] = glm::vec4(m[0][3] + m[0][2], m[1][3] + m[1][2], m[2][3] + m[2][2], m[3][3] + m[3][2]);  // near
-    f.p[5] = glm::vec4(m[0][3] - m[0][2], m[1][3] - m[1][2], m[2][3] - m[2][2], m[3][3] - m[3][2]);  // far
+    FrustumPlanes f{};
+    f.p[0] = row3 + row0;  // left
+    f.p[1] = row3 - row0;  // right
+    f.p[2] = row3 + row1;  // bottom
+    f.p[3] = row3 - row1;  // top
+    f.p[4] = row2;         // near (Vulkan ZO)
+    f.p[5] = row3 - row2;  // far (Vulkan ZO)
 
     for (auto& pl : f.p) {
         const glm::vec3 n{ pl.x, pl.y, pl.z };
         const float len = glm::length(n);
-        if (len > 0.0f)
+        if (len > 1.0e-8f)
             pl /= len;
     }
     return f;

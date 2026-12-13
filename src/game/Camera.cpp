@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include <glm/ext/matrix_clip_space.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 glm::vec3 Camera::forward() const
@@ -35,7 +36,12 @@ glm::mat4 Camera::viewMatrix() const
 
 glm::mat4 Camera::projMatrix(float aspect) const
 {
-    glm::mat4 p = glm::perspective(glm::radians(fovY), aspect, 0.1f, 2000.0f);
+    // Vulkan clip-space depth is [0, 1], unlike the OpenGL [-1, 1]
+    // convention used by glm::perspective(). Use GLM's explicit right-handed
+    // zero-to-one projection so depth testing, reconstruction and frustum
+    // extraction all agree. Keep the Y inversion for a positive-height
+    // Vulkan viewport.
+    glm::mat4 p = glm::perspectiveRH_ZO(glm::radians(fovY), aspect, 0.1f, 2000.0f);
     p[1][1] *= -1.0f;
     return p;
 }

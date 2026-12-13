@@ -64,9 +64,6 @@ compile_shader(${SHADER_DIR}/mesh.frag)
 compile_shader(${SHADER_DIR}/shadow.vert)
 compile_shader(${SHADER_DIR}/shadow.frag)
 compile_shader(${SHADER_DIR}/cull.comp)
-compile_shader(${SHADER_DIR}/gtao.comp)
-compile_shader(${SHADER_DIR}/gtao_blur.comp)
-compile_shader(${SHADER_DIR}/gtao_upsample.comp)
 
 list(REMOVE_DUPLICATES SPVS)
 add_custom_target(Shaders ALL DEPENDS ${SPVS})
@@ -169,6 +166,18 @@ add_custom_command(TARGET CSOS POST_BUILD
           $<TARGET_FILE_DIR:CSOS>/assets
 )
 include(CTest)
+if (BUILD_TESTING)
+  add_executable(camera_frustum_smoke
+    tests/camera_frustum_smoke.cpp
+    src/game/Camera.cpp
+    src/engine/platform/Input.cpp
+  )
+  target_include_directories(camera_frustum_smoke PRIVATE src)
+  target_link_libraries(camera_frustum_smoke PRIVATE glm_header glfw)
+  target_compile_features(camera_frustum_smoke PRIVATE cxx_std_23)
+  add_test(NAME camera_frustum_smoke COMMAND camera_frustum_smoke)
+endif()
+
 if (BUILD_TESTING)
   add_executable(scene_ecs_smoke tests/scene_ecs_smoke.cpp)
   target_link_libraries(scene_ecs_smoke PRIVATE glm_header)
