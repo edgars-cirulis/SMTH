@@ -60,6 +60,9 @@ class Renderer {
     void destroyPipelines(VulkanContext& vk);
 
     void createScene(VulkanContext& vk);
+    void createShadowResources(VulkanContext& vk);
+    void destroyShadowResources(VulkanContext& vk);
+    glm::mat4 makeSunViewProjection(const RenderScene& scene) const;
     void destroyScene(VulkanContext& vk);
 
     void createFrameResources(VulkanContext& vk);
@@ -73,6 +76,16 @@ class Renderer {
 
     VkPipelineLayout meshLayout{};
     VkPipeline meshPipeline{};
+    VkPipeline meshBlendPipeline{};
+    VkPipeline shadowPipeline{};
+    VkPipelineLayout shadowLayout{};
+
+    VkImage shadowImage{};
+    VkDeviceMemory shadowMemory{};
+    VkImageView shadowView{};
+    VkSampler shadowSampler{};
+    VkImageLayout shadowImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    static constexpr uint32_t kShadowResolution = 2048;
 
     VkPipelineLayout skyLayout{};
     VkPipeline skyPipeline{};

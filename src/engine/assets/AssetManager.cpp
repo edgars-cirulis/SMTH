@@ -52,8 +52,9 @@ bool AssetManager::loadMeshFile(const std::filesystem::path& path, MeshAsset& ou
                 material.emissiveTexture = dir / source.emissiveUri;
             material.emissiveFactor = source.emissiveFactor;
             material.occlusionStrength = source.occlusionStrength;
+            material.normalScale = source.normalScale;
             material.alphaCutoff = source.alphaCutoff;
-            material.alphaMask = source.alphaMask;
+            material.alphaMode = source.alphaMode;
             material.doubleSided = source.doubleSided;
             out.materials.push_back(std::move(material));
         }

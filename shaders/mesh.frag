@@ -52,6 +52,25 @@ vec3 acesTonemap(vec3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
+float sampleSunShadow(vec3 worldPos, vec3 N, vec3 L) {
+    vec4 clip = uLight.lightViewProj * vec4(worldPos, 1.0);
+    if (clip.w <= 0.0) return 1.0;
+    vec3 proj = clip.xyz / clip.w;
+    // Vulkan clip-space depth is [0,1]. XY maps from [-1,1] to [0,1].
+    vec2 uv = proj.xy * 0.5 + 0.5;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) || proj.z <= 0.0 || proj.z >= 1.0) return 1.0;
+    float bias = max(0.00035 * (1.0 - dot(N, L)), 0.00008);
+    vec2 texel = 1.0 / vec2(textureSize(tShadowMap, 0));
+    float visibility = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            float closest = texture(tShadowMap, uv + vec2(x, y) * texel).r;
+            visibility += (proj.z - bias <= closest) ? 1.0 : 0.0;
+        }
+    }
+    return visibility / 9.0;
+}
+
 void main() {
     
     vec3 N = normalize(vNrm);
@@ -71,10 +90,11 @@ void main() {
     
     vec4 baseTexel = texture(tBaseColor, vUv);
     float alpha = uMaterial.baseColorFactor.a * baseTexel.a;
-    if (uMaterial.surfaceParams.y > 0.5 && alpha < uMaterial.surfaceParams.x) discard;
+    if (uMaterial.surfaceParams.w > 0.5 && uMaterial.surfaceParams.w < 1.5 && alpha < uMaterial.surfaceParams.x) discard;
     vec3 albedo = uMaterial.baseColorFactor.rgb * baseTexel.rgb;
 
     vec3 nTex = texture(tNormal, vUv).xyz * 2.0 - 1.0;
+    nTex.xy *= uMaterial.normalParams.x;
     vec3 Nw = normalize(TBN * nTex);
 
     vec3 mr = texture(tMetalRough, vUv).rgb;
@@ -108,7 +128,8 @@ void main() {
     vec3 kD = (vec3(1.0) - kS) * (1.0 - metallic);
 
     vec3 diffuse = (kD * albedo) / PI;
-    vec3 col = (diffuse + specular) * radiance * NoL;
+    float shadow = sampleSunShadow(vPosW, Nw, L);
+    vec3 col = (diffuse + specular) * radiance * NoL * shadow;
 
     float hemi = clamp(Nw.y * 0.5 + 0.5, 0.0, 1.0);
     // A practical indoor-friendly hemispherical ambient term. This is not
@@ -128,5 +149,5 @@ void main() {
     col *= max(uLight.exposure, 0.0001);
     col = acesTonemap(col);
     col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
-    outColor = vec4(col, 1.0);
+    outColor = vec4(col, uMaterial.surfaceParams.w > 1.5 ? alpha : 1.0);
 }

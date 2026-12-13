@@ -61,6 +61,8 @@ compile_shader(${SHADER_DIR}/sky.vert)
 compile_shader(${SHADER_DIR}/sky.frag)
 compile_shader(${SHADER_DIR}/mesh.vert)
 compile_shader(${SHADER_DIR}/mesh.frag)
+compile_shader(${SHADER_DIR}/shadow.vert)
+compile_shader(${SHADER_DIR}/shadow.frag)
 compile_shader(${SHADER_DIR}/cull.comp)
 
 list(REMOVE_DUPLICATES SPVS)
@@ -96,6 +98,7 @@ if (WIN32)
 endif()
 
 target_compile_definitions(engine PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_definitions(engine PUBLIC GLM_ENABLE_EXPERIMENTAL)
 target_compile_definitions(engine PRIVATE
   $<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:CFGC_DIAGNOSTICS=1>
 )

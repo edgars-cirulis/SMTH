@@ -11,6 +11,7 @@ static constexpr uint32_t SET_MATERIAL = 1;
 static constexpr uint32_t BIND_CAMERA = 0;
 static constexpr uint32_t BIND_LIGHT = 1;
 static constexpr uint32_t BIND_TRANSFORMS = 2;
+static constexpr uint32_t BIND_SHADOW_MAP = 3;
 
 static constexpr uint32_t BIND_BASE_COLOR = 0;
 static constexpr uint32_t BIND_NORMAL = 1;
@@ -31,6 +32,7 @@ struct LightUBO {
     float lightIntensity = 1.0f;
     glm::vec3 lightColor{ 1.0f };
     float exposure = 1.0f;
+    glm::mat4 lightViewProj{ 1.0f };
 };
 
 struct MaterialUBO {
@@ -39,7 +41,10 @@ struct MaterialUBO {
     glm::vec2 _pad0{ 0.0f };
     glm::vec4 emissiveFactor{ 0.0f };
     glm::vec4 occlusionParams{ 1.0f, 0.0f, 0.0f, 0.0f };
+    // x=cutoff, y=alpha-mask compatibility, z=double-sided, w=alphaMode (0/1/2).
     glm::vec4 surfaceParams{ 0.5f, 0.0f, 0.0f, 0.0f };
+    // x=normalTexture.scale; remaining components reserved.
+    glm::vec4 normalParams{ 1.0f, 0.0f, 0.0f, 0.0f };
 };
 
 struct SkyPC {

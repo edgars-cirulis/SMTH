@@ -626,6 +626,9 @@ bool loadGltfScene(const std::string& path, GltfSceneData& out, std::string& err
             auto ti = it->second.as_obj().find("index");
             if (ti != it->second.as_obj().end() && ti->second.is_num())
                 material.normalUri = resolveTextureUri((int)ti->second.as_num());
+            auto scale = it->second.as_obj().find("scale");
+            if (scale != it->second.as_obj().end() && scale->second.is_num())
+                material.normalScale = (float)scale->second.as_num();
         }
         if (auto it = mat.find("occlusionTexture"); it != mat.end() && it->second.is_obj()) {
             const auto& texture = it->second.as_obj();
@@ -646,8 +649,10 @@ bool loadGltfScene(const std::string& path, GltfSceneData& out, std::string& err
             if (e[0].is_num() && e[1].is_num() && e[2].is_num())
                 material.emissiveFactor = glm::vec3((float)e[0].as_num(), (float)e[1].as_num(), (float)e[2].as_num());
         }
-        if (auto it = mat.find("alphaMode"); it != mat.end() && it->second.is_str())
-            material.alphaMask = it->second.as_str() == "MASK";
+        if (auto it = mat.find("alphaMode"); it != mat.end() && it->second.is_str()) {
+            const std::string& mode = it->second.as_str();
+            material.alphaMode = mode == "MASK" ? 1u : (mode == "BLEND" ? 2u : 0u);
+        }
         if (auto it = mat.find("alphaCutoff"); it != mat.end() && it->second.is_num())
             material.alphaCutoff = (float)it->second.as_num();
         if (auto it = mat.find("doubleSided"); it != mat.end() && it->second.is_bool())

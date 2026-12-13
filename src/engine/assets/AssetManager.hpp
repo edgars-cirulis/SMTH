@@ -30,8 +30,9 @@ struct MaterialAsset {
     std::filesystem::path emissiveTexture;
     glm::vec3 emissiveFactor{ 0.0f };
     float occlusionStrength = 1.0f;
+    float normalScale = 1.0f;
     float alphaCutoff = 0.5f;
-    bool alphaMask = false;
+    std::uint32_t alphaMode = 0;
     bool doubleSided = false;
 };
 

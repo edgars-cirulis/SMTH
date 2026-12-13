@@ -29,6 +29,8 @@ struct DrawItem {
 };
 
 struct DirectionalLight {
+    // Unit vector pointing FROM the shaded surface TOWARD the light source.
+    // The BRDF and the directional shadow camera use this same convention.
     glm::vec3 direction{ 0.3f, 0.8f, 0.2f };
     float intensity = 6.0f;
     glm::vec3 color{ 1.0f, 0.98f, 0.92f };

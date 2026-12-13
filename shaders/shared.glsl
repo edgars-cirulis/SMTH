@@ -7,6 +7,7 @@
 #define BIND_CAMERA 0
 #define BIND_LIGHT 1
 #define BIND_TRANSFORMS 2
+#define BIND_SHADOW_MAP 3
 
 #define BIND_BASE_COLOR 0
 #define BIND_NORMAL 1
@@ -27,7 +28,10 @@ layout(std140, set = SET_FRAME, binding = BIND_LIGHT) uniform LightUBO {
     float lightIntensity;
     vec3 lightColor;
     float exposure;
+    mat4 lightViewProj;
 } uLight;
+
+layout(set = SET_FRAME, binding = BIND_SHADOW_MAP) uniform sampler2D tShadowMap;
 
 layout(std430, set = SET_FRAME, binding = BIND_TRANSFORMS) readonly buffer Transforms {
     mat4 models[];
@@ -40,6 +44,7 @@ layout(std140, set = SET_MATERIAL, binding = BIND_MATERIAL) uniform MaterialUBO 
     vec4 emissiveFactor;
     vec4 occlusionParams;
     vec4 surfaceParams;
+    vec4 normalParams;
 } uMaterial;
 
 layout(set = SET_MATERIAL, binding = BIND_BASE_COLOR) uniform sampler2D tBaseColor;

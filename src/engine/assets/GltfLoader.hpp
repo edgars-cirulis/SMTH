@@ -2,6 +2,7 @@
 #pragma once
 #include "AssetTypes.hpp"
 
+#include <cstdint>
 #include <glm/glm.hpp>
 #include <string>
 #include <vector>
@@ -18,8 +19,10 @@ struct GltfMaterialData {
     std::string emissiveUri;
     glm::vec3 emissiveFactor{ 0.0f };
     float occlusionStrength = 1.0f;
+    float normalScale = 1.0f;
     float alphaCutoff = 0.5f;
-    bool alphaMask = false;
+    // glTF alphaMode: 0=OPAQUE, 1=MASK, 2=BLEND.
+    uint32_t alphaMode = 0;
     bool doubleSided = false;
 };
 
