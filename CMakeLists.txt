@@ -197,3 +197,11 @@ if (BUILD_TESTING)
   add_test(NAME gltf_asset_smoke COMMAND gltf_asset_smoke)
   set_tests_properties(gltf_asset_smoke PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
+
+# CPU-only regression test for promoted Vulkan core-feature / extension selection.
+if (BUILD_TESTING)
+  add_executable(vulkan_feature_policy_smoke tests/vulkan_feature_policy_smoke.cpp)
+  target_include_directories(vulkan_feature_policy_smoke PRIVATE src)
+  target_compile_features(vulkan_feature_policy_smoke PRIVATE cxx_std_23)
+  add_test(NAME vulkan_feature_policy_smoke COMMAND vulkan_feature_policy_smoke)
+endif()

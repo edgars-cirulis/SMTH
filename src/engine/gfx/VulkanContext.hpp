@@ -39,6 +39,11 @@ class VulkanContext {
     void endRendering(VkCommandBuffer cmd) const;
     VkRenderPass renderPass() const { return rp; }
     bool dynamicRenderingEnabled() const { return useDynamicRendering; }
+    bool indirectCountEnabled() const { return indirectCountSupported; }
+    bool gpuDrivenIndirectEnabled() const { return gpuDrivenIndirectSupported; }
+    uint32_t maxDrawIndirectCount() const { return maxDrawIndirectCountLimit; }
+    bool shaderDrawParametersEnabled() const { return shaderDrawParametersSupported; }
+    bool synchronization2Enabled() const { return useSync2; }
     void cmdBeginLabel(VkCommandBuffer cmd, const char* name) const;
     void cmdEndLabel(VkCommandBuffer cmd) const;
     void setObjectName(VkObjectType type, uint64_t handle, const char* name) const;
@@ -110,7 +115,6 @@ class VulkanContext {
     void cleanupSwapchain();
     void createOrResizeSwapchain();
     void loadDeviceFunctionPointers();
-    bool hasDeviceExtension(const char* name) const;
     GLFWwindow* win = nullptr;
     VkInstance inst = VK_NULL_HANDLE;
     VkSurfaceKHR surf = VK_NULL_HANDLE;
@@ -131,6 +135,11 @@ class VulkanContext {
     bool useDynamicRendering = false;
     bool useSync2 = false;
     bool indirectCountSupported = false;
+    bool multiDrawIndirectSupported = false;
+    bool drawIndirectFirstInstanceSupported = false;
+    bool gpuDrivenIndirectSupported = false;
+    uint32_t maxDrawIndirectCountLimit = 1;
+    bool indirectCountUsesExtension = false;
     bool shaderDrawParametersSupported = false;
     PFN_vkCmdBeginRenderingKHR pfnCmdBeginRendering = nullptr;
     PFN_vkCmdEndRenderingKHR pfnCmdEndRendering = nullptr;
@@ -139,12 +148,14 @@ class VulkanContext {
     PFN_vkCmdPipelineBarrier2 pfnCmdPipelineBarrier2 = nullptr;
     PFN_vkCmdPipelineBarrier2KHR pfnCmdPipelineBarrier2KHR = nullptr;
     VkDebugUtilsMessengerEXT debugMessenger = VK_NULL_HANDLE;
+    PFN_vkGetPhysicalDeviceFeatures2 pfnGetPhysicalDeviceFeatures2 = nullptr;
     PFN_vkCreateDebugUtilsMessengerEXT pfnCreateDebugUtilsMessenger = nullptr;
     PFN_vkDestroyDebugUtilsMessengerEXT pfnDestroyDebugUtilsMessenger = nullptr;
     PFN_vkCmdBeginDebugUtilsLabelEXT pfnCmdBeginLabel = nullptr;
     PFN_vkCmdEndDebugUtilsLabelEXT pfnCmdEndLabel = nullptr;
     PFN_vkSetDebugUtilsObjectNameEXT pfnSetObjectName = nullptr;
     bool validationEnabled = false;
+    uint32_t instanceApiVersion = VK_API_VERSION_1_0;
     VkCommandPool cmdPool = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> cmdBuffers;
     static constexpr uint32_t MAX_FRAMES = 2;

@@ -2,15 +2,122 @@
 #include <GLFW/glfw3.h>
 
 #include "VulkanContext.hpp"
+#include "VulkanFeaturePolicy.hpp"
 #include "VulkanHelpers.hpp"
 #include "engine/core/Log.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <set>
 #include <stdexcept>
 #include <string>
+
+namespace {
+
+struct DeviceFeatureSupport {
+    VkPhysicalDeviceProperties properties{};
+    bool hasSwapchain = false;
+    bool core11 = false;
+    bool core12 = false;
+    bool core13 = false;
+    bool hasDynamicRenderingExtension = false;
+    bool hasSynchronization2Extension = false;
+    bool hasShaderDrawParametersExtension = false;
+    bool hasDrawIndirectCountExtension = false;
+    bool shaderDrawParameters = false;
+    bool dynamicRendering = false;
+    bool synchronization2 = false;
+    bool drawIndirectCount = false;
+    bool multiDrawIndirect = false;
+    bool drawIndirectFirstInstance = false;
+    bool drawIndirectCountCoreFeature = false;
+    bool drawIndirectCountViaExtension = false;
+};
+
+DeviceFeatureSupport queryDeviceFeatureSupport(VkPhysicalDevice device, PFN_vkGetPhysicalDeviceFeatures2 getFeatures2)
+{
+    if (!device)
+        throw std::runtime_error("Cannot query Vulkan features for a null physical device");
+    if (!getFeatures2)
+        throw std::runtime_error(
+            "vkGetPhysicalDeviceFeatures2 is unavailable; enable VK_KHR_get_physical_device_properties2 or use a Vulkan 1.1+ instance");
+
+    DeviceFeatureSupport result{};
+    vkGetPhysicalDeviceProperties(device, &result.properties);
+
+    uint32_t extensionCount = 0;
+    vkCheck(vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr), "vkEnumerateDeviceExtensionProperties(count)");
+    std::vector<VkExtensionProperties> extensions(extensionCount);
+    if (extensionCount) {
+        vkCheck(vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, extensions.data()),
+                "vkEnumerateDeviceExtensionProperties");
+    }
+
+    const auto hasExtension = [&](const char* name) {
+        return std::any_of(extensions.begin(), extensions.end(),
+                           [&](const VkExtensionProperties& extension) { return std::strcmp(extension.extensionName, name) == 0; });
+    };
+
+    result.hasSwapchain = hasExtension(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    result.hasDynamicRenderingExtension = hasExtension(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
+    result.hasSynchronization2Extension = hasExtension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
+    result.hasShaderDrawParametersExtension = hasExtension(VK_KHR_SHADER_DRAW_PARAMETERS_EXTENSION_NAME);
+    result.hasDrawIndirectCountExtension = hasExtension(VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
+
+    result.core11 = result.properties.apiVersion >= VK_API_VERSION_1_1;
+    result.core12 = result.properties.apiVersion >= VK_API_VERSION_1_2;
+    result.core13 = result.properties.apiVersion >= VK_API_VERSION_1_3;
+
+    VkPhysicalDeviceShaderDrawParametersFeatures shaderDrawQuery{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES };
+    VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicQuery{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR };
+    VkPhysicalDeviceSynchronization2FeaturesKHR sync2Query{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR };
+    VkPhysicalDeviceVulkan12Features vulkan12Query{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+
+    // Query only feature structures provided by either the device's core API
+    // version or an advertised extension. Every structure is zero-initialized
+    // so unsupported/unqueried feature bits can never be mistaken for support.
+    void* queryChain = nullptr;
+    if (result.core12) {
+        vulkan12Query.pNext = queryChain;
+        queryChain = &vulkan12Query;
+    }
+    if (result.core13 || result.hasSynchronization2Extension) {
+        sync2Query.pNext = queryChain;
+        queryChain = &sync2Query;
+    }
+    if (result.core13 || result.hasDynamicRenderingExtension) {
+        dynamicQuery.pNext = queryChain;
+        queryChain = &dynamicQuery;
+    }
+    if (result.core11 || result.hasShaderDrawParametersExtension) {
+        shaderDrawQuery.pNext = queryChain;
+        queryChain = &shaderDrawQuery;
+    }
+
+    VkPhysicalDeviceFeatures2 supported{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+    supported.pNext = queryChain;
+    getFeatures2(device, &supported);
+
+    result.multiDrawIndirect = supported.features.multiDrawIndirect == VK_TRUE;
+    result.drawIndirectFirstInstance = supported.features.drawIndirectFirstInstance == VK_TRUE;
+    result.shaderDrawParameters =
+        (result.core11 || result.hasShaderDrawParametersExtension) && shaderDrawQuery.shaderDrawParameters == VK_TRUE;
+    result.dynamicRendering = (result.core13 || result.hasDynamicRenderingExtension) && dynamicQuery.dynamicRendering == VK_TRUE;
+    result.synchronization2 = (result.core13 || result.hasSynchronization2Extension) && sync2Query.synchronization2 == VK_TRUE;
+
+    // VK_KHR_draw_indirect_count implicitly enables its functionality when
+    // the extension is enabled. In core Vulkan 1.2+, the equivalent feature
+    // bit must be queried and explicitly enabled when using the core path.
+    const auto indirectCountPath = VulkanFeaturePolicy::chooseDrawIndirectCountPath(result.core12, result.hasDrawIndirectCountExtension,
+                                                                                    vulkan12Query.drawIndirectCount == VK_TRUE);
+    result.drawIndirectCount = indirectCountPath.supported;
+    result.drawIndirectCountViaExtension = indirectCountPath.useExtension;
+    result.drawIndirectCountCoreFeature = indirectCountPath.enableCoreFeature;
+
+    return result;
+}
+
+}  // namespace
 
 // Accessors used by RenderGraph. These refer to the swapchain image acquired
 // for the frame currently being recorded.
@@ -341,6 +448,7 @@ void VulkanContext::createInstance()
     CFGC_LOGF("Vulkan loader API: %u.%u.%u (requesting %u.%u.%u)", VK_VERSION_MAJOR(instanceApi), VK_VERSION_MINOR(instanceApi),
               VK_VERSION_PATCH(instanceApi), VK_VERSION_MAJOR(wantedApi), VK_VERSION_MINOR(wantedApi), VK_VERSION_PATCH(wantedApi));
     const uint32_t apiVersion = std::min(instanceApi, wantedApi);
+    instanceApiVersion = apiVersion;
 
     VkApplicationInfo ai{};
     ai.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
@@ -353,6 +461,13 @@ void VulkanContext::createInstance()
     uint32_t extCount = 0;
     const char** exts = glfwGetRequiredInstanceExtensions(&extCount);
     std::vector<const char*> extensions(exts, exts + extCount);
+
+    // vkGetPhysicalDeviceFeatures2 is core in Vulkan 1.1. On a Vulkan 1.0
+    // instance, explicitly enable its KHR instance-extension entry point.
+    const bool properties2ExtensionEnabled =
+        apiVersion < VK_API_VERSION_1_1 && hasInstanceExtension(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+    if (properties2ExtensionEnabled)
+        extensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
 
     std::vector<const char*> layers;
     if (validationEnabled) {
@@ -375,6 +490,18 @@ void VulkanContext::createInstance()
     ici.ppEnabledExtensionNames = extensions.data();
 
     vkCheck(vkCreateInstance(&ici, nullptr, &inst), "vkCreateInstance");
+
+    if (instanceApiVersion >= VK_API_VERSION_1_1) {
+        pfnGetPhysicalDeviceFeatures2 =
+            reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceFeatures2"));
+    }
+    if (!pfnGetPhysicalDeviceFeatures2 && (instanceApiVersion >= VK_API_VERSION_1_1 || properties2ExtensionEnabled)) {
+        pfnGetPhysicalDeviceFeatures2 =
+            reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceFeatures2KHR"));
+    }
+    if (!pfnGetPhysicalDeviceFeatures2) {
+        throw std::runtime_error("Physical-device feature queries require Vulkan 1.1 or VK_KHR_get_physical_device_properties2");
+    }
 
     pfnCreateDebugUtilsMessenger = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(inst, "vkCreateDebugUtilsMessengerEXT");
     pfnDestroyDebugUtilsMessenger = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(inst, "vkDestroyDebugUtilsMessengerEXT");
@@ -400,153 +527,89 @@ void VulkanContext::createInstance()
 void VulkanContext::pickPhysicalDevice()
 {
     uint32_t count = 0;
-    vkEnumeratePhysicalDevices(inst, &count, nullptr);
+    vkCheck(vkEnumeratePhysicalDevices(inst, &count, nullptr), "vkEnumeratePhysicalDevices(count)");
     if (!count)
-        throw std::runtime_error("No Vulkan devices");
-    std::vector<VkPhysicalDevice> devs(count);
-    vkEnumeratePhysicalDevices(inst, &count, devs.data());
+        throw std::runtime_error("No Vulkan physical devices were found");
+
+    std::vector<VkPhysicalDevice> devices(count);
+    vkCheck(vkEnumeratePhysicalDevices(inst, &count, devices.data()), "vkEnumeratePhysicalDevices");
 
     VkPhysicalDevice best = VK_NULL_HANDLE;
     uint32_t bestFamily = 0;
     int bestScore = -1;
 
-    for (auto d : devs) {
-        uint32_t extCount = 0;
-        vkEnumerateDeviceExtensionProperties(d, nullptr, &extCount, nullptr);
-        std::vector<VkExtensionProperties> exts(extCount);
-        vkEnumerateDeviceExtensionProperties(d, nullptr, &extCount, exts.data());
-        bool hasSwapchain = false;
-        for (auto& e : exts)
-            if (std::strcmp(e.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0)
-                hasSwapchain = true;
-        if (!hasSwapchain)
+    for (VkPhysicalDevice device : devices) {
+        const DeviceFeatureSupport caps = queryDeviceFeatureSupport(device, pfnGetPhysicalDeviceFeatures2);
+        if (!caps.hasSwapchain || !caps.dynamicRendering)
             continue;
 
-        uint32_t qcount = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(d, &qcount, nullptr);
-        std::vector<VkQueueFamilyProperties> qprops(qcount);
-        vkGetPhysicalDeviceQueueFamilyProperties(d, &qcount, qprops.data());
+        uint32_t queueCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(device, &queueCount, nullptr);
+        std::vector<VkQueueFamilyProperties> queueProperties(queueCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(device, &queueCount, queueProperties.data());
 
-        for (uint32_t i = 0; i < qcount; i++) {
+        for (uint32_t family = 0; family < queueCount; ++family) {
             VkBool32 present = VK_FALSE;
-            vkGetPhysicalDeviceSurfaceSupportKHR(d, i, surf, &present);
-            if ((qprops[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && present) {
-                VkPhysicalDeviceProperties props{};
-                vkGetPhysicalDeviceProperties(d, &props);
+            vkCheck(vkGetPhysicalDeviceSurfaceSupportKHR(device, family, surf, &present), "vkGetPhysicalDeviceSurfaceSupportKHR");
+            if ((queueProperties[family].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0 || !present)
+                continue;
 
-                int score = 0;
-                if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
-                    score += 1000;
-                score += int(VK_VERSION_MAJOR(props.apiVersion) * 100 + VK_VERSION_MINOR(props.apiVersion) * 10);
+            int score = 0;
+            if (caps.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+                score += 1000;
+            score += int(VK_VERSION_MAJOR(caps.properties.apiVersion) * 100 + VK_VERSION_MINOR(caps.properties.apiVersion) * 10);
+            score += int(caps.properties.limits.maxImageDimension2D / 4096);
+            if (caps.synchronization2)
+                score += 15;
+            if (VulkanFeaturePolicy::supportsGpuDrivenIndirect(caps.drawIndirectCount, caps.multiDrawIndirect,
+                                                               caps.drawIndirectFirstInstance))
+                score += 40;
 
-                score += int(props.limits.maxImageDimension2D / 4096);
-
-                if (score > bestScore) {
-                    bestScore = score;
-                    best = d;
-                    bestFamily = i;
-                }
-                break;
+            if (score > bestScore) {
+                bestScore = score;
+                best = device;
+                bestFamily = family;
             }
+            break;
         }
     }
 
-    if (!best)
-        throw std::runtime_error("No suitable physical device found");
+    if (!best) {
+        throw std::runtime_error(
+            "No suitable Vulkan device found (requires VK_KHR_swapchain, a graphics+present queue, and dynamicRendering support)");
+    }
+
     phys = best;
     gfxFamily = bestFamily;
 }
 
-bool VulkanContext::hasDeviceExtension(const char* name) const
-{
-    if (!phys || !name)
-        return false;
-    uint32_t count = 0;
-    if (vkEnumerateDeviceExtensionProperties(phys, nullptr, &count, nullptr) != VK_SUCCESS)
-        return false;
-    std::vector<VkExtensionProperties> props(count);
-    if (count && vkEnumerateDeviceExtensionProperties(phys, nullptr, &count, props.data()) != VK_SUCCESS)
-        return false;
-    for (const auto& p : props)
-        if (std::strcmp(p.extensionName, name) == 0)
-            return true;
-    return false;
-}
-
 void VulkanContext::createDevice()
 {
-    VkPhysicalDeviceProperties props{};
-    vkGetPhysicalDeviceProperties(phys, &props);
+    const DeviceFeatureSupport caps = queryDeviceFeatureSupport(phys, pfnGetPhysicalDeviceFeatures2);
+    if (!caps.hasSwapchain)
+        throw std::runtime_error("Selected Vulkan device does not support VK_KHR_swapchain");
+    if (!caps.dynamicRendering)
+        throw std::runtime_error("Selected Vulkan device does not support the dynamicRendering feature required by the renderer");
+
+    useDynamicRendering = caps.dynamicRendering;
+    useSync2 = caps.synchronization2;
+    shaderDrawParametersSupported = caps.shaderDrawParameters;
+    indirectCountSupported = caps.drawIndirectCount;
+    multiDrawIndirectSupported = caps.multiDrawIndirect;
+    drawIndirectFirstInstanceSupported = caps.drawIndirectFirstInstance;
+    gpuDrivenIndirectSupported = VulkanFeaturePolicy::supportsGpuDrivenIndirect(indirectCountSupported, multiDrawIndirectSupported,
+                                                                                drawIndirectFirstInstanceSupported);
+    maxDrawIndirectCountLimit = std::max(1u, caps.properties.limits.maxDrawIndirectCount);
+    indirectCountUsesExtension = caps.drawIndirectCountViaExtension && !caps.drawIndirectCountCoreFeature;
 
     VkPhysicalDeviceMemoryProperties mem{};
     vkGetPhysicalDeviceMemoryProperties(phys, &mem);
 
     uint64_t deviceLocalBytes = 0;
     for (uint32_t i = 0; i < mem.memoryHeapCount; ++i) {
-        if ((mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && mem.memoryHeaps[i].size > deviceLocalBytes) {
+        if ((mem.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && mem.memoryHeaps[i].size > deviceLocalBytes)
             deviceLocalBytes = mem.memoryHeaps[i].size;
-        }
     }
-
-    uint32_t extCount = 0;
-    vkCheck(vkEnumerateDeviceExtensionProperties(phys, nullptr, &extCount, nullptr), "vkEnumerateDeviceExtensionProperties(count)");
-    std::vector<VkExtensionProperties> extProps(extCount);
-    if (extCount)
-        vkCheck(vkEnumerateDeviceExtensionProperties(phys, nullptr, &extCount, extProps.data()), "vkEnumerateDeviceExtensionProperties");
-
-    auto hasExt = [&](const char* name) {
-        return std::any_of(extProps.begin(), extProps.end(),
-                           [&](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, name) == 0; });
-    };
-
-    const bool core11 = props.apiVersion >= VK_API_VERSION_1_1;
-    const bool core12 = props.apiVersion >= VK_API_VERSION_1_2;
-    const bool core13 = props.apiVersion >= VK_API_VERSION_1_3;
-
-    const bool dynExtensionAvailable = hasExt(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
-    const bool sync2ExtensionAvailable = hasExt(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
-    const bool shaderDrawExtensionAvailable = hasExt(VK_KHR_SHADER_DRAW_PARAMETERS_EXTENSION_NAME);
-
-    VkPhysicalDeviceShaderDrawParametersFeatures shaderDrawQuery{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES };
-    VkPhysicalDeviceDynamicRenderingFeaturesKHR dynamicQuery{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES_KHR };
-    VkPhysicalDeviceSynchronization2FeaturesKHR sync2Query{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR };
-
-    // Only query feature structures that are core or advertised as extensions.
-    void* queryChain = nullptr;
-    if (core13 || sync2ExtensionAvailable) {
-        sync2Query.pNext = queryChain;
-        queryChain = &sync2Query;
-    }
-    if (core13 || dynExtensionAvailable) {
-        dynamicQuery.pNext = queryChain;
-        queryChain = &dynamicQuery;
-    }
-    if (core11 || shaderDrawExtensionAvailable) {
-        shaderDrawQuery.pNext = queryChain;
-        queryChain = &shaderDrawQuery;
-    }
-
-    VkPhysicalDeviceFeatures2 supported{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
-    supported.pNext = queryChain;
-    vkGetPhysicalDeviceFeatures2(phys, &supported);
-
-    shaderDrawParametersSupported = (core11 || shaderDrawExtensionAvailable) && shaderDrawQuery.shaderDrawParameters == VK_TRUE;
-
-    useDynamicRendering = (core13 || dynExtensionAvailable) && dynamicQuery.dynamicRendering == VK_TRUE;
-    useSync2 = (core13 || sync2ExtensionAvailable) && sync2Query.synchronization2 == VK_TRUE;
-    indirectCountSupported = core12 || hasExt(VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
-
-    CFGC_LOGF("GPU: %s", props.deviceName);
-    CFGC_LOGF("Vulkan API: %u.%u.%u  vendor:0x%04x device:0x%04x", VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
-              VK_VERSION_PATCH(props.apiVersion), props.vendorID, props.deviceID);
-    CFGC_LOGF("VRAM (device-local heap): %.0f MiB", deviceLocalBytes / 1048576.0);
-    CFGC_LOGF("Shader draw parameters: %s", shaderDrawParametersSupported ? "enabled" : "disabled");
-    CFGC_LOGF("Dynamic rendering: %s", useDynamicRendering ? "enabled" : "disabled");
-    CFGC_LOGF("Synchronization2: %s", useSync2 ? "enabled" : "disabled");
-    CFGC_LOGF("Draw indirect count: %s", indirectCountSupported ? "enabled" : "disabled");
-
-    if (!indirectCountSupported)
-        CFGC_LOGF("[VK WARN] VK_KHR_draw_indirect_count unavailable; indirect-count draws will fail explicitly.");
 
     float priority = 1.0f;
     VkDeviceQueueCreateInfo qci{ VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
@@ -557,16 +620,16 @@ void VulkanContext::createDevice()
     std::vector<const char*> extensions;
     extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
 
-    if (useDynamicRendering && !core13)
+    if (useDynamicRendering && !caps.core13)
         extensions.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
-    if (useSync2 && !core13)
+    if (useSync2 && !caps.core13)
         extensions.push_back(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
-    if (indirectCountSupported && !core12)
+    if (indirectCountUsesExtension)
         extensions.push_back(VK_KHR_DRAW_INDIRECT_COUNT_EXTENSION_NAME);
-    if (shaderDrawParametersSupported && !core11)
+    if (shaderDrawParametersSupported && !caps.core11)
         extensions.push_back(VK_KHR_SHADER_DRAW_PARAMETERS_EXTENSION_NAME);
 
-    // Enable only features that were actually reported by the selected device.
+    // Device creation enables only feature bits queried as supported above.
     VkPhysicalDeviceShaderDrawParametersFeatures shaderDrawEnable{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES };
     shaderDrawEnable.shaderDrawParameters = shaderDrawParametersSupported ? VK_TRUE : VK_FALSE;
 
@@ -576,7 +639,16 @@ void VulkanContext::createDevice()
     VkPhysicalDeviceSynchronization2FeaturesKHR sync2Enable{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR };
     sync2Enable.synchronization2 = useSync2 ? VK_TRUE : VK_FALSE;
 
+    VkPhysicalDeviceVulkan12Features vulkan12Enable{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+    // When using the promoted core path, this bit is mandatory: API version
+    // 1.2+ alone does not guarantee drawIndirectCount is available.
+    vulkan12Enable.drawIndirectCount = caps.drawIndirectCountCoreFeature ? VK_TRUE : VK_FALSE;
+
     void* enableChain = nullptr;
+    if (caps.drawIndirectCountCoreFeature) {
+        vulkan12Enable.pNext = enableChain;
+        enableChain = &vulkan12Enable;
+    }
     if (useSync2) {
         sync2Enable.pNext = enableChain;
         enableChain = &sync2Enable;
@@ -592,6 +664,8 @@ void VulkanContext::createDevice()
 
     VkPhysicalDeviceFeatures2 enabled{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
     enabled.features = {};
+    enabled.features.multiDrawIndirect = multiDrawIndirectSupported ? VK_TRUE : VK_FALSE;
+    enabled.features.drawIndirectFirstInstance = drawIndirectFirstInstanceSupported ? VK_TRUE : VK_FALSE;
     enabled.pNext = enableChain;
 
     VkDeviceCreateInfo dci{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
@@ -603,6 +677,28 @@ void VulkanContext::createDevice()
 
     vkCheck(vkCreateDevice(phys, &dci, nullptr, &dev), "vkCreateDevice");
     vkGetDeviceQueue(dev, gfxFamily, 0, &gfxQ);
+    if (!gfxQ)
+        throw std::runtime_error("vkGetDeviceQueue returned a null graphics queue");
+
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(phys, &props);
+    CFGC_LOGF("GPU: %s", props.deviceName);
+    CFGC_LOGF("Vulkan API: %u.%u.%u  vendor:0x%04x device:0x%04x", VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
+              VK_VERSION_PATCH(props.apiVersion), props.vendorID, props.deviceID);
+    CFGC_LOGF("VRAM (device-local heap): %.0f MiB", deviceLocalBytes / 1048576.0);
+    CFGC_LOGF("Shader draw parameters: %s", shaderDrawParametersSupported ? "enabled" : "disabled");
+    CFGC_LOGF("Multi draw indirect: %s", multiDrawIndirectSupported ? "enabled" : "disabled");
+    CFGC_LOGF("Draw indirect first instance: %s", drawIndirectFirstInstanceSupported ? "enabled" : "disabled");
+    CFGC_LOGF("Dynamic rendering: %s", useDynamicRendering ? "enabled" : "disabled");
+    CFGC_LOGF("Synchronization2: %s", useSync2 ? "enabled" : "disabled (legacy barrier fallback)");
+    if (indirectCountSupported) {
+        CFGC_LOGF("Draw indirect count: enabled (%s)",
+                  indirectCountUsesExtension ? "VK_KHR_draw_indirect_count" : "Vulkan 1.2 drawIndirectCount feature");
+    } else {
+        CFGC_LOGF("Draw indirect count: disabled (GPU-driven indirect-count path will be disabled)");
+    }
+    CFGC_LOGF("GPU-driven indirect draws: %s (maxDrawIndirectCount=%u)",
+              gpuDrivenIndirectSupported ? "enabled" : "disabled (missing required feature)", maxDrawIndirectCountLimit);
 }
 
 void VulkanContext::loadDeviceFunctionPointers()
@@ -623,17 +719,19 @@ void VulkanContext::loadDeviceFunctionPointers()
     }
 
     if (indirectCountSupported) {
-        pfnCmdDrawIndexedIndirectCount =
-            reinterpret_cast<PFN_vkCmdDrawIndexedIndirectCount>(vkGetDeviceProcAddr(dev, "vkCmdDrawIndexedIndirectCount"));
-        if (!pfnCmdDrawIndexedIndirectCount) {
+        if (indirectCountUsesExtension) {
+            // Do not call the unsuffixed core command when the core feature bit
+            // was not enabled. The KHR entry point is the valid extension path.
+            pfnCmdDrawIndexedIndirectCountKHR =
+                reinterpret_cast<PFN_vkCmdDrawIndexedIndirectCountKHR>(vkGetDeviceProcAddr(dev, "vkCmdDrawIndexedIndirectCountKHR"));
+            if (!pfnCmdDrawIndexedIndirectCountKHR)
+                throw std::runtime_error("VK_KHR_draw_indirect_count was enabled but its KHR command pointer is unavailable");
+        } else {
             pfnCmdDrawIndexedIndirectCount =
-                reinterpret_cast<PFN_vkCmdDrawIndexedIndirectCount>(vkGetDeviceProcAddr(dev, "vkCmdDrawIndexedIndirectCountKHR"));
+                reinterpret_cast<PFN_vkCmdDrawIndexedIndirectCount>(vkGetDeviceProcAddr(dev, "vkCmdDrawIndexedIndirectCount"));
+            if (!pfnCmdDrawIndexedIndirectCount)
+                throw std::runtime_error("Vulkan 1.2 drawIndirectCount was enabled but its core command pointer is unavailable");
         }
-        pfnCmdDrawIndexedIndirectCountKHR =
-            reinterpret_cast<PFN_vkCmdDrawIndexedIndirectCountKHR>(vkGetDeviceProcAddr(dev, "vkCmdDrawIndexedIndirectCountKHR"));
-
-        if (!pfnCmdDrawIndexedIndirectCount && !pfnCmdDrawIndexedIndirectCountKHR)
-            throw std::runtime_error("Draw-indirect-count is supported but its command pointer is unavailable");
     }
 
     if (useSync2) {
@@ -954,12 +1052,12 @@ void VulkanContext::cmdDrawIndexedIndirectCount(VkCommandBuffer cmd,
                                                 uint32_t maxDrawCount,
                                                 uint32_t stride) const
 {
-    if (pfnCmdDrawIndexedIndirectCount) {
-        pfnCmdDrawIndexedIndirectCount(cmd, indirectBuffer, indirectOffset, countBuffer, countOffset, maxDrawCount, stride);
+    if (indirectCountUsesExtension && pfnCmdDrawIndexedIndirectCountKHR) {
+        pfnCmdDrawIndexedIndirectCountKHR(cmd, indirectBuffer, indirectOffset, countBuffer, countOffset, maxDrawCount, stride);
         return;
     }
-    if (pfnCmdDrawIndexedIndirectCountKHR) {
-        pfnCmdDrawIndexedIndirectCountKHR(cmd, indirectBuffer, indirectOffset, countBuffer, countOffset, maxDrawCount, stride);
+    if (!indirectCountUsesExtension && pfnCmdDrawIndexedIndirectCount) {
+        pfnCmdDrawIndexedIndirectCount(cmd, indirectBuffer, indirectOffset, countBuffer, countOffset, maxDrawCount, stride);
         return;
     }
     throw std::runtime_error("vkCmdDrawIndexedIndirectCount is unavailable; a fixed-count draw is not an equivalent fallback");

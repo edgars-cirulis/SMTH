@@ -193,12 +193,20 @@ VkShaderModule Renderer::makeShader(VulkanContext& vk, const char* path)
 void Renderer::init(VulkanContext& vk)
 {
     startTimeSeconds = glfwGetTime();
+    gpuDrivenSupported = vk.gpuDrivenIndirectEnabled();
+    gpuDriven = gpuDrivenRequested && gpuDrivenSupported;
+    if (gpuDrivenRequested && !gpuDrivenSupported)
+        CFGC_LOGF(
+            "[VK WARN] GPU-driven rendering disabled: drawIndirectCount, multiDrawIndirect, and drawIndirectFirstInstance are not all "
+            "enabled; CPU draw submission will be used");
+
     upload.init(vk);
     createScene(vk);
     createShadowResources(vk);
     createFrameResources(vk);
     createMaterialResources(vk);
-    createGpuDrivenResources(vk);
+    if (gpuDrivenSupported)
+        createGpuDrivenResources(vk);
     createPipelines(vk);
 }
 
@@ -861,7 +869,7 @@ void Renderer::createGpuDrivenResources(VulkanContext& vk)
                      "vkCreateBuffer(cull ubo)");
         frames[fi].cullUboMapped = mapMemory(dev, frames[fi].cullUboMem, CULL_UBO_SIZE);
 
-        const uint32_t initialDraws = 1024;
+        const uint32_t initialDraws = std::max(1u, std::min(1024u, vk.maxDrawIndirectCount()));
         frames[fi].indirectMaxDraws = initialDraws;
 
         createBuffer(dev, phys, sizeof(uint32_t) * initialDraws, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -1060,7 +1068,8 @@ uint32_t Renderer::recordGpuCulling(VulkanContext& vk, VkCommandBuffer cmd, cons
 
     auto& fr = frames[fi];
     if (drawCount > fr.indirectMaxDraws) {
-        const uint32_t newMax = std::max(drawCount, fr.indirectMaxDraws * 2u);
+        const uint32_t deviceDrawLimit = vk.maxDrawIndirectCount();
+        const uint32_t newMax = std::min(deviceDrawLimit, std::max(drawCount, fr.indirectMaxDraws * 2u));
 
         VkBuffer oldDraw = fr.drawTransformSsbo;
         VkDeviceMemory oldDrawMem = fr.drawTransformSsboMem;
@@ -1176,6 +1185,7 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
         return;
 
     const uint32_t fi = vk.currentFrameIndex();
+    const bool useGpuDrivenFrame = gpuDriven && scene.draws.size() <= vk.maxDrawIndirectCount();
 
     VkExtent2D ext = vk.swapchainExtent();
     float aspect = (ext.height > 0) ? ((float)ext.width / (float)ext.height) : 1.0f;
@@ -1227,16 +1237,22 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
     VkClearValue dclear{};
     dclear.depthStencil = { 1.0f, 0 };
 
-    auto indirectH = graph.importBuffer(frames[fi].indirectCmdBuffer);
-    auto countH = graph.importBuffer(frames[fi].drawCountBuffer);
+    RenderGraph::BufferHandle indirectH{};
+    RenderGraph::BufferHandle countH{};
+    if (useGpuDrivenFrame) {
+        indirectH = graph.importBuffer(frames[fi].indirectCmdBuffer);
+        countH = graph.importBuffer(frames[fi].drawCountBuffer);
 
-    graph.addPass(
-        "cull", RenderGraph::PassType::Compute,
-        [&](RenderGraph::PassBuilder& b) {
-            b.writeBuffer(indirectH, RenderGraph::BufferUse::Storage);
-            b.writeBuffer(countH, RenderGraph::BufferUse::Storage);
-        },
-        [&](VkCommandBuffer pcmd) { visibleDrawCount = recordGpuCulling(vk, pcmd, scene); });
+        graph.addPass(
+            "cull", RenderGraph::PassType::Compute,
+            [&](RenderGraph::PassBuilder& b) {
+                b.writeBuffer(indirectH, RenderGraph::BufferUse::Storage);
+                b.writeBuffer(countH, RenderGraph::BufferUse::Storage);
+            },
+            [&](VkCommandBuffer pcmd) { visibleDrawCount = recordGpuCulling(vk, pcmd, scene); });
+    } else {
+        visibleDrawCount = 0;
+    }
 
     graph.addPass(
         "sky", RenderGraph::PassType::Graphics,
@@ -1365,8 +1381,10 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
         [&](RenderGraph::PassBuilder& b) {
             b.colorAttachment(graph.backbuffer(), VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE);
             b.depthAttachment(graph.depth(), VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_DONT_CARE, dclear);
-            b.readBuffer(indirectH, RenderGraph::BufferUse::Indirect);
-            b.readBuffer(countH, RenderGraph::BufferUse::Indirect);
+            if (useGpuDrivenFrame) {
+                b.readBuffer(indirectH, RenderGraph::BufferUse::Indirect);
+                b.readBuffer(countH, RenderGraph::BufferUse::Indirect);
+            }
         },
         [&](VkCommandBuffer pcmd) {
             VkViewport mainVp{ 0.0f, 0.0f, float(ext.width), float(ext.height), 0.0f, 1.0f };
@@ -1380,7 +1398,7 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
             vkCmdBindIndexBuffer(pcmd, sceneMesh.indexBuffer(), 0, VK_INDEX_TYPE_UINT32);
             vkCmdBindDescriptorSets(pcmd, VK_PIPELINE_BIND_POINT_GRAPHICS, meshLayout, 0, 1, &frames[fi].frameSet, 0, nullptr);
 
-            if (gpuDriven && sceneSubmeshes.size() == 1 && sceneSubmeshes[0].materialIndex == 0 &&
+            if (useGpuDrivenFrame && sceneSubmeshes.size() == 1 && sceneSubmeshes[0].materialIndex == 0 &&
                 (assets.getMesh(sceneAsset) == nullptr || assets.getMesh(sceneAsset)->materials.empty() ||
                  assets.getMesh(sceneAsset)->materials[0].alphaMode != 2u)) {
                 const VkDescriptorSet materialSet = gpuMaterials.front().descriptorSet;

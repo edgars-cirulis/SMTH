@@ -17,7 +17,11 @@ class Renderer {
 
     void drawFrame(VulkanContext& vk, const RenderScene& scene);
 
-    void setGpuDriven(bool enabled) { gpuDriven = enabled; }
+    void setGpuDriven(bool enabled)
+    {
+        gpuDrivenRequested = enabled;
+        gpuDriven = enabled && gpuDrivenSupported;
+    }
 
     struct Texture {
         VkImage image{};
@@ -164,6 +168,8 @@ class Renderer {
     VkDeviceMemory meshBoundsMem{};
 
     bool gpuDriven = true;
+    bool gpuDrivenRequested = true;
+    bool gpuDrivenSupported = false;
 
     uint64_t lastSwapchainGen = ~0ull;
     double startTimeSeconds = 0.0;
