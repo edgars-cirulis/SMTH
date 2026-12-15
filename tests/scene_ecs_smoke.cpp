@@ -6,12 +6,22 @@
 
 #include <cassert>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 #include "engine/scene/Components.hpp"
 #include "engine/scene/Registry.hpp"
 #include "engine/scene/TransformSystem.hpp"
 struct TestTag {
     int value = 0;
 };
+
+// Keep Registry::get const-correct: mutable registries expose T&, while
+// const registries expose const T&. This catches accidental const-pointer
+// declarations in the non-const lookup implementation at compile time.
+static_assert(std::is_same_v<decltype(std::declval<Engine::Registry&>().get<TestTag>(std::declval<Engine::Entity>())), TestTag&>);
+static_assert(
+    std::is_same_v<decltype(std::declval<const Engine::Registry&>().get<TestTag>(std::declval<Engine::Entity>())), const TestTag&>);
+
 int main()
 {
     Engine::Registry r;
@@ -21,6 +31,11 @@ int main()
     auto& ct = r.emplace<Engine::TransformComponent>(c);
     ct.position = { 0, 3, 0 };
     r.emplace<TestTag>(c);
+    // Non-const lookup must remain writable.
+    r.get<TestTag>(c).value = 42;
+    assert(r.get<TestTag>(c).value == 42);
+    const Engine::Registry& constRegistry = r;
+    assert(constRegistry.get<TestTag>(c).value == 42);
     Engine::TransformSystem::setParent(r, c, p);
     Engine::TransformSystem::updateWorldTransforms(r);
     assert(r.get<Engine::TransformComponent>(c).worldMatrix[3][0] == 2.0f);
@@ -56,8 +71,14 @@ int main()
     assert(cycleRejected);
     auto stale = p;
     Engine::TransformSystem::destroySubtree(r, p);
-    assert(r.entityCount() == 0 && !r.aliveEntity(stale));
+    // The parent and its child are destroyed, but the unrelated zero-rotation
+    // entity is not part of that subtree and must remain alive.
+    assert(r.entityCount() == 1);
+    assert(!r.aliveEntity(stale));
+    assert(r.aliveEntity(zeroRotationEntity));
+
     auto reused = r.create();
     assert(reused.index == stale.index && reused.generation != stale.generation);
     assert(!r.aliveEntity(stale));
+    assert(r.aliveEntity(zeroRotationEntity));
 }
