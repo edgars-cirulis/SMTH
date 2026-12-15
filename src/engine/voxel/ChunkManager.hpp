@@ -22,6 +22,18 @@ struct ChunkMeshBuildResult {
     bool buildSucceeded = true;
 };
 
+struct ChunkManagerDebugStats {
+    std::size_t activeChunks = 0;
+    std::size_t cachedChunks = 0;
+    std::size_t activeBlocks = 0;
+    std::size_t dirtyChunks = 0;
+    std::size_t queuedMeshJobs = 0;
+    std::size_t completedMeshJobs = 0;
+    std::size_t runningMeshJobs = 0;
+    std::size_t inFlightMeshJobs = 0;
+    std::size_t workerCount = 0;
+};
+
 struct ChunkStreamingStats {
     std::size_t generatedColumns = 0;
     std::size_t restoredChunks = 0;
@@ -59,6 +71,7 @@ class ChunkManager {
     std::size_t loadedChunkCount() const;
     std::size_t cachedChunkCount() const;
     std::size_t activeDirtyChunkCount() const;
+    ChunkManagerDebugStats debugStats() const;
     std::size_t workerCount() const noexcept { return workers.size(); }
 
    private:

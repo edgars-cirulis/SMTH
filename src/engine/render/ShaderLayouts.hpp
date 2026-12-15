@@ -37,14 +37,10 @@ struct LightUBO {
     glm::mat4 lightViewProj{ 1.0f };  // Compatibility alias for cascade 0.
     glm::mat4 cascadeViewProj[4]{ glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f) };
     glm::vec4 cascadeSplits{ 1.0f, 10.0f, 40.0f, 160.0f };
-    // Orthographic light-space depth range (world units) for each cascade.
+    // Shared orthographic light-space depth range (world units), replicated per cascade.
     glm::vec4 cascadeDepthRanges{ 128.0f };
-    // World-space size of one shadow texel in each cascade. Used for stable
-    // receiver normal bias so bias scales with the actual shadow-map footprint.
-    glm::vec4 cascadeTexelWorldSizes{ 0.02f };
-    // x = camera near plane; y = cascade transition fraction.
-    // x=camera near; y=cascade blend fraction; z=manual sRGB transfer for UNORM swapchains.
-    glm::vec4 cascadeBlendParams{ 0.1f, 0.10f, 0.0f, 0.0f };
+    // x=camera near; y=cascade blend fraction; z=manual sRGB transfer; w=renderer debug mode.
+    glm::vec4 cascadeBlendParams{ 0.1f, 0.30f, 0.0f, 0.0f };
     glm::vec4 fogColor{ 0.39f, 0.53f, 0.67f, 1.0f };
     // x=start distance; y=end distance; z=enabled; w=reserved.
     glm::vec4 fogParams{ 58.0f, 190.0f, 1.0f, 0.0f };
@@ -59,11 +55,10 @@ static_assert(offsetof(LightUBO, lightViewProj) == 32);
 static_assert(offsetof(LightUBO, cascadeViewProj) == 96);
 static_assert(offsetof(LightUBO, cascadeSplits) == 352);
 static_assert(offsetof(LightUBO, cascadeDepthRanges) == 368);
-static_assert(offsetof(LightUBO, cascadeTexelWorldSizes) == 384);
-static_assert(offsetof(LightUBO, cascadeBlendParams) == 400);
-static_assert(offsetof(LightUBO, fogColor) == 416);
-static_assert(offsetof(LightUBO, fogParams) == 432);
-static_assert(sizeof(LightUBO) == 448);
+static_assert(offsetof(LightUBO, cascadeBlendParams) == 384);
+static_assert(offsetof(LightUBO, fogColor) == 400);
+static_assert(offsetof(LightUBO, fogParams) == 416);
+static_assert(sizeof(LightUBO) == 432);
 
 struct MaterialUBO {
     glm::vec4 baseColorFactor{ 1.0f };

@@ -64,6 +64,7 @@ struct VoxelVertex {
     Float4 color{};
     BlockId block = Air;
     std::uint8_t textureTile = 0;
+    float ambientOcclusion = 1.0f;
 };
 
 struct VoxelMeshData {

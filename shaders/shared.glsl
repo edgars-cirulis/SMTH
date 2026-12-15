@@ -33,7 +33,6 @@ layout(std140, set = SET_FRAME, binding = BIND_LIGHT) uniform LightUBO {
     mat4 cascadeViewProj[4];
     vec4 cascadeSplits;
     vec4 cascadeDepthRanges;
-    vec4 cascadeTexelWorldSizes;
     vec4 cascadeBlendParams;
     vec4 fogColor;
     vec4 fogParams;

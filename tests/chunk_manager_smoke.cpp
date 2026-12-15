@@ -41,10 +41,19 @@ int main()
     const StarterWorldStats starter = manager.initializeStarterWorld(0xC05F05u);
     assert(starter.blocks > 0);
     assert(manager.loadedChunkCount() >= 40);
+    const ChunkManagerDebugStats initialDebugStats = manager.debugStats();
+    assert(initialDebugStats.activeChunks == manager.loadedChunkCount());
+    assert(initialDebugStats.activeBlocks > 0);
+    assert(initialDebugStats.workerCount == 2);
+    assert(initialDebugStats.queuedMeshJobs == 0);
     assert(!manager.setBlock(0, 24, 0, static_cast<BlockId>(5000)));
     assert(manager.getBlock(0, 24, 0) != static_cast<BlockId>(5000));
 
     manager.scheduleDirtyMeshes(512);
+    const ChunkManagerDebugStats liveDebugStats = manager.debugStats();
+    assert(liveDebugStats.inFlightMeshJobs > 0);
+    assert(liveDebugStats.queuedMeshJobs + liveDebugStats.runningMeshJobs + liveDebugStats.completedMeshJobs <=
+           liveDebugStats.inFlightMeshJobs);
     manager.waitForMeshingIdle();
     auto initial = manager.takeCompletedMeshResults();
     std::size_t uploaded = 0;
@@ -57,6 +66,11 @@ int main()
     }
     assert(uploaded > 1);
     assert(manager.activeDirtyChunkCount() == 0);
+    const ChunkManagerDebugStats meshedDebugStats = manager.debugStats();
+    assert(meshedDebugStats.dirtyChunks == 0);
+    assert(meshedDebugStats.runningMeshJobs == 0);
+    assert(meshedDebugStats.queuedMeshJobs == 0);
+    assert(meshedDebugStats.completedMeshJobs == 0);
 
     // An interior edit rebuilds only its owning chunk.
     const BlockId stone = BlockRegistry::Stone;

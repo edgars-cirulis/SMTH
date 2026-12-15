@@ -8,6 +8,7 @@ layout(location = 2) in vec3 vPosW;
 layout(location = 3) in vec4 vTangent;
 layout(location = 4) in vec4 vColor;
 layout(location = 5) flat in uint vTextureTile;
+layout(location = 6) in float vVoxelAo;
 
 
 
@@ -64,50 +65,67 @@ vec2 voxelAtlasUv(vec2 repeatingTileUv, uint tileIndex) {
     return (tile + local) / grid;
 }
 
-float sampleCascadeShadow(vec3 worldPos, vec3 geometricNormal, vec3 L, int cascade) {
-    // Shadow receivers use the geometric surface normal, never the normal-map
-    // perturbed shading normal. The per-cascade texel footprint keeps the
-    // offset proportional to the actual orthographic shadow-map resolution.
+float sampleCascadeShadow(vec3 worldPos, vec3 geometricNormal, vec3 L, int cascade, out bool valid) {
+    // Use a texel-aligned PCF kernel. With a nearest sampler, fractional
+    // world-space offsets can repeatedly hit the same texel in one cascade
+    // and different texels in another, producing moire bands at split planes.
     vec3 N = normalize(geometricNormal);
     float noL = clamp(dot(N, normalize(L)), 0.0, 1.0);
     float slope = sqrt(max(1.0 - noL * noL, 0.0)) / max(noL, 0.20);
-    float texelWorld = max(uLight.cascadeTexelWorldSizes[cascade], 0.001);
-    float normalBiasWorld = clamp(texelWorld * (0.45 + 0.20 * slope), 0.006, 0.05);
+    // Receiver normal offset handles geometric self-intersection. The shadow
+    // caster pass also uses rasterizer slope bias to prevent depth-map acne.
+    float normalBiasWorld = clamp(0.008 + 0.004 * slope, 0.008, 0.022);
     vec3 biasedWorldPos = worldPos + N * normalBiasWorld;
 
-    vec4 clip = uLight.cascadeViewProj[cascade] * vec4(biasedWorldPos, 1.0);
-    if (clip.w <= 0.0) return 1.0;
+    mat4 lightViewProj = uLight.cascadeViewProj[cascade];
+    vec4 clip = lightViewProj * vec4(biasedWorldPos, 1.0);
+    if (clip.w <= 0.0) {
+        valid = false;
+        return 1.0;
+    }
+
     vec3 proj = clip.xyz / clip.w;
     vec2 uv = proj.xy * 0.5 + 0.5;
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) ||
-        proj.z <= 0.0 || proj.z >= 1.0) return 1.0;
+    vec2 shadowTexel = 1.0 / vec2(textureSize(tShadowMaps[cascade], 0));
 
-    // A very small depth-space offset complements the normal offset. Keep it
-    // in world units so cascade depth-range changes do not change its scale.
+    // Integer texel steps are deterministic with the nearest shadow sampler.
+    // All cascades use the same weighted 5x5 kernel in map space.
+    const int kPcfRadius = 2;
+    vec2 filterStepUv = shadowTexel;
+    vec2 safeMargin = (float(kPcfRadius) + 0.5) * shadowTexel;
+
+    valid = proj.z > 0.0 && proj.z < 1.0 &&
+            all(greaterThanEqual(uv, safeMargin)) &&
+            all(lessThanEqual(uv, vec2(1.0) - safeMargin));
+    if (!valid)
+        return 1.0;
+
     float cascadeDepthRange = max(uLight.cascadeDepthRanges[cascade], 1.0);
-    float depthBiasWorld = 0.004 + texelWorld * 0.05;
+    const float depthBiasWorld = 0.004;
     float bias = depthBiasWorld / cascadeDepthRange;
-    // All four cascade layers use the same fixed 2048x2048 resolution.
-    vec2 texel = vec2(1.0 / 2048.0);
+
+    const float kTent[5] = float[5](1.0, 2.0, 3.0, 2.0, 1.0);
     float visibility = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            vec2 sampleUv = uv + vec2(x, y) * texel;
+    float weightSum = 0.0;
+    for (int y = -kPcfRadius; y <= kPcfRadius; ++y) {
+        for (int x = -kPcfRadius; x <= kPcfRadius; ++x) {
+            vec2 sampleUv = uv + vec2(x, y) * filterStepUv;
             float closest = 1.0;
             if (cascade == 0) closest = texture(tShadowMaps[0], sampleUv).r;
             else if (cascade == 1) closest = texture(tShadowMaps[1], sampleUv).r;
             else if (cascade == 2) closest = texture(tShadowMaps[2], sampleUv).r;
             else closest = texture(tShadowMaps[3], sampleUv).r;
-            visibility += (proj.z - bias <= closest) ? 1.0 : 0.0;
+            float weight = kTent[x + kPcfRadius] * kTent[y + kPcfRadius];
+            visibility += ((proj.z - bias <= closest) ? 1.0 : 0.0) * weight;
+            weightSum += weight;
         }
     }
-    return visibility / 9.0;
+    return visibility / max(weightSum, 1.0);
 }
 
 float sampleSunShadow(vec3 worldPos, vec3 N, vec3 L) {
     float viewDepth = -(uCamera.view * vec4(worldPos, 1.0)).z;
 
-    // Outside the final camera split, the directional shadow is not covered.
     if (viewDepth <= 0.0 || viewDepth > uLight.cascadeSplits.w)
         return 1.0;
 
@@ -116,11 +134,31 @@ float sampleSunShadow(vec3 worldPos, vec3 N, vec3 L) {
     if (viewDepth > uLight.cascadeSplits.y) cascade = 2;
     if (viewDepth > uLight.cascadeSplits.z) cascade = 3;
 
-    float currentVisibility = sampleCascadeShadow(worldPos, N, L, cascade);
+    bool currentValid = false;
+    float currentVisibility = sampleCascadeShadow(worldPos, N, L, cascade, currentValid);
 
-    // Blend over the final 12% of each cascade interval. The next cascade's
-    // frustum is expanded backwards by the same amount on the CPU, so both
-    // projections validly cover the complete transition region.
+    // A receiver near a map edge can fall outside one cascade after the
+    // texel-sized PCF guard is applied. Never blend an invalid next-map sample
+    // (which would incorrectly be interpreted as fully lit). Fall back to an
+    // adjacent valid map if the selected map does not cover this receiver.
+    if (!currentValid) {
+        if (cascade < 3) {
+            bool nextValid = false;
+            float nextVisibility = sampleCascadeShadow(worldPos, N, L, cascade + 1, nextValid);
+            if (nextValid)
+                return nextVisibility;
+        }
+        if (cascade > 0) {
+            bool previousValid = false;
+            float previousVisibility = sampleCascadeShadow(worldPos, N, L, cascade - 1, previousValid);
+            if (previousValid)
+                return previousVisibility;
+        }
+        return 1.0;
+    }
+
+    // Blend only when both maps fully cover the receiver and the complete PCF
+    // footprint. This prevents a map boundary from becoming a screen-space band.
     if (cascade < 3 && uLight.cascadeBlendParams.y > 0.001) {
         float intervalStart = (cascade == 0)
             ? uLight.cascadeBlendParams.x
@@ -128,12 +166,15 @@ float sampleSunShadow(vec3 worldPos, vec3 N, vec3 L) {
         float intervalEnd = uLight.cascadeSplits[cascade];
         float intervalLength = max(intervalEnd - intervalStart, 0.001);
         float blendStart = intervalEnd -
-            intervalLength * clamp(uLight.cascadeBlendParams.y, 0.01, 0.25);
+            intervalLength * clamp(uLight.cascadeBlendParams.y, 0.01, 0.35);
 
         if (viewDepth > blendStart) {
-            float nextVisibility = sampleCascadeShadow(worldPos, N, L, cascade + 1);
-            float blend = smoothstep(blendStart, intervalEnd, viewDepth);
-            currentVisibility = mix(currentVisibility, nextVisibility, blend);
+            bool nextValid = false;
+            float nextVisibility = sampleCascadeShadow(worldPos, N, L, cascade + 1, nextValid);
+            if (nextValid) {
+                float blend = smoothstep(blendStart, intervalEnd, viewDepth);
+                currentVisibility = mix(currentVisibility, nextVisibility, blend);
+            }
         }
     }
 
@@ -158,14 +199,18 @@ void main() {
 
     
     vec4 atlasTexel = texture(tBaseColor, voxelAtlasUv(vUv, vTextureTile));
+    bool isFoliageTile = (vTextureTile == 7u || vTextureTile == 13u || vTextureTile == 14u);
+    // Leaf cutouts are shared with the depth and shadow passes, so foliage
+    // holes admit sky light and do not leave opaque cube-shaped shadows.
+    if (isFoliageTile && atlasTexel.a < 0.5)
+        discard;
     vec4 baseTexel = vec4(atlasTexel.rgb * vColor.rgb, atlasTexel.a * vColor.a);
     float alpha = uMaterial.baseColorFactor.a * baseTexel.a;
     if (uMaterial.surfaceParams.w > 0.5 && uMaterial.surfaceParams.w < 1.5 && alpha < uMaterial.surfaceParams.x) discard;
     vec3 albedo = uMaterial.baseColorFactor.rgb * baseTexel.rgb;
-    // Deliberate voxel face lighting: top faces remain brightest, vertical
-    // faces are slightly shaded, and undersides are darker for clear block form.
-    float voxelFaceShade = N.y > 0.5 ? 1.0 : (N.y < -0.5 ? 0.58 : 0.80);
-    albedo *= voxelFaceShade;
+    // Face orientation is handled by the geometric normal in the lighting
+    // equations. Do not bake face darkening into albedo: it contaminates both
+    // direct and indirect energy and doubles up with ambient occlusion.
 
     vec3 nTex = texture(tNormal, vUv).xyz * 2.0 - 1.0;
     nTex.xy *= uMaterial.normalParams.x;
@@ -204,29 +249,84 @@ void main() {
     vec3 diffuse = (kD * albedo) / PI;
     // The geometric normal must drive shadow bias; normal maps only affect
     // lighting and must not move the shadow receiver or cause shadow swim.
-    float shadow = sampleSunShadow(vPosW, N, L);
-    vec3 col = (diffuse + specular) * radiance * NoL * shadow;
+    float rawShadow = sampleSunShadow(vPosW, N, L);
+    // Direct sunlight is a separate energy term: a fully occluded receiver
+    // receives no direct sun. Sky/hemisphere illumination below supplies fill.
+    float directVisibility = rawShadow;
+    vec3 directLighting = (diffuse + specular) * radiance * NoL * directVisibility;
+    vec3 col = directLighting;
 
     float hemi = clamp(Nw.y * 0.5 + 0.5, 0.0, 1.0);
-    // A practical indoor-friendly hemispherical ambient term. This is not
-    // a replacement for image-based lighting, but prevents unlit interior
-    // faces from collapsing to black while an HDR environment is unavailable.
-    vec3 groundAmbient = vec3(0.075, 0.082, 0.095);
-    vec3 skyAmbient = vec3(0.20, 0.27, 0.37);
-    vec3 skyAmb = mix(groundAmbient, skyAmbient, pow(hemi, 1.15));
+    // Linear hemispherical irradiance: stronger ground bounce keeps vertical
+    // voxel faces readable in shade, while the cool sky term preserves an
+    // upward-facing color gradient. Keep synchronized with LightingPolicy.hpp.
+    vec3 groundAmbient = vec3(0.52, 0.60, 0.70);
+    vec3 skyAmbient = vec3(1.10, 1.26, 1.48);
+    vec3 skyAmb = mix(groundAmbient, skyAmbient, pow(hemi, 0.90));
+    float foliageBacklight = isFoliageTile ? pow(max(dot(-Nw, L), 0.0), 2.0) : 0.0;
+    vec3 indirectIrradiance = skyAmb;
+    if (isFoliageTile)
+        indirectIrradiance = skyAmb * 1.22 + radiance * (0.035 * foliageBacklight);
     float occlusionSample = texture(tOcclusion, vUv).r;
-    float occlusion = mix(1.0, occlusionSample, clamp(uMaterial.occlusionParams.x, 0.0, 1.0));
+    float materialOcclusion = mix(1.0, occlusionSample,
+                                  clamp(uMaterial.occlusionParams.x, 0.0, 1.0));
     // Keep ambient occlusion confined to indirect light. Direct sun remains
     // unaffected, matching the intended glTF PBR separation.
     // GTAO is screen-space and affects indirect illumination only. Direct sun,
     // CSM visibility and emissive contribution remain unchanged.
-    float screenAo = 1.0;
+    float rawScreenAo = 1.0;
     if (uMaterial.surfaceParams.w < 1.5) {
-        vec2 screenUv = gl_FragCoord.xy / vec2(textureSize(tGtao, 0));
-        screenAo = clamp(texture(tGtao, screenUv).r, 0.0, 1.0);
+        // GTAO is full resolution. Fetch the exact corresponding pixel instead
+        // of relying on normalized-coordinate filtering at a screen-space
+        // boundary. This also keeps the AO/depth pixel correspondence explicit.
+        ivec2 aoPixel = clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(tGtao, 0) - ivec2(1));
+        rawScreenAo = clamp(texelFetch(tGtao, aoPixel, 0).r, 0.0, 1.0);
     }
-    col += (albedo / PI) * skyAmb * occlusion * screenAo;
-    col += F0 * 0.022 * screenAo;
+    // Screen-space AO is deliberately subtle on voxel worlds. It is an
+    // indirect-light detail, not another directional shadow map. Blend it
+    // toward 1.0 so even a fully occluded raw AO sample can darken ambient
+    // illumination by no more than 24%.
+    const float kGtaoLightingStrength = 0.24;
+    float screenAo = mix(1.0, rawScreenAo, kGtaoLightingStrength);
+    float indirectDiffuseVisibility = materialOcclusion * screenAo * clamp(vVoxelAo, 0.839, 1.0);
+    // GTAO is a diffuse-occlusion approximation. Only a small roughness-aware
+    // fraction is applied to the low-frequency ambient specular fill.
+    float indirectSpecularVisibility = mix(1.0, rawScreenAo,
+        kGtaoLightingStrength * 0.25 * (1.0 - roughness)) * materialOcclusion;
+
+    // F8 diagnostic views isolate the source of screen-wide brightness bands.
+    // They bypass tonemapping and material lighting so the signal is directly
+    // readable: cascade IDs are RGBY, raw shadow is grayscale, GTAO is grayscale.
+    int debugMode = int(round(uLight.cascadeBlendParams.w));
+    if (debugMode == 1) {
+        float viewDepth = -(uCamera.view * vec4(vPosW, 1.0)).z;
+        int cascade = 0;
+        if (viewDepth > uLight.cascadeSplits.x) cascade = 1;
+        if (viewDepth > uLight.cascadeSplits.y) cascade = 2;
+        if (viewDepth > uLight.cascadeSplits.z) cascade = 3;
+        const vec3 cascadeColors[4] = vec3[4](
+            vec3(1.0, 0.12, 0.12),
+            vec3(0.12, 1.0, 0.12),
+            vec3(0.12, 0.35, 1.0),
+            vec3(1.0, 0.85, 0.12)
+        );
+        outColor = vec4(cascadeColors[cascade], 1.0);
+        return;
+    }
+    if (debugMode == 2) {
+        outColor = vec4(vec3(rawShadow), 1.0);
+        return;
+    }
+    if (debugMode == 3) {
+        // Show raw AO so diagnostics reveal the estimator itself, not the
+        // deliberately reduced lighting contribution above.
+        outColor = vec4(vec3(rawScreenAo), 1.0);
+        return;
+    }
+
+    vec3 indirectDiffuse = (albedo / PI) * indirectIrradiance * indirectDiffuseVisibility;
+    vec3 indirectSpecular = F0 * 0.022 * indirectSpecularVisibility;
+    col += indirectDiffuse + indirectSpecular;
     col += texture(tEmissive, vUv).rgb * uMaterial.emissiveFactor.rgb;
 
     // Atmospheric fog is applied in linear HDR space before exposure and tone mapping.

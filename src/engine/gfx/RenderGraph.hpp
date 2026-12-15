@@ -24,7 +24,9 @@ class RenderGraph {
         uint32_t id = 0;
     };
 
-    enum class PassType { Compute, Graphics };
+    // Manual passes own their command-buffer scopes (for example, a pass that
+    // records several independent dynamic-rendering instances).
+    enum class PassType { Compute, Graphics, Manual };
 
     enum class ImageUse {
         ColorAttachment,

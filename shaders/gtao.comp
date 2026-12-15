@@ -148,13 +148,20 @@ void main() {
             // world-space radius. The depth-derived normal keeps the estimate
             // from treating coplanar samples as blockers.
             float facing = max(normalFacing - pc.bias, 0.0);
-            float rangeWeight = 1.0 - smoothstep(pc.radiusWorld * 0.35, pc.radiusWorld,
-                                                  distanceToSample);
-            horizon = max(horizon, facing * rangeWeight);
+            // Weight by both radial falloff and the sample's actual elevation.
+            // This avoids treating a broad coplanar depth discontinuity as a
+            // strong blocker while retaining tight contact occlusion.
+            float radial = 1.0 - smoothstep(pc.radiusWorld * 0.25, pc.radiusWorld,
+                                            distanceToSample);
+            float elevation = clamp(dot(n, delta) / max(distanceToSample, 1e-4), 0.0, 1.0);
+            horizon = max(horizon, min(facing, elevation) * radial);
         }
         occlusion += horizon;
     }
 
-    float ao = clamp(1.0 - pc.intensity * occlusion / float(DIRECTIONS), 0.0, 1.0);
+    // Keep the raw estimate within a conservative visibility range. The
+    // fragment stage applies an additional strength blend before lighting.
+    const float minimumVisibility = 0.66;
+    float ao = clamp(1.0 - pc.intensity * occlusion / float(DIRECTIONS), minimumVisibility, 1.0);
     imageStore(uAoOut, p, vec4(ao));
 }

@@ -25,6 +25,31 @@ endif()
 option(CSOS_BUILD_GAME "Build the Vulkan client and compile its shaders" ON)
 find_package(Threads REQUIRED)
 
+# CPU voxel simulation is a standalone library. Both the Vulkan client and
+# CPU regression tests consume the same compiled implementation.
+add_library(voxel_core STATIC
+  src/engine/voxel/BlockRegistry.cpp
+  src/engine/voxel/VoxelWorld.cpp
+  src/engine/voxel/GreedyMesher.cpp
+  src/engine/voxel/WorldGenerator.cpp
+  src/engine/voxel/DungeonBuilder.cpp
+  src/engine/voxel/StarterWorld.cpp
+  src/engine/voxel/ChunkManager.cpp
+)
+target_include_directories(voxel_core PUBLIC src)
+target_link_libraries(voxel_core PUBLIC Threads::Threads)
+target_compile_features(voxel_core PUBLIC cxx_std_23)
+csos_enable_warnings(voxel_core)
+
+# Keep CPU-only tests concise and ensure they link the same voxel code as the game.
+function(csos_add_cpu_test TARGET_NAME SOURCE_FILE)
+  add_executable(${TARGET_NAME} ${SOURCE_FILE})
+  target_include_directories(${TARGET_NAME} PRIVATE src)
+  target_compile_features(${TARGET_NAME} PRIVATE cxx_std_23)
+  csos_enable_warnings(${TARGET_NAME})
+  add_test(NAME ${TARGET_NAME} COMMAND ${TARGET_NAME})
+endfunction()
+
 if (CSOS_BUILD_GAME)
   # Source ZIPs contain the submodule declarations but not the dependency
   # working trees. Fail early with exact setup commands when they are absent.
@@ -98,6 +123,8 @@ if (CSOS_BUILD_GAME)
   compile_shader(${SHADER_DIR}/depth.frag)
   compile_shader(${SHADER_DIR}/shadow.vert)
   compile_shader(${SHADER_DIR}/shadow.frag)
+  compile_shader(${SHADER_DIR}/debug_overlay.vert)
+  compile_shader(${SHADER_DIR}/debug_overlay.frag)
 
   # Compile both GTAO storage-image variants. VulkanContext selects R16_SFLOAT
   # when shaderStorageImageExtendedFormats is enabled and supported; otherwise
@@ -117,13 +144,6 @@ add_library(engine STATIC
   src/engine/gfx/UploadManager.cpp
   src/engine/gfx/VulkanContext.cpp
   src/engine/gfx/VulkanHelpers.cpp
-  src/engine/voxel/BlockRegistry.cpp
-  src/engine/voxel/VoxelWorld.cpp
-  src/engine/voxel/GreedyMesher.cpp
-  src/engine/voxel/WorldGenerator.cpp
-  src/engine/voxel/DungeonBuilder.cpp
-  src/engine/voxel/StarterWorld.cpp
-  src/engine/voxel/ChunkManager.cpp
   src/engine/platform/Input.cpp
 )
 
@@ -139,7 +159,7 @@ csos_enable_warnings(CSOS)
 add_dependencies(CSOS Shaders)
 
 target_include_directories(engine PUBLIC src)
-target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw glm_header Threads::Threads)
+target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw glm_header Threads::Threads voxel_core)
 target_link_libraries(CSOS PRIVATE engine)
 target_compile_definitions(engine PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_definitions(engine PUBLIC GLM_ENABLE_EXPERIMENTAL)
@@ -234,20 +254,23 @@ endif()
 
 
 if (BUILD_TESTING)
-  add_executable(small_fn_smoke tests/small_fn_smoke.cpp)
-  csos_enable_warnings(small_fn_smoke)
-  target_include_directories(small_fn_smoke PRIVATE src)
-  target_compile_features(small_fn_smoke PRIVATE cxx_std_23)
-  add_test(NAME small_fn_smoke COMMAND small_fn_smoke)
-endif()
+  csos_add_cpu_test(small_fn_smoke tests/small_fn_smoke.cpp)
+  csos_add_cpu_test(shadow_projection_smoke tests/shadow_projection_smoke.cpp)
+  csos_add_cpu_test(shadow_cascade_policy_smoke tests/shadow_cascade_policy_smoke.cpp)
+  csos_add_cpu_test(vulkan_feature_policy_smoke tests/vulkan_feature_policy_smoke.cpp)
+  csos_add_cpu_test(gtao_policy_smoke tests/gtao_policy_smoke.cpp)
+  csos_add_cpu_test(lighting_policy_smoke tests/lighting_policy_smoke.cpp)
+  csos_add_cpu_test(frame_timing_smoke tests/frame_timing_smoke.cpp)
+  csos_add_cpu_test(voxel_ao_smoke tests/voxel_ao_smoke.cpp)
+  csos_add_cpu_test(voxel_world_smoke tests/voxel_world_smoke.cpp)
+  csos_add_cpu_test(voxel_chunk_mesh_smoke tests/voxel_chunk_mesh_smoke.cpp)
+  csos_add_cpu_test(chunk_manager_smoke tests/chunk_manager_smoke.cpp)
+  csos_add_cpu_test(debug_overlay_smoke tests/debug_overlay_smoke.cpp)
 
-# CPU-only regression test for promoted Vulkan core-feature / extension selection.
-if (BUILD_TESTING)
-  add_executable(vulkan_feature_policy_smoke tests/vulkan_feature_policy_smoke.cpp)
-  csos_enable_warnings(vulkan_feature_policy_smoke)
-  target_include_directories(vulkan_feature_policy_smoke PRIVATE src)
-  target_compile_features(vulkan_feature_policy_smoke PRIVATE cxx_std_23)
-  add_test(NAME vulkan_feature_policy_smoke COMMAND vulkan_feature_policy_smoke)
+  target_link_libraries(voxel_ao_smoke PRIVATE voxel_core)
+  target_link_libraries(voxel_world_smoke PRIVATE voxel_core)
+  target_link_libraries(voxel_chunk_mesh_smoke PRIVATE voxel_core)
+  target_link_libraries(chunk_manager_smoke PRIVATE voxel_core)
 endif()
 
 # GTAO image-format fallback policy test (requires Vulkan headers).
@@ -267,60 +290,4 @@ if (BUILD_TESTING AND CSOS_BUILD_GAME)
   target_link_libraries(render_graph_image_use_smoke PRIVATE engine)
   target_compile_features(render_graph_image_use_smoke PRIVATE cxx_std_23)
   add_test(NAME render_graph_image_use_smoke COMMAND render_graph_image_use_smoke)
-endif()
-
-# CPU-only voxel-world foundation test (no Vulkan or window-system dependency).
-if (BUILD_TESTING)
-  add_executable(voxel_world_smoke
-    tests/voxel_world_smoke.cpp
-    src/engine/voxel/BlockRegistry.cpp
-    src/engine/voxel/VoxelWorld.cpp
-    src/engine/voxel/GreedyMesher.cpp
-    src/engine/voxel/WorldGenerator.cpp
-    src/engine/voxel/DungeonBuilder.cpp
-    src/engine/voxel/StarterWorld.cpp
-  )
-  csos_enable_warnings(voxel_world_smoke)
-  target_include_directories(voxel_world_smoke PRIVATE src)
-  target_compile_features(voxel_world_smoke PRIVATE cxx_std_23)
-  add_test(NAME voxel_world_smoke COMMAND voxel_world_smoke)
-endif()
-
-
-# CPU-only validation that the starter world produces independently meshable
-# chunk payloads with local indices and vertices contained in each chunk AABB.
-if (BUILD_TESTING)
-  add_executable(voxel_chunk_mesh_smoke
-    tests/voxel_chunk_mesh_smoke.cpp
-    src/engine/voxel/BlockRegistry.cpp
-    src/engine/voxel/VoxelWorld.cpp
-    src/engine/voxel/GreedyMesher.cpp
-    src/engine/voxel/WorldGenerator.cpp
-    src/engine/voxel/DungeonBuilder.cpp
-    src/engine/voxel/StarterWorld.cpp
-  )
-  csos_enable_warnings(voxel_chunk_mesh_smoke)
-  target_include_directories(voxel_chunk_mesh_smoke PRIVATE src)
-  target_compile_features(voxel_chunk_mesh_smoke PRIVATE cxx_std_23)
-  add_test(NAME voxel_chunk_mesh_smoke COMMAND voxel_chunk_mesh_smoke)
-endif()
-
-# Asynchronous ChunkManager regression: invalidation, stale job rejection,
-# mesh completion, streaming unload/cache/restore, and block persistence.
-if (BUILD_TESTING)
-  add_executable(chunk_manager_smoke
-    tests/chunk_manager_smoke.cpp
-    src/engine/voxel/BlockRegistry.cpp
-    src/engine/voxel/VoxelWorld.cpp
-    src/engine/voxel/GreedyMesher.cpp
-    src/engine/voxel/WorldGenerator.cpp
-    src/engine/voxel/DungeonBuilder.cpp
-    src/engine/voxel/StarterWorld.cpp
-    src/engine/voxel/ChunkManager.cpp
-  )
-  csos_enable_warnings(chunk_manager_smoke)
-  target_include_directories(chunk_manager_smoke PRIVATE src)
-  target_compile_features(chunk_manager_smoke PRIVATE cxx_std_23)
-  target_link_libraries(chunk_manager_smoke PRIVATE Threads::Threads)
-  add_test(NAME chunk_manager_smoke COMMAND chunk_manager_smoke)
 endif()

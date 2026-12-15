@@ -532,6 +532,7 @@ void RenderGraph::execute(VulkanContext& vk)
                 pass.exec(cmdBuf);
             vk.endRendering(cmdBuf);
         } else if (pass.exec) {
+            // Compute and Manual passes own their dispatch/rendering scopes.
             pass.exec(cmdBuf);
         }
         vk.cmdEndLabel(cmdBuf);

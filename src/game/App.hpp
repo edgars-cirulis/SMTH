@@ -2,6 +2,7 @@
 #include "../engine/gfx/Renderer.hpp"
 #include "../engine/gfx/VulkanContext.hpp"
 #include "../engine/platform/Input.hpp"
+#include "../engine/render/RenderScene.hpp"
 #include "Camera.hpp"
 
 class App {
@@ -21,4 +22,10 @@ class App {
     Camera renderCamera;
     Camera::State prevCam{};
     Camera::State currCam{};
+    bool debugKeyWasDown = false;
+    uint32_t shadowDebugMode = 0;
+    bool debugOverlayKeyWasDown = false;
+    bool showDebugOverlay = true;
+    DebugOverlayFrameData debugFrameData{};
+    void recordFrameTime(float frameDt);
 };

@@ -95,7 +95,7 @@ void main() {
             continue;
         float depthDelta = abs(linearEyeDepth(qDepth) - centerLinear);
         vec3 qNormal = reconstructNormal(qPixel);
-        float normalWeight = pow(max(dot(centerNormal, qNormal), 0.0), 12.0);
+        float normalWeight = pow(max(dot(centerNormal, qNormal), 0.0), 8.0);
         float weight = kernel[i + 2] * exp(-depthDelta * pc.depthSigma) * normalWeight;
         sum += texelFetch(uAo, q, 0).r * weight;
         weightSum += weight;

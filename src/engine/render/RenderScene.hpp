@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <vector>
@@ -35,11 +36,26 @@ struct DirectionalLight {
     float _pad0 = 0.0f;
 };
 
+struct DebugOverlayFrameData {
+    static constexpr std::size_t HistoryCapacity = 120;
+
+    bool visible = false;
+    float frameTimeMs = 0.0f;
+    float fps = 0.0f;
+    float p95FrameTimeMs = 0.0f;
+    std::array<float, HistoryCapacity> frameTimeHistoryMs{};
+    std::uint32_t historyCount = 0;
+    std::uint32_t historyWriteIndex = 0;
+};
+
 struct RenderScene {
     RenderCameraData camera{};
     DirectionalLight sun{};
     float exposure = 0.88f;
     float timeSeconds = 0.0f;
+    // Runtime renderer diagnostic: 0=normal, 1=cascade index, 2=raw sun shadow, 3=GTAO.
+    uint32_t shadowDebugMode = 0;
+    DebugOverlayFrameData debugOverlay{};
     std::vector<glm::mat4> transforms;
     std::vector<DrawItem> draws;
 

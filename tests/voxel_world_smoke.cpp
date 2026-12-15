@@ -162,6 +162,48 @@ int main()
     assert(starterStats.blocks > 0);
     assert(starterStats.overworld.treesCreated > 0);
     assert(starterStats.crypt.blocksPlaced > 0);
+    // Crypt construction must not leave detached tree voxels where it removed
+    // the trunk but retained an overhanging canopy.
+    constexpr int cryptOriginX = 24;
+    constexpr int cryptOriginZ = 24;
+    const auto cryptBlueprint = DungeonBuilder::makeCryptBlueprint();
+    const int cryptWidth = static_cast<int>(cryptBlueprint.layout.front().size());
+    const int cryptDepth = static_cast<int>(cryptBlueprint.layout.size());
+    for (int z = cryptOriginZ - 2; z < cryptOriginZ + cryptDepth + 2; ++z) {
+        for (int x = cryptOriginX - 2; x < cryptOriginX + cryptWidth + 2; ++x) {
+            for (int y = starterStats.cryptFloorY; y < ChunkSize * 2; ++y) {
+                const BlockId id = starterWorld.getBlock(x, y, z);
+                if (id != BlockRegistry::Leaves && id != BlockRegistry::PineLeaves && id != BlockRegistry::AutumnLeaves &&
+                    id != BlockRegistry::Wood)
+                    continue;
+                const bool hasTreeNeighbour = starterWorld.getBlock(x - 1, y, z) == BlockRegistry::Wood ||
+                                              starterWorld.getBlock(x + 1, y, z) == BlockRegistry::Wood ||
+                                              starterWorld.getBlock(x, y - 1, z) == BlockRegistry::Wood ||
+                                              starterWorld.getBlock(x, y + 1, z) == BlockRegistry::Wood ||
+                                              starterWorld.getBlock(x, y, z - 1) == BlockRegistry::Wood ||
+                                              starterWorld.getBlock(x, y, z + 1) == BlockRegistry::Wood ||
+                                              starterWorld.getBlock(x - 1, y, z) == BlockRegistry::Leaves ||
+                                              starterWorld.getBlock(x + 1, y, z) == BlockRegistry::Leaves ||
+                                              starterWorld.getBlock(x, y + 1, z) == BlockRegistry::Leaves ||
+                                              starterWorld.getBlock(x, y - 1, z) == BlockRegistry::Leaves ||
+                                              starterWorld.getBlock(x, y, z - 1) == BlockRegistry::Leaves ||
+                                              starterWorld.getBlock(x, y, z + 1) == BlockRegistry::Leaves ||
+                                              starterWorld.getBlock(x - 1, y, z) == BlockRegistry::PineLeaves ||
+                                              starterWorld.getBlock(x + 1, y, z) == BlockRegistry::PineLeaves ||
+                                              starterWorld.getBlock(x, y - 1, z) == BlockRegistry::PineLeaves ||
+                                              starterWorld.getBlock(x, y + 1, z) == BlockRegistry::PineLeaves ||
+                                              starterWorld.getBlock(x, y, z - 1) == BlockRegistry::PineLeaves ||
+                                              starterWorld.getBlock(x, y, z + 1) == BlockRegistry::PineLeaves ||
+                                              starterWorld.getBlock(x - 1, y, z) == BlockRegistry::AutumnLeaves ||
+                                              starterWorld.getBlock(x + 1, y, z) == BlockRegistry::AutumnLeaves ||
+                                              starterWorld.getBlock(x, y - 1, z) == BlockRegistry::AutumnLeaves ||
+                                              starterWorld.getBlock(x, y + 1, z) == BlockRegistry::AutumnLeaves ||
+                                              starterWorld.getBlock(x, y, z - 1) == BlockRegistry::AutumnLeaves ||
+                                              starterWorld.getBlock(x, y, z + 1) == BlockRegistry::AutumnLeaves;
+                assert(hasTreeNeighbour);
+            }
+        }
+    }
     // The starter seed is expected to exercise the added climate variants.
     std::size_t snowBlocks = 0, pineLeaves = 0, autumnLeaves = 0;
     for (const Int3 coordinate : starterWorld.chunkCoordinates()) {

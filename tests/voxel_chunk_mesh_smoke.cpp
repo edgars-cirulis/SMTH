@@ -57,6 +57,7 @@ int main()
             assert(v.position.z >= minZ - eps && v.position.z <= maxZ + eps);
             const float n2 = v.normal.x * v.normal.x + v.normal.y * v.normal.y + v.normal.z * v.normal.z;
             assert(std::abs(n2 - 1.0f) < 1.0e-3f);
+            assert(v.ambientOcclusion >= 0.65f && v.ambientOcclusion <= 1.0f);
         }
     }
 

@@ -282,6 +282,30 @@ std::size_t ChunkManager::activeDirtyChunkCount() const
     return count;
 }
 
+ChunkManagerDebugStats ChunkManager::debugStats() const
+{
+    ChunkManagerDebugStats stats{};
+    {
+        // Match the scheduling lock order (world -> jobs) so the overlay can
+        // safely inspect streaming and worker counters while jobs are active.
+        std::lock_guard worldLock(worldMutex);
+        stats.activeChunks = world.chunkCount();
+        stats.cachedChunks = cachedChunks.size();
+        stats.activeBlocks = world.blockCount();
+        for (const Int3 coord : world.chunkCoordinates()) {
+            const VoxelChunk* chunk = world.findChunk(coord);
+            stats.dirtyChunks += chunk && chunk->dirtyMesh();
+        }
+        std::lock_guard jobsLock(jobsMutex);
+        stats.queuedMeshJobs = jobs.size();
+        stats.completedMeshJobs = completed.size();
+        stats.runningMeshJobs = activeWorkers;
+        stats.inFlightMeshJobs = inFlight.size();
+        stats.workerCount = workers.size();
+    }
+    return stats;
+}
+
 void ChunkManager::workerLoop()
 {
     for (;;) {

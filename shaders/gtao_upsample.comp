@@ -95,13 +95,19 @@ void main() {
                 continue;
             float depthDelta = abs(linearEyeDepth(qDepth) - centerLinear);
             vec3 qNormal = reconstructNormal(fullQ);
-            float normalWeight = pow(max(dot(centerNormal, qNormal), 0.0), 12.0);
+            float normalWeight = pow(max(dot(centerNormal, qNormal), 0.0), 8.0);
             float weight = spatialWeight * exp(-depthDelta * pc.depthSigma) * normalWeight;
             sum += texelFetch(uAoHalf, q, 0).r * weight;
             weightSum += weight;
         }
     }
 
-    float result = weightSum > 1e-6 ? sum / weightSum : 1.0;
+    // If all four edge-aware taps are rejected, preserve the AO value from
+    // the nearest half-resolution sample instead of forcing visibility to 1.
+    // The old fully-lit fallback erased contact AO exactly at depth edges.
+    ivec2 nearestHalf = clamp(ivec2(floor(halfPosition + 0.5)),
+                              ivec2(0), pc.halfSize - ivec2(1));
+    float fallbackAo = texelFetch(uAoHalf, nearestHalf, 0).r;
+    float result = weightSum > 1e-6 ? sum / weightSum : fallbackAo;
     imageStore(uAoFull, p, vec4(clamp(result, 0.0, 1.0)));
 }

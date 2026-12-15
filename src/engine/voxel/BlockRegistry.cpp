@@ -93,7 +93,7 @@ BlockRegistry BlockRegistry::makeDefault()
     add(Stone, "stone", { 0.58f, 0.60f, 0.63f, 1.0f }, BlockTextureTile::Stone, BlockTextureTile::Stone, BlockTextureTile::DarkStone);
     add(Sand, "sand", { 0.82f, 0.73f, 0.50f, 1.0f }, BlockTextureTile::Sand, BlockTextureTile::Sand, BlockTextureTile::Sand);
     add(Wood, "wood", { 0.48f, 0.29f, 0.16f, 1.0f }, BlockTextureTile::WoodEnd, BlockTextureTile::WoodSide, BlockTextureTile::WoodEnd);
-    add(Leaves, "leaves", { 0.25f, 0.55f, 0.25f, 1.0f }, BlockTextureTile::Leaves, BlockTextureTile::Leaves, BlockTextureTile::Leaves, true,
+    add(Leaves, "leaves", { 0.32f, 0.68f, 0.31f, 1.0f }, BlockTextureTile::Leaves, BlockTextureTile::Leaves, BlockTextureTile::Leaves, true,
         false, RenderLayer::Cutout);
     add(Brick, "brick", { 0.64f, 0.31f, 0.23f, 1.0f }, BlockTextureTile::Brick, BlockTextureTile::Brick, BlockTextureTile::Brick);
     add(Moss, "moss", { 0.32f, 0.48f, 0.28f, 1.0f }, BlockTextureTile::Moss, BlockTextureTile::Moss, BlockTextureTile::Moss);
@@ -101,7 +101,7 @@ BlockRegistry BlockRegistry::makeDefault()
         false, RenderLayer::Transparent);
     add(Snow, "snow", { 0.86f, 0.91f, 0.96f, 1.0f }, BlockTextureTile::Snow, BlockTextureTile::Snow, BlockTextureTile::Snow);
     add(Clay, "clay", { 0.62f, 0.46f, 0.39f, 1.0f }, BlockTextureTile::Clay, BlockTextureTile::Clay, BlockTextureTile::Clay);
-    add(PineLeaves, "pine_leaves", { 0.16f, 0.40f, 0.30f, 1.0f }, BlockTextureTile::PineLeaves, BlockTextureTile::PineLeaves,
+    add(PineLeaves, "pine_leaves", { 0.23f, 0.53f, 0.39f, 1.0f }, BlockTextureTile::PineLeaves, BlockTextureTile::PineLeaves,
         BlockTextureTile::PineLeaves, true, false, RenderLayer::Cutout);
     add(AutumnLeaves, "autumn_leaves", { 0.82f, 0.39f, 0.13f, 1.0f }, BlockTextureTile::AutumnLeaves, BlockTextureTile::AutumnLeaves,
         BlockTextureTile::AutumnLeaves, true, false, RenderLayer::Cutout);

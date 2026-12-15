@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include "../render/DebugOverlay.hpp"
 #include "../render/RenderScene.hpp"
 #include "VulkanContext.hpp"
 
@@ -16,6 +17,7 @@
 
 #include <glm/glm.hpp>
 #include <memory>
+#include <string>
 #include <unordered_map>
 
 class Renderer {
@@ -81,8 +83,7 @@ class Renderer {
     void makeCascadeViewProjections(const RenderScene& scene,
                                     glm::mat4 outMatrices[4],
                                     glm::vec4& outSplits,
-                                    glm::vec4& outDepthRanges,
-                                    glm::vec4& outTexelWorldSizes) const;
+                                    glm::vec4& outDepthRanges) const;
     void destroyVoxelWorld(VulkanContext& vk);
 
     void createFrameResources(VulkanContext& vk);
@@ -92,6 +93,8 @@ class Renderer {
 
     void createGtaoResources(VulkanContext& vk);
     void destroyGtaoResources(VulkanContext& vk);
+    void createDebugOverlayBuffers(VulkanContext& vk);
+    void destroyDebugOverlayBuffers(VulkanContext& vk);
 
     VkPipelineLayout meshLayout{};
     VkPipeline meshPipeline{};
@@ -113,7 +116,6 @@ class Renderer {
 
     VkImage shadowImage{};
     VkDeviceMemory shadowMemory{};
-    VkImageView shadowArrayView{};
     VkImageView shadowLayerViews[4]{};
     VkSampler shadowSampler{};
     static constexpr uint32_t kShadowCascadeCount = 4;
@@ -122,6 +124,9 @@ class Renderer {
 
     VkPipelineLayout skyLayout{};
     VkPipeline skyPipeline{};
+
+    VkPipelineLayout debugOverlayLayout{};
+    VkPipeline debugOverlayPipeline{};
 
     UploadManager upload;
 
@@ -133,6 +138,8 @@ class Renderer {
         glm::vec3 boundsMin{ 0.0f };
         glm::vec3 boundsMax{ 0.0f };
         std::size_t triangleCount = 0;
+        std::size_t vertexCount = 0;
+        std::size_t indexCount = 0;
         std::uint64_t revisionToken = 0;
     };
     Engine::Voxel::ChunkManager chunkManager;
@@ -180,6 +187,19 @@ class Renderer {
 
     static constexpr uint32_t kFramesInFlight = 2;
     FrameResources frames[kFramesInFlight]{};
+
+    struct DebugOverlayFrameBuffer {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        void* mapped = nullptr;
+    };
+    static constexpr std::size_t kDebugOverlayVertexCapacity = 131072;
+    DebugOverlayFrameBuffer debugOverlayFrames[kFramesInFlight]{};
+    Engine::Render::Debug::Builder debugOverlayBuilder;
+    Engine::Voxel::ChunkManagerDebugStats cachedChunkDebugStats{};
+    float lastChunkStatsUpdateSeconds = -1000.0f;
+    bool debugOverlayOverflowLogged = false;
+    std::string gpuDeviceName = "Unknown Vulkan device";
 
     RenderGraph graph;
 
