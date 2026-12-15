@@ -12,6 +12,7 @@ static constexpr uint32_t BIND_CAMERA = 0;
 static constexpr uint32_t BIND_LIGHT = 1;
 static constexpr uint32_t BIND_TRANSFORMS = 2;
 static constexpr uint32_t BIND_SHADOW_MAP = 3;
+static constexpr uint32_t BIND_GTAO = 4;
 
 static constexpr uint32_t BIND_BASE_COLOR = 0;
 static constexpr uint32_t BIND_NORMAL = 1;
@@ -36,7 +37,11 @@ struct LightUBO {
     glm::mat4 cascadeViewProj[4]{ glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f), glm::mat4(1.0f) };
     glm::vec4 cascadeSplits{ 1.0f, 10.0f, 40.0f, 160.0f };
     // x = camera near plane; y = cascade transition fraction.
+    // x=camera near; y=cascade blend fraction; z=manual sRGB transfer for UNORM swapchains.
     glm::vec4 cascadeBlendParams{ 0.1f, 0.10f, 0.0f, 0.0f };
+    glm::vec4 fogColor{ 0.39f, 0.53f, 0.67f, 1.0f };
+    // x=start distance; y=end distance; z=enabled; w=reserved.
+    glm::vec4 fogParams{ 58.0f, 190.0f, 1.0f, 0.0f };
 };
 
 struct MaterialUBO {

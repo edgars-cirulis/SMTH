@@ -4,6 +4,7 @@
 #include "VulkanContext.hpp"
 #include "VulkanFeaturePolicy.hpp"
 #include "VulkanHelpers.hpp"
+#include "VulkanImageFormatPolicy.hpp"
 #include "engine/core/Log.hpp"
 
 #include <algorithm>
@@ -117,6 +118,54 @@ DeviceFeatureSupport queryDeviceFeatureSupport(VkPhysicalDevice device, PFN_vkGe
     result.drawIndirectCountCoreFeature = indirectCountPath.enableCoreFeature;
 
     return result;
+}
+
+const char* formatName(VkFormat format)
+{
+    switch (format) {
+        case VK_FORMAT_D32_SFLOAT:
+            return "D32_SFLOAT";
+        case VK_FORMAT_D32_SFLOAT_S8_UINT:
+            return "D32_SFLOAT_S8_UINT";
+        case VK_FORMAT_D24_UNORM_S8_UINT:
+            return "D24_UNORM_S8_UINT";
+        case VK_FORMAT_R16_SFLOAT:
+            return "R16_SFLOAT";
+        case VK_FORMAT_R32_SFLOAT:
+            return "R32_SFLOAT";
+        default:
+            return "unknown VkFormat";
+    }
+}
+
+bool supportsOptimalImage2D(VkPhysicalDevice device,
+                            VkFormat format,
+                            VkImageUsageFlags usage,
+                            VkExtent2D extent,
+                            VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
+                            VkImageFormatProperties* propertiesOut = nullptr)
+{
+    VkImageFormatProperties properties{};
+    const VkResult result =
+        vkGetPhysicalDeviceImageFormatProperties(device, format, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, usage, 0, &properties);
+    if (result != VK_SUCCESS)
+        return false;
+
+    if (extent.width == 0 || extent.height == 0 || properties.maxExtent.width < extent.width ||
+        properties.maxExtent.height < extent.height || properties.maxExtent.depth < 1 || properties.maxMipLevels < 1 ||
+        properties.maxArrayLayers < 1 || (properties.sampleCounts & samples) == 0)
+        return false;
+
+    if (propertiesOut)
+        *propertiesOut = properties;
+    return true;
+}
+
+bool hasOptimalFormatFeatures(VkPhysicalDevice device, VkFormat format, VkFormatFeatureFlags required)
+{
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(device, format, &properties);
+    return (properties.optimalTilingFeatures & required) == required;
 }
 
 }  // namespace
@@ -713,10 +762,10 @@ void VulkanContext::createDevice()
         CFGC_LOGF("Draw indirect count: enabled (%s)",
                   indirectCountUsesExtension ? "VK_KHR_draw_indirect_count" : "Vulkan 1.2 drawIndirectCount feature");
     } else {
-        CFGC_LOGF("Draw indirect count: disabled (GPU-driven indirect-count path will be disabled)");
+        CFGC_LOGF("Draw indirect count: disabled (device feature unavailable; chunk renderer uses direct draws)");
     }
-    CFGC_LOGF("GPU-driven indirect draws: %s (maxDrawIndirectCount=%u)",
-              gpuDrivenIndirectSupported ? "enabled" : "disabled (missing required feature)", maxDrawIndirectCountLimit);
+    CFGC_LOGF("Indirect draw feature set available: %s (maxDrawIndirectCount=%u)", gpuDrivenIndirectSupported ? "yes" : "no",
+              maxDrawIndirectCountLimit);
 }
 
 void VulkanContext::loadDeviceFunctionPointers()
@@ -893,21 +942,50 @@ void VulkanContext::createSwapchain()
 void VulkanContext::createDepthResources()
 {
     const VkFormat candidates[] = { VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_D24_UNORM_S8_UINT };
+    constexpr VkImageUsageFlags requiredDepthUsage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    constexpr VkFormatFeatureFlags requiredDepthFeatures =
+        VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
 
     depthFmt = VK_FORMAT_UNDEFINED;
     for (const VkFormat format : candidates) {
-        VkFormatProperties properties{};
-        vkGetPhysicalDeviceFormatProperties(phys, format, &properties);
-        constexpr VkFormatFeatureFlags requiredFeatures =
-            VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
-        if ((properties.optimalTilingFeatures & requiredFeatures) == requiredFeatures) {
-            depthFmt = format;
-            break;
-        }
+        // Format feature bits say the individual operations exist. The image
+        // format query additionally verifies this exact combined usage tuple
+        // and the current swapchain extent against implementation limits.
+        if (!hasOptimalFormatFeatures(phys, format, requiredDepthFeatures))
+            continue;
+        if (!supportsOptimalImage2D(phys, format, requiredDepthUsage, swapExtent))
+            continue;
+        depthFmt = format;
+        break;
     }
 
-    if (depthFmt == VK_FORMAT_UNDEFINED)
-        throw std::runtime_error("No depth format supports both depth/stencil attachment and sampled-image usage");
+    if (depthFmt == VK_FORMAT_UNDEFINED) {
+        throw std::runtime_error(
+            "No depth format supports optimal-tiling depth attachment + sampled usage at the current swapchain extent");
+    }
+
+    CFGC_LOGF("Depth image format: %s (depth attachment + sampled usage validated at %ux%u)", formatName(depthFmt), swapExtent.width,
+              swapExtent.height);
+
+    // GTAO writes half-resolution AO images through storage descriptors and
+    // samples the intermediate results in the blur/upsample passes. Validate
+    // the combined usage (not just individual format feature bits) at the
+    // full-resolution extent used by the final AO target.
+    const bool r16Supported =
+        hasOptimalFormatFeatures(phys, VK_FORMAT_R16_SFLOAT, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) &&
+        supportsOptimalImage2D(phys, VK_FORMAT_R16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, swapExtent);
+    const bool r32Supported =
+        hasOptimalFormatFeatures(phys, VK_FORMAT_R32_SFLOAT, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) &&
+        supportsOptimalImage2D(phys, VK_FORMAT_R32_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, swapExtent);
+
+    gtaoStorageFmt = VulkanImageFormatPolicy::chooseGtaoStorageFormat(storageImageExtendedFormatsSupported, r16Supported, r32Supported);
+    if (gtaoStorageFmt == VK_FORMAT_UNDEFINED) {
+        CFGC_LOGF("GTAO storage image format: unavailable (neither R16_SFLOAT nor R32_SFLOAT supports storage + sampling)");
+    } else {
+        const char* precision = gtaoStorageFmt == VK_FORMAT_R16_SFLOAT ? "16-bit preferred" : "32-bit core fallback";
+        CFGC_LOGF("GTAO storage image format: %s (%s; storage + sampled usage validated at %ux%u)", formatName(gtaoStorageFmt), precision,
+                  swapExtent.width, swapExtent.height);
+    }
 
     const VkImageAspectFlags aspect = (depthFmt == VK_FORMAT_D32_SFLOAT_S8_UINT || depthFmt == VK_FORMAT_D24_UNORM_S8_UINT)
                                           ? (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
@@ -924,7 +1002,7 @@ void VulkanContext::createDepthResources()
             imageInfo.arrayLayers = 1;
             imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
             imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-            imageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            imageInfo.usage = requiredDepthUsage;
             imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
             imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -1449,8 +1527,17 @@ VulkanContext::TransientImage2D VulkanContext::acquireTransientImage2D(std::stri
         requiredFormatFeatures |= VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
     if (usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
         requiredFormatFeatures |= VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    if ((formatProperties.optimalTilingFeatures & requiredFormatFeatures) != requiredFormatFeatures)
-        throw std::runtime_error("Transient image format lacks the optimal-tiling features required by its VkImageUsage flags");
+    if ((formatProperties.optimalTilingFeatures & requiredFormatFeatures) != requiredFormatFeatures) {
+        throw std::runtime_error("Transient image format lacks the optimal-tiling feature bits required by its VkImageUsage flags");
+    }
+
+    // vkGetPhysicalDeviceFormatProperties alone does not prove that the exact
+    // type/tiling/usage combination or requested dimensions are legal.
+    if (!supportsOptimalImage2D(phys, format, usage, extent)) {
+        throw std::runtime_error(
+            "Transient image format/usage combination is unsupported or exceeds image limits (format=" + std::string(formatName(format)) +
+            ", usage=" + std::to_string(usage) + ", extent=" + std::to_string(extent.width) + "x" + std::to_string(extent.height) + ")");
+    }
 
     TransientImage2D r{};
     r.format = format;

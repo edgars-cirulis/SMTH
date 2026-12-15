@@ -1,14 +1,20 @@
 #pragma once
 #include <vulkan/vulkan.h>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
 #include "../render/RenderScene.hpp"
 #include "VulkanContext.hpp"
 
 #include "Mesh.hpp"
 #include "RenderGraph.hpp"
 #include "UploadManager.hpp"
-#include "engine/assets/AssetManager.hpp"
 
 #include "../render/ShaderLayouts.hpp"
+#include "../voxel/VoxelTypes.hpp"
+
+#include <glm/glm.hpp>
+#include <memory>
 
 class Renderer {
    public:
@@ -16,12 +22,6 @@ class Renderer {
     void shutdown(VulkanContext& vk);
 
     void drawFrame(VulkanContext& vk, const RenderScene& scene);
-
-    void setGpuDriven(bool enabled)
-    {
-        gpuDrivenRequested = enabled;
-        gpuDriven = enabled && gpuDrivenSupported;
-    }
 
     struct Texture {
         VkImage image{};
@@ -63,25 +63,36 @@ class Renderer {
     void createPipelines(VulkanContext& vk);
     void destroyPipelines(VulkanContext& vk);
 
-    void createScene(VulkanContext& vk);
+    void createVoxelWorld(VulkanContext& vk);
     void createShadowResources(VulkanContext& vk);
     void destroyShadowResources(VulkanContext& vk);
     void makeCascadeViewProjections(const RenderScene& scene, glm::mat4 outMatrices[4], glm::vec4& outSplits) const;
-    void destroyScene(VulkanContext& vk);
+    void destroyVoxelWorld(VulkanContext& vk);
 
     void createFrameResources(VulkanContext& vk);
     void destroyFrameResources(VulkanContext& vk);
     void createMaterialResources(VulkanContext& vk);
     void destroyMaterialResources(VulkanContext& vk);
 
-    void createGpuDrivenResources(VulkanContext& vk);
-    void destroyGpuDrivenResources(VulkanContext& vk);
-    uint32_t recordGpuCulling(VulkanContext& vk, VkCommandBuffer cmd, const RenderScene& scene);
+    void createGtaoResources(VulkanContext& vk);
+    void destroyGtaoResources(VulkanContext& vk);
 
     VkPipelineLayout meshLayout{};
     VkPipeline meshPipeline{};
-    VkPipeline meshBlendPipeline{};
+    VkPipeline depthPrepassPipeline{};
     VkPipeline shadowPipeline{};
+
+    VkPipeline gtaoPipeline{};
+    VkPipeline gtaoBlurPipeline{};
+    VkPipeline gtaoUpsamplePipeline{};
+    VkPipelineLayout gtaoPipelineLayout{};
+    VkPipelineLayout gtaoFilterPipelineLayout{};
+    VkDescriptorSetLayout gtaoSetLayout{};
+    VkDescriptorSetLayout gtaoFilterSetLayout{};
+    VkDescriptorPool gtaoPool{};
+    VkSampler gtaoDepthSampler{};
+    VkSampler gtaoAoSampler{};
+    bool gtaoEnabled = false;
     VkPipelineLayout shadowLayout{};
 
     VkImage shadowImage{};
@@ -97,9 +108,18 @@ class Renderer {
     VkPipeline skyPipeline{};
 
     UploadManager upload;
-    Mesh sceneMesh;
-    Engine::AssetManager assets;
-    Engine::AssetHandle sceneAsset{};
+
+    // Each non-empty voxel chunk owns independent device-local vertex/index buffers.
+    // Mesh positions are in world space, so all chunk draws use transform slot 0 (identity).
+    struct GpuVoxelChunk {
+        Engine::Voxel::Int3 coordinate{};
+        Mesh mesh;
+        glm::vec3 boundsMin{ 0.0f };
+        glm::vec3 boundsMax{ 0.0f };
+        std::size_t triangleCount = 0;
+    };
+    std::vector<std::unique_ptr<GpuVoxelChunk>> voxelChunks;
+    std::size_t voxelTriangleCount = 0;
 
     struct GpuMaterial {
         Texture baseColor;
@@ -112,9 +132,8 @@ class Renderer {
         void* uboMapped = nullptr;
         VkDescriptorSet descriptorSet{};
     };
+    Texture whiteAoTexture;
     std::vector<GpuMaterial> gpuMaterials;
-    std::vector<Engine::SubmeshAsset> sceneSubmeshes;
-
     VkDescriptorSetLayout frameSetLayout{};
     VkDescriptorPool framePool{};
 
@@ -123,6 +142,10 @@ class Renderer {
 
     struct FrameResources {
         VkDescriptorSet frameSet{};
+        VkDescriptorSet gtaoSet{};
+        VkDescriptorSet gtaoBlurHSet{};
+        VkDescriptorSet gtaoBlurVSet{};
+        VkDescriptorSet gtaoUpsampleSet{};
 
         VkBuffer cameraUbo{};
         VkDeviceMemory cameraUboMem{};
@@ -135,41 +158,12 @@ class Renderer {
         VkBuffer transformSsbo{};
         VkDeviceMemory transformSsboMem{};
         void* transformSsboMapped = nullptr;
-
-        VkBuffer drawTransformSsbo{};
-        VkDeviceMemory drawTransformSsboMem{};
-        void* drawTransformSsboMapped = nullptr;
-
-        VkBuffer cullUbo{};
-        VkDeviceMemory cullUboMem{};
-        void* cullUboMapped = nullptr;
-
-        VkBuffer indirectCmdBuffer{};
-        VkDeviceMemory indirectCmdMem{};
-        uint32_t indirectMaxDraws = 0;
-
-        VkBuffer drawCountBuffer{};
-        VkDeviceMemory drawCountMem{};
-
-        VkDescriptorSet cullSet{};
     };
 
     static constexpr uint32_t kFramesInFlight = 2;
     FrameResources frames[kFramesInFlight]{};
 
     RenderGraph graph;
-
-    VkDescriptorSetLayout cullSetLayout{};
-    VkDescriptorPool cullPool{};
-    VkPipelineLayout cullLayout{};
-    VkPipeline cullPipeline{};
-
-    VkBuffer meshBoundsSsbo{};
-    VkDeviceMemory meshBoundsMem{};
-
-    bool gpuDriven = true;
-    bool gpuDrivenRequested = true;
-    bool gpuDrivenSupported = false;
 
     uint64_t lastSwapchainGen = ~0ull;
     double startTimeSeconds = 0.0;

@@ -8,6 +8,7 @@
 #define BIND_LIGHT 1
 #define BIND_TRANSFORMS 2
 #define BIND_SHADOW_MAP 3
+#define BIND_GTAO 4
 
 #define BIND_BASE_COLOR 0
 #define BIND_NORMAL 1
@@ -32,10 +33,14 @@ layout(std140, set = SET_FRAME, binding = BIND_LIGHT) uniform LightUBO {
     mat4 cascadeViewProj[4];
     vec4 cascadeSplits;
     vec4 cascadeBlendParams;
+    vec4 fogColor;
+    vec4 fogParams;
 } uLight;
 
 // Four independently addressable 2D depth views, one descriptor per cascade.
 layout(set = SET_FRAME, binding = BIND_SHADOW_MAP) uniform sampler2D tShadowMaps[4];
+// Full-resolution screen-space ambient occlusion, produced by the GTAO compute chain.
+layout(set = SET_FRAME, binding = BIND_GTAO) uniform sampler2D tGtao;
 
 layout(std430, set = SET_FRAME, binding = BIND_TRANSFORMS) readonly buffer Transforms {
     mat4 models[];

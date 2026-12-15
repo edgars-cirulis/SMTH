@@ -1,25 +1,23 @@
 #include "App.hpp"
 #include "../engine/render/RenderScene.hpp"
-#include "../engine/scene/TransformSystem.hpp"
 
 #include <algorithm>
 #include <chrono>
 
 void App::run()
 {
-    vk.initWindow(1280, 720, "Cotton Strike: Offensive Sox");
+    vk.initWindow(1280, 720, "CSOS — Voxel Engine");
     input.attach(vk.window());
     vk.initVulkan();
 
     renderer.init(vk);
 
-    // The sample scene is now represented by reusable ECS components.
-    sceneModel = sceneRegistry.create();
-    sceneRegistry.emplace<Engine::TransformComponent>(sceneModel);
-    sceneRegistry.emplace<Engine::MeshRendererComponent>(sceneModel);
-
-    simCamera.setPosition({ 0.0f, 1.7f, 5.0f });
-    simCamera.setYawPitch(3.14159f, 0.0f);
+    // Spawn above the generated starter overworld and look toward its center.
+    // Spawn a few blocks above the average meadow surface, looking into the
+    // starter valley instead of hovering high above the terrain.
+    simCamera.setPosition({ 0.0f, 11.0f, 40.0f });
+    // Aim toward the handcrafted crypt from a few blocks above the meadow.
+    simCamera.setYawPitch(-0.65f, -0.08f);
     renderCamera = simCamera;
     prevCam = simCamera.state();
     currCam = prevCam;
@@ -113,29 +111,15 @@ void App::render(float alpha)
     scene.camera.farPlane = 2000.0f;
 
     scene.sun.direction = glm::normalize(glm::vec3(0.35f, 0.85f, 0.15f));
-    scene.sun.intensity = 6.0f;
-    scene.sun.color = glm::vec3(1.0f, 0.98f, 0.92f);
+    scene.sun.intensity = 2.6f;
+    scene.sun.color = glm::vec3(1.0f, 0.94f, 0.84f);
 
-    scene.exposure = 1.0f;
+    scene.exposure = 0.88f;
     scene.timeSeconds = (float)glfwGetTime();
 
-    Engine::TransformSystem::updateWorldTransforms(sceneRegistry);
-    constexpr std::size_t kMaxGpuTransforms = 4096;
-    sceneRegistry.each<Engine::TransformComponent, Engine::MeshRendererComponent>(
-        [&](Engine::Entity, Engine::TransformComponent& transform, Engine::MeshRendererComponent& mesh) {
-            if (!mesh.visible || scene.transforms.size() >= kMaxGpuTransforms)
-                return;
-            const auto transformIndex = static_cast<std::uint32_t>(scene.transforms.size());
-            scene.transforms.push_back(transform.worldMatrix);
-
-            DrawItem draw{};
-            draw.meshId = mesh.meshId;
-            draw.materialId = mesh.materialId;
-            draw.transformIndex = transformIndex;
-            draw.baseColorFactor = mesh.baseColorFactor;
-            draw.metallicRoughnessFactor = mesh.metallicRoughnessFactor;
-            scene.draws.push_back(draw);
-        });
+    // Voxel chunk vertices are already in world space; shader transform slot 0
+    // is kept as identity for the common mesh/depth/shadow pipeline layouts.
+    scene.transforms.push_back(glm::mat4(1.0f));
 
     renderer.drawFrame(vk, scene);
 }

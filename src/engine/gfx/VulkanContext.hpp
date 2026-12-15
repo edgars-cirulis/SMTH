@@ -34,6 +34,9 @@ class VulkanContext {
     VkImageView depthSampleView() const;
     VkImageUsageFlags depthImageUsage() const { return VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT; }
     VkFormat depthFormat() const { return depthFmt; }
+    VkFormat gtaoStorageFormat() const { return gtaoStorageFmt; }
+    bool gtaoStorageFormatSupported() const { return gtaoStorageFmt != VK_FORMAT_UNDEFINED; }
+    VkImageUsageFlags gtaoImageUsage() const { return VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT; }
     VkImage depthImage() const;
     VkImageLayout depthImageLayout() const;
     VkImageLayout* depthImageLayoutPtr();
@@ -134,6 +137,7 @@ class VulkanContext {
     std::vector<VkImageView> swapViews;
     std::vector<VkImageLayout> swapImageLayouts;
     VkFormat depthFmt = VK_FORMAT_UNDEFINED;
+    VkFormat gtaoStorageFmt = VK_FORMAT_UNDEFINED;
     std::vector<DepthResource> depthResources;
     VkRenderPass rp = VK_NULL_HANDLE;
     std::vector<VkFramebuffer> framebuffers;

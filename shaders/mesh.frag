@@ -6,6 +6,8 @@ layout(location = 0) in vec3 vNrm;
 layout(location = 1) in vec2 vUv;
 layout(location = 2) in vec3 vPosW;
 layout(location = 3) in vec4 vTangent;
+layout(location = 4) in vec4 vColor;
+layout(location = 5) flat in uint vTextureTile;
 
 
 
@@ -43,13 +45,23 @@ vec3 FresnelSchlick(float cosTheta, vec3 F0) {
 }
 
 vec3 acesTonemap(vec3 x) {
-    
     const float a = 2.51;
     const float b = 0.03;
     const float c = 2.43;
     const float d = 0.59;
     const float e = 0.14;
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+vec2 voxelAtlasUv(vec2 repeatingTileUv, uint tileIndex) {
+    // Tile identity is a flat integer vertex attribute, independent of the
+    // repeating local UVs. This keeps large greedy quads on one atlas tile.
+    const float grid = 4.0;
+    const float tileSize = 16.0;
+    vec2 tile = vec2(float(tileIndex % 4u), float(tileIndex / 4u));
+    vec2 local = fract(repeatingTileUv);
+    local = (local * (tileSize - 2.0) + 1.0) / tileSize;
+    return (tile + local) / grid;
 }
 
 float sampleCascadeShadow(vec3 worldPos, vec3 N, vec3 L, int cascade) {
@@ -131,10 +143,15 @@ void main() {
     mat3 TBN = mat3(T, B, N);
 
     
-    vec4 baseTexel = texture(tBaseColor, vUv);
+    vec4 atlasTexel = texture(tBaseColor, voxelAtlasUv(vUv, vTextureTile));
+    vec4 baseTexel = vec4(atlasTexel.rgb * vColor.rgb, atlasTexel.a * vColor.a);
     float alpha = uMaterial.baseColorFactor.a * baseTexel.a;
     if (uMaterial.surfaceParams.w > 0.5 && uMaterial.surfaceParams.w < 1.5 && alpha < uMaterial.surfaceParams.x) discard;
     vec3 albedo = uMaterial.baseColorFactor.rgb * baseTexel.rgb;
+    // Deliberate voxel face lighting: top faces remain brightest, vertical
+    // faces are slightly shaded, and undersides are darker for clear block form.
+    float voxelFaceShade = N.y > 0.5 ? 1.0 : (N.y < -0.5 ? 0.58 : 0.80);
+    albedo *= voxelFaceShade;
 
     vec3 nTex = texture(tNormal, vUv).xyz * 2.0 - 1.0;
     nTex.xy *= uMaterial.normalParams.x;
@@ -178,19 +195,36 @@ void main() {
     // A practical indoor-friendly hemispherical ambient term. This is not
     // a replacement for image-based lighting, but prevents unlit interior
     // faces from collapsing to black while an HDR environment is unavailable.
-    vec3 groundAmbient = vec3(0.16, 0.15, 0.14);
-    vec3 skyAmbient = vec3(0.48, 0.54, 0.62);
+    vec3 groundAmbient = vec3(0.075, 0.082, 0.095);
+    vec3 skyAmbient = vec3(0.20, 0.27, 0.37);
     vec3 skyAmb = mix(groundAmbient, skyAmbient, pow(hemi, 1.15));
     float occlusionSample = texture(tOcclusion, vUv).r;
     float occlusion = mix(1.0, occlusionSample, clamp(uMaterial.occlusionParams.x, 0.0, 1.0));
     // Keep ambient occlusion confined to indirect light. Direct sun remains
     // unaffected, matching the intended glTF PBR separation.
-    col += (albedo / PI) * skyAmb * occlusion;
-    col += F0 * 0.035;
+    // GTAO is screen-space and affects indirect illumination only. Direct sun,
+    // CSM visibility and emissive contribution remain unchanged.
+    float screenAo = 1.0;
+    if (uMaterial.surfaceParams.w < 1.5) {
+        vec2 screenUv = gl_FragCoord.xy / vec2(textureSize(tGtao, 0));
+        screenAo = clamp(texture(tGtao, screenUv).r, 0.0, 1.0);
+    }
+    col += (albedo / PI) * skyAmb * occlusion * screenAo;
+    col += F0 * 0.022 * screenAo;
     col += texture(tEmissive, vUv).rgb * uMaterial.emissiveFactor.rgb;
+
+    // Atmospheric fog is applied in linear HDR space before exposure and tone mapping.
+    if (uLight.fogParams.z > 0.5) {
+        float viewDistance = length(vPosW - uCamera.camPos);
+        float fogFactor = smoothstep(uLight.fogParams.x, max(uLight.fogParams.y, uLight.fogParams.x + 0.001), viewDistance);
+        col = mix(col, uLight.fogColor.rgb, fogFactor);
+    }
 
     col *= max(uLight.exposure, 0.0001);
     col = acesTonemap(col);
-    col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+    // An SRGB swapchain performs the transfer automatically. Only UNORM
+    // fallback formats need manual linear-to-sRGB encoding here.
+    if (uLight.cascadeBlendParams.z > 0.5)
+        col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
     outColor = vec4(col, uMaterial.surfaceParams.w > 1.5 ? alpha : 1.0);
 }

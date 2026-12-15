@@ -1,60 +1,149 @@
 #version 450
-// Half-resolution GTAO. Depth is sampled in the source depth convention (0..1).
-layout(local_size_x=8, local_size_y=8) in;
-layout(set=0,binding=0) uniform sampler2D uDepth;
-layout(r16f,set=0,binding=1) writeonly uniform image2D uAoOut;
+
+#ifdef GTAO_STORAGE_R32
+#define GTAO_STORAGE_IMAGE_FORMAT r32f
+#else
+#define GTAO_STORAGE_IMAGE_FORMAT r16f
+#endif
+
+// Half-resolution GTAO. Reconstructs view-space positions from Vulkan 0..1 depth.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D uDepth;
+layout(GTAO_STORAGE_IMAGE_FORMAT, set = 0, binding = 1) writeonly uniform image2D uAoOut;
 layout(push_constant) uniform Params {
     mat4 invProjection;
     vec2 fullResolution;
     vec2 aoResolution;
-    float radius;
+    float sampleRadiusPixels;
+    float radiusWorld;
     float bias;
     float intensity;
-    float _pad;
 } pc;
+
+const float PI = 3.14159265358979323846;
+
+float hash12(uvec2 p) {
+    // Deterministic screen-space rotation. Do not animate this per frame: that
+    // would replace spatial shimmer with temporal noise.
+    uint h = p.x * 1664525u + p.y * 1013904223u + 0x9e3779b9u;
+    h ^= h >> 16;
+    h *= 2246822519u;
+    h ^= h >> 13;
+    return float(h & 0x00ffffffu) / 16777216.0;
+}
 
 vec3 reconstructView(vec2 uv, float depth) {
     vec4 clip = vec4(uv * 2.0 - 1.0, depth, 1.0);
-    vec4 v = pc.invProjection * clip;
-    return v.xyz / max(abs(v.w), 1e-6) * sign(v.w);
+    vec4 view = pc.invProjection * clip;
+    return view.xyz / max(abs(view.w), 1e-7) * (view.w < 0.0 ? -1.0 : 1.0);
+}
+
+ivec2 clampFullPixel(ivec2 p) {
+    return clamp(p, ivec2(0), ivec2(pc.fullResolution) - ivec2(1));
+}
+
+float fetchDepth(ivec2 p) {
+    return texelFetch(uDepth, clampFullPixel(p), 0).r;
+}
+
+vec3 reconstructAtPixel(ivec2 p, float depth) {
+    vec2 uv = (vec2(p) + 0.5) / pc.fullResolution;
+    return reconstructView(uv, depth);
+}
+
+vec3 reconstructNormal(ivec2 pixel, float centerDepth, vec3 center) {
+    ivec2 leftP  = clampFullPixel(pixel + ivec2(-1, 0));
+    ivec2 rightP = clampFullPixel(pixel + ivec2( 1, 0));
+    ivec2 upP    = clampFullPixel(pixel + ivec2(0, -1));
+    ivec2 downP  = clampFullPixel(pixel + ivec2(0,  1));
+
+    float dl = fetchDepth(leftP);
+    float dr = fetchDepth(rightP);
+    float du = fetchDepth(upP);
+    float dd = fetchDepth(downP);
+    vec3 dx = vec3(0.0);
+    vec3 dy = vec3(0.0);
+
+    vec3 leftView  = dl < 0.999999 ? reconstructAtPixel(leftP, dl) : center;
+    vec3 rightView = dr < 0.999999 ? reconstructAtPixel(rightP, dr) : center;
+    vec3 upView    = du < 0.999999 ? reconstructAtPixel(upP, du) : center;
+    vec3 downView  = dd < 0.999999 ? reconstructAtPixel(downP, dd) : center;
+
+    // Choose the neighbor with the smaller view-space Z discontinuity. This
+    // avoids deriving normals across foreground/background silhouettes and
+    // does not depend on a hard-coded camera near/far pair.
+    if (dl < 0.999999 || dr < 0.999999) {
+        bool useRight = dr < 0.999999 &&
+            (dl >= 0.999999 || abs(rightView.z - center.z) <= abs(center.z - leftView.z));
+        dx = useRight ? rightView - center : center - leftView;
+    }
+    if (du < 0.999999 || dd < 0.999999) {
+        bool useDown = dd < 0.999999 &&
+            (du >= 0.999999 || abs(downView.z - center.z) <= abs(center.z - upView.z));
+        dy = useDown ? downView - center : center - upView;
+    }
+
+    vec3 n = cross(dx, dy);
+    if (dot(n, n) < 1e-10)
+        n = -center;
+    n = normalize(n);
+    if (dot(n, -center) < 0.0)
+        n = -n;
+    return n;
 }
 
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    ivec2 size = ivec2(pc.aoResolution);
-    if (any(greaterThanEqual(p, size))) return;
-    vec2 uv = (vec2(p) + 0.5) / pc.aoResolution;
-    float d = texture(uDepth, uv).r;
-    if (d >= 0.999999) { imageStore(uAoOut,p,vec4(1.0)); return; }
-    vec3 center = reconstructView(uv,d);
-    vec3 px = reconstructView(uv + vec2(1.0/pc.fullResolution.x,0), texture(uDepth,uv+vec2(1.0/pc.fullResolution.x,0)).r);
-    vec3 py = reconstructView(uv + vec2(0,1.0/pc.fullResolution.y), texture(uDepth,uv+vec2(0,1.0/pc.fullResolution.y)).r);
-    vec3 n = normalize(cross(px-center,py-center));
-    const int DIRECTIONS=8;
-    const int STEPS=4;
-    float occ=0.0;
-    float valid=0.0;
-    float golden=2.39996323;
-    for(int i=0;i<DIRECTIONS;i++) {
-        float a=float(i)*golden;
-        vec2 dir=vec2(cos(a),sin(a));
-        float horizon=0.0;
-        for(int s=1;s<=STEPS;s++) {
-            float r=pc.radius*(float(s)/float(STEPS));
-            vec2 suv=uv+dir*r/pc.fullResolution;
-            if(any(lessThan(suv,vec2(0)))||any(greaterThan(suv,vec2(1)))) continue;
-            float sd=texture(uDepth,suv).r;
-            if(sd>=0.999999) continue;
-            vec3 delta=reconstructView(suv,sd)-center;
-            float len=length(delta);
-            if(len<1e-4) continue;
-            float facing=max(dot(n,delta/len)-pc.bias,0.0);
-            float rangeW=1.0-smoothstep(pc.radius*0.35,pc.radius,len);
-            horizon=max(horizon,facing*rangeW);
-        }
-        occ+=horizon;
-        valid+=1.0;
+    ivec2 aoSize = ivec2(pc.aoResolution);
+    if (any(greaterThanEqual(p, aoSize)))
+        return;
+
+    // Map each AO pixel to the center of its corresponding full-resolution tile.
+    ivec2 fullP = clampFullPixel(ivec2((vec2(p) + 0.5) * pc.fullResolution / pc.aoResolution));
+    float centerDepth = fetchDepth(fullP);
+    if (centerDepth >= 0.999999) {
+        imageStore(uAoOut, p, vec4(1.0));
+        return;
     }
-    float ao=clamp(1.0-pc.intensity*occ/max(valid,1.0),0.0,1.0);
-    imageStore(uAoOut,p,vec4(ao));
+
+    vec2 uv = (vec2(fullP) + 0.5) / pc.fullResolution;
+    vec3 center = reconstructView(uv, centerDepth);
+    vec3 n = reconstructNormal(fullP, centerDepth, center);
+
+    const int DIRECTIONS = 8;
+    const int STEPS = 4;
+    float rotation = hash12(uvec2(p)) * (2.0 * PI);
+    float occlusion = 0.0;
+
+    for (int i = 0; i < DIRECTIONS; ++i) {
+        float angle = rotation + float(i) * (2.0 * PI / float(DIRECTIONS));
+        vec2 direction = vec2(cos(angle), sin(angle));
+        float horizon = 0.0;
+
+        for (int s = 1; s <= STEPS; ++s) {
+            float stepRadius = pc.sampleRadiusPixels * (float(s) / float(STEPS));
+            vec2 sampleUv = uv + direction * stepRadius / pc.fullResolution;
+            if (any(lessThan(sampleUv, vec2(0.0))) || any(greaterThanEqual(sampleUv, vec2(1.0))))
+                continue;
+
+            ivec2 samplePixel = clampFullPixel(ivec2(sampleUv * pc.fullResolution));
+            float sampleDepth = fetchDepth(samplePixel);
+            if (sampleDepth >= 0.999999)
+                continue;
+
+            vec3 delta = reconstructAtPixel(samplePixel, sampleDepth) - center;
+            float distanceToSample = length(delta);
+            if (distanceToSample < 1e-4 || distanceToSample > pc.radiusWorld)
+                continue;
+
+            float facing = max(dot(n, delta / distanceToSample) - pc.bias, 0.0);
+            float rangeWeight = 1.0 - smoothstep(pc.radiusWorld * 0.35, pc.radiusWorld,
+                                                  distanceToSample);
+            horizon = max(horizon, facing * rangeWeight);
+        }
+        occlusion += horizon;
+    }
+
+    float ao = clamp(1.0 - pc.intensity * occlusion / float(DIRECTIONS), 0.0, 1.0);
+    imageStore(uAoOut, p, vec4(ao));
 }

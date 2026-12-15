@@ -3,8 +3,6 @@
 #include "../engine/gfx/VulkanContext.hpp"
 #include "../engine/platform/Input.hpp"
 #include "Camera.hpp"
-#include "engine/scene/Components.hpp"
-#include "engine/scene/Registry.hpp"
 
 class App {
    public:
@@ -18,9 +16,6 @@ class App {
     Renderer renderer;
 
     Input input;
-
-    Engine::Registry sceneRegistry;
-    Engine::Entity sceneModel{};
 
     Camera simCamera;
     Camera renderCamera;

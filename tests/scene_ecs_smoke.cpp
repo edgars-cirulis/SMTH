@@ -3,6 +3,9 @@
 #include "engine/scene/Components.hpp"
 #include "engine/scene/Registry.hpp"
 #include "engine/scene/TransformSystem.hpp"
+struct TestTag {
+    int value = 0;
+};
 int main()
 {
     Engine::Registry r;
@@ -11,13 +14,13 @@ int main()
     pt.position = { 2, 0, 0 };
     auto& ct = r.emplace<Engine::TransformComponent>(c);
     ct.position = { 0, 3, 0 };
-    r.emplace<Engine::MeshRendererComponent>(c);
+    r.emplace<TestTag>(c);
     Engine::TransformSystem::setParent(r, c, p);
     Engine::TransformSystem::updateWorldTransforms(r);
     assert(r.get<Engine::TransformComponent>(c).worldMatrix[3][0] == 2.0f);
     assert(r.get<Engine::TransformComponent>(c).worldMatrix[3][1] == 3.0f);
     int count = 0;
-    r.each<Engine::TransformComponent, Engine::MeshRendererComponent>([&](auto, auto&, auto&) { ++count; });
+    r.each<Engine::TransformComponent, TestTag>([&](auto, auto&, auto&) { ++count; });
     assert(count == 1);
     bool cycleRejected = false;
     try {
