@@ -2,6 +2,7 @@
 #include "VoxelAoPolicy.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace Engine::Voxel {
@@ -127,10 +128,22 @@ void emitQuad(VoxelMeshData& mesh,
         addVertex(p3, { 0.0f, float(height) }, cornerAo[3]);
     }
 
+    // Choose the diagonal that connects the more similar opposite corners.
+    // This reduces visible triangle gradients while preserving all four AO
+    // values. Winding remains consistent with the face normal on both sides.
+    const int diagonal02 = std::abs(int(cornerAo[0]) - int(cornerAo[2]));
+    const int diagonal13 = std::abs(int(cornerAo[1]) - int(cornerAo[3]));
+    const bool useDiagonal13 = diagonal13 < diagonal02;
     if (sign > 0) {
-        mesh.indices.insert(mesh.indices.end(), { base, base + 1, base + 2, base, base + 2, base + 3 });
+        if (useDiagonal13)
+            mesh.indices.insert(mesh.indices.end(), { base, base + 1, base + 3, base + 1, base + 2, base + 3 });
+        else
+            mesh.indices.insert(mesh.indices.end(), { base, base + 1, base + 2, base, base + 2, base + 3 });
     } else {
-        mesh.indices.insert(mesh.indices.end(), { base, base + 3, base + 2, base, base + 2, base + 1 });
+        if (useDiagonal13)
+            mesh.indices.insert(mesh.indices.end(), { base, base + 3, base + 1, base + 1, base + 3, base + 2 });
+        else
+            mesh.indices.insert(mesh.indices.end(), { base, base + 3, base + 2, base, base + 2, base + 1 });
     }
 }
 }  // namespace

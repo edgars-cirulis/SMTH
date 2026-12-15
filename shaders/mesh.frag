@@ -65,15 +65,41 @@ vec2 voxelAtlasUv(vec2 repeatingTileUv, uint tileIndex) {
     return (tile + local) / grid;
 }
 
+float compareShadowTexel(int cascade, ivec2 texel, ivec2 mapSize, float referenceDepth) {
+    // Treat any tap outside the map as lit. The caller validates the complete
+    // filter footprint, so this is a final guard against integer edge rounding.
+    if (any(lessThan(texel, ivec2(0))) || any(greaterThanEqual(texel, mapSize)))
+        return 1.0;
+
+    float storedDepth = 1.0;
+    if (cascade == 0) storedDepth = texelFetch(tShadowMaps[0], texel, 0).r;
+    else if (cascade == 1) storedDepth = texelFetch(tShadowMaps[1], texel, 0).r;
+    else if (cascade == 2) storedDepth = texelFetch(tShadowMaps[2], texel, 0).r;
+    else storedDepth = texelFetch(tShadowMaps[3], texel, 0).r;
+    return referenceDepth <= storedDepth ? 1.0 : 0.0;
+}
+
+float sampleBilinearShadowCompare(int cascade, vec2 uv, float referenceDepth) {
+    // Bilinear PCF interpolates four depth comparisons, not four raw depths.
+    // This provides sub-texel edge smoothing while retaining the fine binary
+    // leaf silhouette stored by the alpha-tested shadow pass.
+    ivec2 mapSize = textureSize(tShadowMaps[cascade], 0);
+    vec2 texelPosition = uv * vec2(mapSize) - 0.5;
+    ivec2 baseTexel = ivec2(floor(texelPosition));
+    vec2 fraction = fract(texelPosition);
+
+    float c00 = compareShadowTexel(cascade, baseTexel, mapSize, referenceDepth);
+    float c10 = compareShadowTexel(cascade, baseTexel + ivec2(1, 0), mapSize, referenceDepth);
+    float c01 = compareShadowTexel(cascade, baseTexel + ivec2(0, 1), mapSize, referenceDepth);
+    float c11 = compareShadowTexel(cascade, baseTexel + ivec2(1, 1), mapSize, referenceDepth);
+    return mix(mix(c00, c10, fraction.x), mix(c01, c11, fraction.x), fraction.y);
+}
+
 float sampleCascadeShadow(vec3 worldPos, vec3 geometricNormal, vec3 L, int cascade, out bool valid) {
-    // Use a texel-aligned PCF kernel. With a nearest sampler, fractional
-    // world-space offsets can repeatedly hit the same texel in one cascade
-    // and different texels in another, producing moire bands at split planes.
     vec3 N = normalize(geometricNormal);
     float noL = clamp(dot(N, normalize(L)), 0.0, 1.0);
     float slope = sqrt(max(1.0 - noL * noL, 0.0)) / max(noL, 0.20);
-    // Receiver normal offset handles geometric self-intersection. The shadow
-    // caster pass also uses rasterizer slope bias to prevent depth-map acne.
+    // Receiver normal offset complements the caster-side rasterizer bias.
     float normalBiasWorld = clamp(0.008 + 0.004 * slope, 0.008, 0.022);
     vec3 biasedWorldPos = worldPos + N * normalBiasWorld;
 
@@ -86,14 +112,17 @@ float sampleCascadeShadow(vec3 worldPos, vec3 geometricNormal, vec3 L, int casca
 
     vec3 proj = clip.xyz / clip.w;
     vec2 uv = proj.xy * 0.5 + 0.5;
-    vec2 shadowTexel = 1.0 / vec2(textureSize(tShadowMaps[cascade], 0));
+    ivec2 mapSize = textureSize(tShadowMaps[cascade], 0);
+    vec2 shadowTexel = 1.0 / vec2(mapSize);
 
-    // Integer texel steps are deterministic with the nearest shadow sampler.
-    // All cascades use the same weighted 5x5 kernel in map space.
-    const int kPcfRadius = 2;
-    vec2 filterStepUv = shadowTexel;
-    vec2 safeMargin = (float(kPcfRadius) + 0.5) * shadowTexel;
-
+    // A compact 3x3 tent of bilinear comparison samples. Its support is only
+    // about 2.5 texels, substantially tighter than the old 5x5 box of nearest
+    // comparisons. Thin alpha-tested foliage keeps its silhouette while edges
+    // receive sub-texel smoothing.
+    const float kPcfOffsets[3] = float[3](-0.75, 0.0, 0.75);
+    const float kPcfWeights[3] = float[3](1.0, 2.0, 1.0);
+    const float kFilterGuardTexels = 1.75;
+    vec2 safeMargin = kFilterGuardTexels * shadowTexel;
     valid = proj.z > 0.0 && proj.z < 1.0 &&
             all(greaterThanEqual(uv, safeMargin)) &&
             all(lessThanEqual(uv, vec2(1.0) - safeMargin));
@@ -102,21 +131,16 @@ float sampleCascadeShadow(vec3 worldPos, vec3 geometricNormal, vec3 L, int casca
 
     float cascadeDepthRange = max(uLight.cascadeDepthRanges[cascade], 1.0);
     const float depthBiasWorld = 0.004;
-    float bias = depthBiasWorld / cascadeDepthRange;
+    float referenceDepth = proj.z - depthBiasWorld / cascadeDepthRange;
 
-    const float kTent[5] = float[5](1.0, 2.0, 3.0, 2.0, 1.0);
     float visibility = 0.0;
     float weightSum = 0.0;
-    for (int y = -kPcfRadius; y <= kPcfRadius; ++y) {
-        for (int x = -kPcfRadius; x <= kPcfRadius; ++x) {
-            vec2 sampleUv = uv + vec2(x, y) * filterStepUv;
-            float closest = 1.0;
-            if (cascade == 0) closest = texture(tShadowMaps[0], sampleUv).r;
-            else if (cascade == 1) closest = texture(tShadowMaps[1], sampleUv).r;
-            else if (cascade == 2) closest = texture(tShadowMaps[2], sampleUv).r;
-            else closest = texture(tShadowMaps[3], sampleUv).r;
-            float weight = kTent[x + kPcfRadius] * kTent[y + kPcfRadius];
-            visibility += ((proj.z - bias <= closest) ? 1.0 : 0.0) * weight;
+    for (int y = 0; y < 3; ++y) {
+        for (int x = 0; x < 3; ++x) {
+            vec2 sampleUv = uv + vec2(kPcfOffsets[x], kPcfOffsets[y]) * shadowTexel;
+            float visibilityTap = sampleBilinearShadowCompare(cascade, sampleUv, referenceDepth);
+            float weight = kPcfWeights[x] * kPcfWeights[y];
+            visibility += visibilityTap * weight;
             weightSum += weight;
         }
     }

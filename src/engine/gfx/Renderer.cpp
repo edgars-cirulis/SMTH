@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iomanip>
@@ -183,6 +184,14 @@ struct alignas(16) GtaoPushConstants {
     float radiusWorld = Engine::Render::kGtaoRadiusWorld;
     float bias = Engine::Render::kGtaoBias;
     float intensity = Engine::Render::kGtaoIntensity;
+    float minimumVisibility = Engine::Render::kGtaoMinimumRawVisibility;
+    float nearSampleExponent = Engine::Render::kGtaoNearSampleExponent;
+    float contactGain = Engine::Render::kGtaoContactGain;
+    float padding = 0.0f;
+    int directionCount = Engine::Render::kGtaoDirectionCount;
+    int stepCount = Engine::Render::kGtaoStepCount;
+    int padding2 = 0;
+    int padding3 = 0;
 };
 
 struct alignas(16) GtaoBlurPushConstants {
@@ -205,7 +214,10 @@ struct alignas(16) GtaoUpsamplePushConstants {
     float farPlane = 2000.0f;
     float pad = 0.0f;
 };
-static_assert(sizeof(GtaoPushConstants) == 96);
+static_assert(sizeof(GtaoPushConstants) == 128);
+static_assert(offsetof(GtaoPushConstants, sampleRadiusPixels) == 80);
+static_assert(offsetof(GtaoPushConstants, minimumVisibility) == 96);
+static_assert(offsetof(GtaoPushConstants, directionCount) == 112);
 static_assert(sizeof(GtaoBlurPushConstants) == 112);
 static_assert(sizeof(GtaoUpsamplePushConstants) == 96);
 
@@ -1623,6 +1635,11 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
         gtaoPc.radiusWorld = Engine::Render::kGtaoRadiusWorld;
         gtaoPc.bias = Engine::Render::kGtaoBias;
         gtaoPc.intensity = Engine::Render::kGtaoIntensity;
+        gtaoPc.minimumVisibility = Engine::Render::kGtaoMinimumRawVisibility;
+        gtaoPc.nearSampleExponent = Engine::Render::kGtaoNearSampleExponent;
+        gtaoPc.contactGain = Engine::Render::kGtaoContactGain;
+        gtaoPc.directionCount = Engine::Render::kGtaoDirectionCount;
+        gtaoPc.stepCount = Engine::Render::kGtaoStepCount;
 
         graph.addPass(
             "gtao-horizon-half-resolution", RenderGraph::PassType::Compute,

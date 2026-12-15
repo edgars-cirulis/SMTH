@@ -4,6 +4,7 @@
 
 #include "engine/voxel/BlockRegistry.hpp"
 #include "engine/voxel/GreedyMesher.hpp"
+#include "engine/voxel/VoxelAoPolicy.hpp"
 #include "engine/voxel/VoxelWorld.hpp"
 
 #include <algorithm>
@@ -46,10 +47,29 @@ int main()
     assert(maximumTopAo > 0.99f);
     assert(maximumTopAo - minimumTopAo > 0.15f);
 
-    // Every emitted AO value remains in the calibrated visibility range.
+    // Every emitted AO value remains one of the four calibrated levels. This
+    // protects the four individual corner samples from accidental averaging.
     for (const VoxelVertex& vertex : mesh.vertices) {
-        assert(vertex.ambientOcclusion >= 0.83f);
+        assert(vertex.ambientOcclusion >= kVoxelAoMinimumVisibility - 1.0e-4f);
         assert(vertex.ambientOcclusion <= 1.0f);
+        const int quantizedByte = static_cast<int>(std::lround(vertex.ambientOcclusion * 255.0f));
+        bool isQuantizedLevel = false;
+        for (const std::uint8_t level : kVoxelAoQuantizedLevels)
+            isQuantizedLevel = isQuantizedLevel || quantizedByte == int(level);
+        assert(isQuantizedLevel);
+    }
+
+    // All generated triangles retain the authored face winding after the AO
+    // diagonal-selection optimization.
+    for (std::size_t index = 0; index + 2 < mesh.indices.size(); index += 3) {
+        const VoxelVertex& a = mesh.vertices[mesh.indices[index + 0]];
+        const VoxelVertex& b = mesh.vertices[mesh.indices[index + 1]];
+        const VoxelVertex& c = mesh.vertices[mesh.indices[index + 2]];
+        const Float3 ab{ b.position.x - a.position.x, b.position.y - a.position.y, b.position.z - a.position.z };
+        const Float3 ac{ c.position.x - a.position.x, c.position.y - a.position.y, c.position.z - a.position.z };
+        const Float3 face{ ab.y * ac.z - ab.z * ac.y, ab.z * ac.x - ab.x * ac.z, ab.x * ac.y - ab.y * ac.x };
+        const float facing = face.x * a.normal.x + face.y * a.normal.y + face.z * a.normal.z;
+        assert(facing > 0.0f);
     }
 
     std::cout << "Voxel AO smoke passed: targetTopVertices=" << targetTopVertices << " minAO=" << minimumTopAo << " maxAO=" << maximumTopAo

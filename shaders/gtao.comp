@@ -6,7 +6,7 @@
 #define GTAO_STORAGE_IMAGE_FORMAT r16f
 #endif
 
-// Half-resolution GTAO. Reconstructs view-space positions from Vulkan 0..1 depth.
+// Half-resolution GTAO with a contact-focused radial distribution. Reconstructs view-space positions from Vulkan 0..1 depth.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D uDepth;
 layout(GTAO_STORAGE_IMAGE_FORMAT, set = 0, binding = 1) writeonly uniform image2D uAoOut;
@@ -18,6 +18,14 @@ layout(push_constant) uniform Params {
     float radiusWorld;
     float bias;
     float intensity;
+    float minimumVisibility;
+    float nearSampleExponent;
+    float contactGain;
+    float _padding;
+    int directionCount;
+    int stepCount;
+    int _padding2;
+    int _padding3;
 } pc;
 
 const float PI = 3.14159265358979323846;
@@ -117,18 +125,21 @@ void main() {
     float projectedRadius = pc.radiusWorld * focalLengthPixels / max(-center.z, 1e-3);
     float sampleRadiusPixels = clamp(projectedRadius, 1.0, pc.sampleRadiusPixels);
 
-    const int DIRECTIONS = 8;
-    const int STEPS = 4;
+    int directionCount = clamp(pc.directionCount, 4, 16);
+    int stepCount = clamp(pc.stepCount, 3, 8);
     float rotation = hash12(uvec2(p)) * (2.0 * PI);
     float occlusion = 0.0;
 
-    for (int i = 0; i < DIRECTIONS; ++i) {
-        float angle = rotation + float(i) * (2.0 * PI / float(DIRECTIONS));
+    for (int i = 0; i < directionCount; ++i) {
+        float angle = rotation + float(i) * (2.0 * PI / float(directionCount));
         vec2 direction = vec2(cos(angle), sin(angle));
         float horizon = 0.0;
 
-        for (int s = 1; s <= STEPS; ++s) {
-            float stepRadius = sampleRadiusPixels * (float(s) / float(STEPS));
+        for (int s = 1; s <= stepCount; ++s) {
+            // Quadratic-like spacing dedicates more samples to the first few
+            // world-space decimeters, where ground-to-trunk contact occurs.
+            float stepT = float(s) / float(stepCount);
+            float stepRadius = max(sampleRadiusPixels * pow(stepT, pc.nearSampleExponent), 1.0);
             vec2 sampleUv = uv + direction * stepRadius / pc.fullResolution;
             if (any(lessThan(sampleUv, vec2(0.0))) || any(greaterThanEqual(sampleUv, vec2(1.0))))
                 continue;
@@ -143,25 +154,25 @@ void main() {
             if (distanceToSample < 1e-4 || distanceToSample > pc.radiusWorld)
                 continue;
 
-            float normalFacing = dot(n, delta / distanceToSample);
-            // Reject the back hemisphere and fade occluders smoothly at the
-            // world-space radius. The depth-derived normal keeps the estimate
-            // from treating coplanar samples as blockers.
-            float facing = max(normalFacing - pc.bias, 0.0);
-            // Weight by both radial falloff and the sample's actual elevation.
-            // This avoids treating a broad coplanar depth discontinuity as a
-            // strong blocker while retaining tight contact occlusion.
-            float radial = 1.0 - smoothstep(pc.radiusWorld * 0.25, pc.radiusWorld,
-                                            distanceToSample);
+            // Positive normal elevation means the sample rises above the
+            // receiver. The small bias rejects coplanar depth noise; the square
+            // root makes low but real trunk-side elevations contribute instead
+            // of disappearing into an almost-white AO field.
             float elevation = clamp(dot(n, delta) / max(distanceToSample, 1e-4), 0.0, 1.0);
-            horizon = max(horizon, min(facing, elevation) * radial);
+            float contactHorizon = sqrt(max(elevation - pc.bias, 0.0));
+            // A tighter inner ramp emphasizes the first meter around block
+            // contacts and fades broad distant overlap rather than creating a
+            // large dark halo under an entire tree canopy.
+            float radial = 1.0 - smoothstep(pc.radiusWorld * 0.38, pc.radiusWorld,
+                                            distanceToSample);
+            horizon = max(horizon, contactHorizon * radial);
         }
         occlusion += horizon;
     }
 
     // Keep the raw estimate within a conservative visibility range. The
     // fragment stage applies an additional strength blend before lighting.
-    const float minimumVisibility = 0.66;
-    float ao = clamp(1.0 - pc.intensity * occlusion / float(DIRECTIONS), minimumVisibility, 1.0);
+    float contactOcclusion = clamp((occlusion / float(directionCount)) * pc.contactGain, 0.0, 1.0);
+    float ao = clamp(1.0 - pc.intensity * contactOcclusion, pc.minimumVisibility, 1.0);
     imageStore(uAoOut, p, vec4(ao));
 }

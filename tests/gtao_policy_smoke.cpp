@@ -25,6 +25,10 @@ int main()
     assert(kGtaoIntensity > 0.0f && kGtaoIntensity <= 1.0f);
     assert(kGtaoMinimumRawVisibility >= 0.60f && kGtaoMinimumRawVisibility <= 1.0f);
     assert(kGtaoDepthSigma > 0.0f);
+    assert(kGtaoDirectionCount >= 8 && kGtaoDirectionCount <= 16);
+    assert(kGtaoStepCount >= 5 && kGtaoStepCount <= 8);
+    assert(kGtaoNearSampleExponent > 1.0f && kGtaoNearSampleExponent <= 2.0f);
+    assert(kGtaoContactGain >= 1.0f && kGtaoContactGain <= 1.5f);
     assert(kGtaoLightingStrength > 0.0f && kGtaoLightingStrength <= 0.25f);
     assert(kDirectShadowStrength == 1.0f);
     assert(kVoxelAmbientStrength == 1.0f);

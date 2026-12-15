@@ -16,8 +16,9 @@ int main()
     assert(kSkyIrradiance.r > kGroundIrradiance.r);
     assert(kSkyIrradiance.g > kGroundIrradiance.g);
     assert(kSkyIrradiance.b > kGroundIrradiance.b);
-    assert(kGroundIrradiance.r >= 0.5f);
-    assert(kSkyIrradiance.b >= 1.4f);
+    // Lighting V3's calibrated sky/ground balance is intentionally preserved.
+    assert(kGroundIrradiance.r == 0.52f && kGroundIrradiance.g == 0.60f && kGroundIrradiance.b == 0.70f);
+    assert(kSkyIrradiance.r == 1.10f && kSkyIrradiance.g == 1.26f && kSkyIrradiance.b == 1.48f);
     assert(kFoliageAmbientBoost > 1.0f && kFoliageAmbientBoost <= 1.5f);
     assert(kFoliageTransmissionStrength >= 0.0f && kFoliageTransmissionStrength <= 0.1f);
     assert(kHemisphereBlendPower > 0.0f && kHemisphereBlendPower <= 2.0f);
