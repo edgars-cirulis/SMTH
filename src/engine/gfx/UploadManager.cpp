@@ -243,6 +243,24 @@ void UploadManager::copyToBuffer(VkBuffer dst, VkDeviceSize dstOffset, VkDeviceS
 
     vkCmdCopyBuffer(currentCmd, cur->staging, dst, 1, &c);
 
+    // Make the transfer writes visible to later indexed mesh draws. Runtime
+    // chunk rebuilds use this path while earlier frames may still be in flight;
+    // queue submission order alone is not a memory dependency.
+    VkBufferMemoryBarrier2 barrier{ VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2 };
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT;
+    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.buffer = dst;
+    barrier.offset = dstOffset;
+    barrier.size = size;
+    VkDependencyInfo dependency{ VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+    dependency.bufferMemoryBarrierCount = 1;
+    dependency.pBufferMemoryBarriers = &barrier;
+    context->cmdPipelineBarrier2(currentCmd, dependency);
+
     markRecorded();
 }
 

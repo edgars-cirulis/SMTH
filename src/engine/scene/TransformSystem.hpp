@@ -6,6 +6,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -64,8 +65,14 @@ class TransformSystem {
    private:
     static glm::mat4 localMatrix(const TransformComponent& t)
     {
+        const float rotationLength2 =
+            t.rotation.w * t.rotation.w + t.rotation.x * t.rotation.x + t.rotation.y * t.rotation.y + t.rotation.z * t.rotation.z;
+        const float inverseRotationLength =
+            std::isfinite(rotationLength2) && rotationLength2 > 1.0e-12f ? 1.0f / std::sqrt(rotationLength2) : 0.0f;
+        const glm::quat safeRotation =
+            inverseRotationLength > 0.0f ? t.rotation * inverseRotationLength : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
         const glm::mat4 translation = glm::translate(glm::mat4(1.0f), t.position);
-        const glm::mat4 rotation = glm::mat4_cast(glm::normalize(t.rotation));
+        const glm::mat4 rotation = glm::mat4_cast(safeRotation);
         const glm::mat4 scaling = glm::scale(glm::mat4(1.0f), t.scale);
         return translation * rotation * scaling;
     }

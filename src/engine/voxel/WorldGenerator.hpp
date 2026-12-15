@@ -27,6 +27,13 @@ struct WorldGenerationStats {
 class WorldGenerator {
    public:
     static WorldGenerationStats generateOverworld(VoxelWorld& world, const BlockRegistry& blocks, const OverworldConfig& config = {});
+    // Deterministically generates one X/Z column of chunks (Y=0 and Y=1).
+    // Feature candidates are chunk-local and world-anchored so generation
+    // order does not change the result at chunk seams.
+    static WorldGenerationStats generateChunk(VoxelWorld& world,
+                                              const BlockRegistry& blocks,
+                                              const OverworldConfig& config,
+                                              Int3 chunkCoord);
 };
 
 }  // namespace Engine::Voxel

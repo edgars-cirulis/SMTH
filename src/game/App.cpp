@@ -30,11 +30,11 @@ void App::run()
     double pendingMouseDy = 0.0;
     double pendingScrollDy = 0.0;
 
-    auto t0 = std::chrono::high_resolution_clock::now();
+    auto t0 = std::chrono::steady_clock::now();
     while (!vk.shouldClose()) {
         vk.pollEvents();
 
-        auto t1 = std::chrono::high_resolution_clock::now();
+        auto t1 = std::chrono::steady_clock::now();
         float frameDt = std::chrono::duration<float>(t1 - t0).count();
         t0 = t1;
         frameDt = std::min(frameDt, 0.25f);
@@ -44,9 +44,12 @@ void App::run()
         pendingMouseDy += input.mouseDy();
         pendingScrollDy += input.scrollDy();
 
-        accumulator += frameDt;
-        int steps = static_cast<int>(accumulator / kFixedDt);
-        steps = std::min(steps, kMaxSimStepsPerFrame);
+        // Never allow a slow frame to leave an unbounded simulation backlog.
+        // Catch up by at most eight fixed ticks; excess wall time is deliberately
+        // dropped rather than causing the simulation to spiral further behind.
+        const float maxCatchUpTime = kFixedDt * static_cast<float>(kMaxSimStepsPerFrame);
+        accumulator = std::min(accumulator + frameDt, maxCatchUpTime);
+        const int steps = static_cast<int>(accumulator / kFixedDt);
 
         if (steps > 0) {
             for (int i = 0; i < steps; ++i) {

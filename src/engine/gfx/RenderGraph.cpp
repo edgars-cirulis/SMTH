@@ -565,7 +565,7 @@ void RenderGraph::end(VulkanContext& vk)
         VkImageView view = r.view;
         VkImageView sampledView = r.sampledView;
         VkDeviceMemory mem = r.memory;
-        vk.frameDeletionQueue().push([dev, img, view, sampledView, mem]() {
+        vk.deferResourceDeletion([dev, img, view, sampledView, mem]() {
             if (sampledView && sampledView != view)
                 vkDestroyImageView(dev, sampledView, nullptr);
             if (view)
@@ -582,7 +582,7 @@ void RenderGraph::end(VulkanContext& vk)
         VkDevice dev = vk.device();
         VkBuffer buf = r.buffer;
         VkDeviceMemory mem = r.memory;
-        vk.frameDeletionQueue().push([dev, buf, mem]() {
+        vk.deferResourceDeletion([dev, buf, mem]() {
             if (buf)
                 vkDestroyBuffer(dev, buf, nullptr);
             if (mem)

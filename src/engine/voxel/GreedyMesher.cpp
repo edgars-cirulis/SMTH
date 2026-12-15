@@ -87,9 +87,15 @@ void emitQuad(VoxelMeshData& mesh,
 
 VoxelMeshData GreedyMesher::build(const VoxelWorld& world, Int3 chunkCoord, const BlockRegistry& blocks)
 {
+    return build(world.snapshotChunk(chunkCoord), blocks);
+}
+
+VoxelMeshData GreedyMesher::build(const VoxelChunkSnapshot& snapshot, const BlockRegistry& blocks)
+{
     VoxelMeshData mesh;
-    if (!world.findChunk(chunkCoord))
+    if (!snapshot.hasCenterChunk)
         return mesh;
+    const Int3 chunkCoord = snapshot.coordinate;
 
     constexpr int n = ChunkSize;
     std::array<MaskCell, n * n> mask{};
@@ -111,8 +117,8 @@ VoxelMeshData GreedyMesher::build(const VoxelWorld& world, Int3 chunkCoord, cons
 
                     const int worldA[3] = { chunkCoord.x * n + a[0], chunkCoord.y * n + a[1], chunkCoord.z * n + a[2] };
                     const int worldB[3] = { chunkCoord.x * n + b[0], chunkCoord.y * n + b[1], chunkCoord.z * n + b[2] };
-                    const BlockId idA = world.getBlock(worldA[0], worldA[1], worldA[2]);
-                    const BlockId idB = world.getBlock(worldB[0], worldB[1], worldB[2]);
+                    const BlockId idA = snapshot.getBlock(worldA[0], worldA[1], worldA[2]);
+                    const BlockId idB = snapshot.getBlock(worldB[0], worldB[1], worldB[2]);
                     const auto& defA = blocks.get(idA);
                     const auto& defB = blocks.get(idB);
 

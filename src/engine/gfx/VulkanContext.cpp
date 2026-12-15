@@ -2,6 +2,9 @@
 #include <GLFW/glfw3.h>
 
 #include "VulkanContext.hpp"
+
+#include <atomic>
+#include <memory>
 #include "VulkanFeaturePolicy.hpp"
 #include "VulkanHelpers.hpp"
 #include "VulkanImageFormatPolicy.hpp"
@@ -1171,6 +1174,21 @@ void VulkanContext::cmdDrawIndexedIndirectCount(VkCommandBuffer cmd,
         return;
     }
     throw std::runtime_error("vkCmdDrawIndexedIndirectCount is unavailable; a fixed-count draw is not an equivalent fallback");
+}
+
+void VulkanContext::deferResourceDeletion(SmallFn<void()>&& fn)
+{
+    if (!fn)
+        return;
+
+    auto callback = std::make_shared<SmallFn<void()>>(std::move(fn));
+    auto remaining = std::make_shared<std::atomic<uint32_t>>(MAX_FRAMES);
+    for (uint32_t i = 0; i < MAX_FRAMES; ++i) {
+        frameDeletion[i].push([callback, remaining]() mutable {
+            if (remaining->fetch_sub(1, std::memory_order_acq_rel) == 1)
+                (*callback)();
+        });
+    }
 }
 
 VkCommandBuffer VulkanContext::beginFrame()

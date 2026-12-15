@@ -110,6 +110,13 @@ void main() {
     vec3 center = reconstructView(uv, centerDepth);
     vec3 n = reconstructNormal(fullP, centerDepth, center);
 
+    // Project the world-space AO radius into pixels. A fixed pixel radius
+    // changes its world-space footprint with camera distance and resolution,
+    // which is the main cause of the old GTAO look expanding/shrinking oddly.
+    float focalLengthPixels = abs(1.0 / pc.invProjection[1][1]) * pc.fullResolution.y * 0.5;
+    float projectedRadius = pc.radiusWorld * focalLengthPixels / max(-center.z, 1e-3);
+    float sampleRadiusPixels = clamp(projectedRadius, 1.0, pc.sampleRadiusPixels);
+
     const int DIRECTIONS = 8;
     const int STEPS = 4;
     float rotation = hash12(uvec2(p)) * (2.0 * PI);
@@ -121,7 +128,7 @@ void main() {
         float horizon = 0.0;
 
         for (int s = 1; s <= STEPS; ++s) {
-            float stepRadius = pc.sampleRadiusPixels * (float(s) / float(STEPS));
+            float stepRadius = sampleRadiusPixels * (float(s) / float(STEPS));
             vec2 sampleUv = uv + direction * stepRadius / pc.fullResolution;
             if (any(lessThan(sampleUv, vec2(0.0))) || any(greaterThanEqual(sampleUv, vec2(1.0))))
                 continue;
@@ -136,7 +143,11 @@ void main() {
             if (distanceToSample < 1e-4 || distanceToSample > pc.radiusWorld)
                 continue;
 
-            float facing = max(dot(n, delta / distanceToSample) - pc.bias, 0.0);
+            float normalFacing = dot(n, delta / distanceToSample);
+            // Reject the back hemisphere and fade occluders smoothly at the
+            // world-space radius. The depth-derived normal keeps the estimate
+            // from treating coplanar samples as blockers.
+            float facing = max(normalFacing - pc.bias, 0.0);
             float rangeWeight = 1.0 - smoothstep(pc.radiusWorld * 0.35, pc.radiusWorld,
                                                   distanceToSample);
             horizon = max(horizon, facing * rangeWeight);

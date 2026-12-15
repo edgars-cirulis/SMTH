@@ -95,6 +95,10 @@ class VulkanContext {
     void beginMainPass(VkCommandBuffer cmd);
     void endMainPass(VkCommandBuffer cmd);
     void endFrame();
+    // Retire resources only after every frame slot that could reference them has
+    // passed its fence. A single current-frame queue is insufficient when the
+    // same mesh is referenced by multiple in-flight frames.
+    void deferResourceDeletion(SmallFn<void()>&& fn);
     DeletionQueue& frameDeletionQueue() { return frameDeletion[frameIndex]; }
     DeletionQueue& deviceDeletionQueue() { return deviceDeletion; }
     void requestSwapchainRebuild();

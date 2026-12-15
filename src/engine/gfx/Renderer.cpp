@@ -3,10 +3,6 @@
 #include "VulkanHelpers.hpp"
 #include "engine/core/Log.hpp"
 #include "engine/render/Frustum.hpp"
-#include "engine/voxel/BlockRegistry.hpp"
-#include "engine/voxel/GreedyMesher.hpp"
-#include "engine/voxel/StarterWorld.hpp"
-#include "engine/voxel/VoxelWorld.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,6 +12,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -25,6 +22,12 @@ constexpr uint32_t kMaxTransforms = 4096;
 constexpr uint32_t kVoxelAtlasTileSize = 16;
 constexpr uint32_t kVoxelAtlasGrid = 4;
 constexpr uint32_t kVoxelAtlasSize = kVoxelAtlasTileSize * kVoxelAtlasGrid;
+// The current streamed world only keeps a few dozen world units around the
+// player. Spending cascades across the camera's 2,000-unit visibility range
+// destroys near-field shadow texel density, so keep the shadow distance sized
+// for the active voxel world. This can become a world/render-distance setting
+// when long-range terrain streaming is introduced.
+constexpr float kVoxelShadowDistance = 128.0f;
 
 bool isSrgbSwapchainFormat(VkFormat format)
 {
@@ -391,58 +394,31 @@ void Renderer::createVoxelWorld(VulkanContext& vk)
 {
     using namespace Engine::Voxel;
 
+    const StarterWorldStats worldStats = chunkManager.initializeStarterWorld();
+    // The starter world is created around the origin. The first update can shift
+    // the active radius toward the actual camera without losing cached chunks.
+    chunkManager.updateStreaming({ 0, 0, 0 }, 2, 0);
+    chunkManager.scheduleDirtyMeshes(512);
+    chunkManager.waitForMeshingIdle();
+    const std::vector<ChunkMeshBuildResult> initialResults = chunkManager.takeCompletedMeshResults();
+
     upload.beginFrame(vk);
-
-    const BlockRegistry blocks = BlockRegistry::makeDefault();
-    VoxelWorld world;
-    const StarterWorldStats worldStats = StarterWorldBuilder::build(world, blocks);
-
     voxelChunks.clear();
-    voxelChunks.reserve(world.chunkCount());
     voxelTriangleCount = 0;
     std::size_t uploadedVertices = 0;
     std::size_t uploadedIndices = 0;
-
-    for (const Int3 chunkCoord : world.chunkCoordinates()) {
-        VoxelMeshData chunkMesh = GreedyMesher::build(world, chunkCoord, blocks);
-        if (chunkMesh.empty())
-            continue;
-        if (chunkMesh.vertices.size() > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()) ||
-            chunkMesh.indices.size() > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()))
-            throw std::runtime_error("Voxel chunk exceeds 32-bit mesh indexing capacity");
-
-        std::vector<Vertex> vertices;
-        vertices.reserve(chunkMesh.vertices.size());
-        for (const VoxelVertex& source : chunkMesh.vertices) {
-            Vertex vertex{};
-            vertex.pos = { source.position.x, source.position.y, source.position.z };
-            vertex.nrm = { source.normal.x, source.normal.y, source.normal.z };
-            vertex.uv = { source.uv.x, source.uv.y };
-            vertex.color = { source.color.x, source.color.y, source.color.z, source.color.w };
-            vertex.textureTile = source.textureTile;
-
-            const glm::vec3 normal = glm::normalize(vertex.nrm);
-            const glm::vec3 helper = std::abs(normal.y) < 0.9f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
-            const glm::vec3 tangent = glm::normalize(glm::cross(helper, normal));
-            vertex.tangent = glm::vec4(tangent, 1.0f);
-            vertices.push_back(vertex);
+    for (const ChunkMeshBuildResult& result : initialResults) {
+        if (!result.buildSucceeded)
+            throw std::runtime_error("Initial voxel chunk meshing failed");
+        if (!result.mesh.empty()) {
+            uploadedVertices += result.mesh.vertices.size();
+            uploadedIndices += result.mesh.indices.size();
         }
-
-        auto gpuChunk = std::make_unique<GpuVoxelChunk>();
-        gpuChunk->coordinate = chunkCoord;
-        gpuChunk->triangleCount = chunkMesh.triangleCount();
-        if (!gpuChunk->mesh.create(vk, upload, vertices, chunkMesh.indices)) {
+        if (!uploadVoxelChunkMesh(vk, result)) {
             upload.endFrame(vk);
-            throw std::runtime_error("Failed to upload voxel chunk mesh at (" + std::to_string(chunkCoord.x) + ", " +
-                                     std::to_string(chunkCoord.y) + ", " + std::to_string(chunkCoord.z) + ")");
+            throw std::runtime_error("Failed to upload initial voxel chunk mesh at (" + std::to_string(result.coordinate.x) + ", " +
+                                     std::to_string(result.coordinate.y) + ", " + std::to_string(result.coordinate.z) + ")");
         }
-        gpuChunk->boundsMin = gpuChunk->mesh.boundsMin();
-        gpuChunk->boundsMax = gpuChunk->mesh.boundsMax();
-
-        uploadedVertices += vertices.size();
-        uploadedIndices += chunkMesh.indices.size();
-        voxelTriangleCount += gpuChunk->triangleCount;
-        voxelChunks.push_back(std::move(gpuChunk));
     }
 
     if (voxelChunks.empty() || uploadedIndices == 0) {
@@ -467,14 +443,128 @@ void Renderer::createVoxelWorld(VulkanContext& vk)
 
     CFGC_LOGF(
         "Voxel world ready: %zu source chunks, %zu uploaded GPU chunk meshes, %zu blocks; overworld wrote %zu blocks and %zu trees; "
-        "crypt placed %zu blocks at Y=%d; independent chunk meshes: %zu vertices, %zu triangles",
+        "crypt placed %zu blocks at Y=%d; independent chunk meshes: %zu vertices, %zu triangles; async workers=%zu",
         worldStats.chunks, voxelChunks.size(), worldStats.blocks, worldStats.overworld.blocksWritten, worldStats.overworld.treesCreated,
-        worldStats.crypt.blocksPlaced, worldStats.cryptFloorY, uploadedVertices, voxelTriangleCount);
+        worldStats.crypt.blocksPlaced, worldStats.cryptFloorY, uploadedVertices, voxelTriangleCount, chunkManager.workerCount());
+}
+
+bool Renderer::uploadVoxelChunkMesh(VulkanContext& vk, const Engine::Voxel::ChunkMeshBuildResult& result)
+{
+    using namespace Engine::Voxel;
+    if (!result.buildSucceeded || !chunkManager.isResultCurrent(result))
+        return false;
+
+    auto old = voxelChunks.find(result.coordinate);
+    if (old != voxelChunks.end() && old->second->revisionToken == result.revisionToken)
+        return chunkManager.markMeshUploaded(result);
+    if (result.mesh.empty()) {
+        if (!chunkManager.markMeshUploaded(result))
+            return false;
+        if (old != voxelChunks.end()) {
+            voxelTriangleCount -= std::min(voxelTriangleCount, old->second->triangleCount);
+            old->second->mesh.destroy(vk);
+            voxelChunks.erase(old);
+        }
+        return true;
+    }
+
+    if (result.mesh.vertices.size() > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()) ||
+        result.mesh.indices.size() > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()))
+        throw std::runtime_error("Voxel chunk exceeds 32-bit mesh indexing capacity");
+
+    std::vector<Vertex> vertices;
+    vertices.reserve(result.mesh.vertices.size());
+    for (const VoxelVertex& source : result.mesh.vertices) {
+        Vertex vertex{};
+        vertex.pos = { source.position.x, source.position.y, source.position.z };
+        vertex.nrm = { source.normal.x, source.normal.y, source.normal.z };
+        vertex.uv = { source.uv.x, source.uv.y };
+        vertex.color = { source.color.x, source.color.y, source.color.z, source.color.w };
+        vertex.textureTile = source.textureTile;
+
+        const glm::vec3 normal = glm::normalize(vertex.nrm);
+        const glm::vec3 helper = std::abs(normal.y) < 0.9f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
+        const glm::vec3 tangent = glm::normalize(glm::cross(helper, normal));
+        vertex.tangent = glm::vec4(tangent, 1.0f);
+        vertices.push_back(vertex);
+    }
+
+    auto replacement = std::make_unique<GpuVoxelChunk>();
+    replacement->coordinate = result.coordinate;
+    replacement->triangleCount = result.mesh.triangleCount();
+    replacement->revisionToken = result.revisionToken;
+    if (!replacement->mesh.create(vk, upload, vertices, result.mesh.indices))
+        return false;
+    replacement->boundsMin = replacement->mesh.boundsMin();
+    replacement->boundsMax = replacement->mesh.boundsMax();
+
+    // The world may have changed while the worker was meshing. Do not publish a
+    // stale upload; retire it safely and let the current dirty revision rebuild.
+    if (!chunkManager.markMeshUploaded(result)) {
+        replacement->mesh.destroy(vk);
+        return false;
+    }
+
+    if (old != voxelChunks.end()) {
+        voxelTriangleCount -= std::min(voxelTriangleCount, old->second->triangleCount);
+        old->second->mesh.destroy(vk);
+        old->second = std::move(replacement);
+    } else {
+        voxelChunks.emplace(result.coordinate, std::move(replacement));
+    }
+    voxelTriangleCount += result.mesh.triangleCount();
+    return true;
+}
+
+void Renderer::updateVoxelChunks(VulkanContext& vk, const glm::vec3& cameraPosition)
+{
+    using namespace Engine::Voxel;
+    const Int3 center{ floorDiv(static_cast<int>(std::floor(cameraPosition.x)), ChunkSize), 0,
+                       floorDiv(static_cast<int>(std::floor(cameraPosition.z)), ChunkSize) };
+    chunkManager.updateStreaming(center, 2, 8);
+
+    std::vector<ChunkMeshBuildResult> results = chunkManager.takeCompletedMeshResults();
+    bool uploadStarted = false;
+    for (const ChunkMeshBuildResult& result : results) {
+        if (!result.buildSucceeded || !chunkManager.isResultCurrent(result))
+            continue;
+        if (!result.mesh.empty() && !uploadStarted) {
+            upload.beginFrame(vk);
+            uploadStarted = true;
+        }
+        if (!uploadVoxelChunkMesh(vk, result))
+            CFGC_LOGF("Voxel chunk mesh update deferred at (%d, %d, %d); source revision changed or upload failed", result.coordinate.x,
+                      result.coordinate.y, result.coordinate.z);
+    }
+    if (uploadStarted)
+        upload.endFrame(vk);
+
+    // Remove GPU buffers for chunks evicted from the active world. Mesh::destroy
+    // defers VkBuffer/VkDeviceMemory destruction until the current frame fence is
+    // complete, so prior command buffers cannot observe freed resources.
+    const std::vector<Int3> loaded = chunkManager.loadedChunkCoordinates();
+    std::unordered_set<Int3, Int3Hash> active;
+    active.reserve(loaded.size());
+    for (const Int3 coord : loaded)
+        active.insert(coord);
+    for (auto it = voxelChunks.begin(); it != voxelChunks.end();) {
+        if (active.find(it->first) != active.end()) {
+            ++it;
+            continue;
+        }
+        voxelTriangleCount -= std::min(voxelTriangleCount, it->second->triangleCount);
+        it->second->mesh.destroy(vk);
+        it = voxelChunks.erase(it);
+    }
+
+    chunkManager.scheduleDirtyMeshes(8);
 }
 
 void Renderer::destroyVoxelWorld(VulkanContext& vk)
 {
-    for (auto& chunk : voxelChunks) {
+    chunkManager.shutdown();
+    for (auto& [coord, chunk] : voxelChunks) {
+        (void)coord;
         if (chunk)
             chunk->mesh.destroy(vk);
     }
@@ -495,12 +585,13 @@ void Renderer::destroyVoxelWorld(VulkanContext& vk)
 void Renderer::makeCascadeViewProjections(const RenderScene& scene, glm::mat4 outMatrices[4], glm::vec4& outSplits) const
 {
     // Practical Split Scheme (PSSM): blend logarithmic and uniform partitions.
-    // The camera projection currently uses these same near/far defaults.
+    // Camera visibility remains long-range, but shadow cascades are fitted to
+    // the active streamed voxel area rather than the 2,000-unit camera far plane.
     constexpr float kSplitLambda = 0.65f;
-    constexpr float kDepthPadding = 80.0f;
+    constexpr float kDepthPadding = 32.0f;
     constexpr float kMinShadowRadius = 8.0f;
     const float cameraNear = std::max(scene.camera.nearPlane, 0.01f);
-    const float cameraFar = std::max(scene.camera.farPlane, cameraNear + 1.0f);
+    const float cameraFar = std::max(cameraNear + 1.0f, std::min(scene.camera.farPlane, kVoxelShadowDistance));
     const glm::vec3 lightDirection =
         glm::normalize((glm::length(scene.sun.direction) > 1.0e-4f) ? scene.sun.direction : glm::vec3(-0.4f, -1.0f, -0.3f));
 
@@ -1106,6 +1197,10 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
 
     const uint32_t fi = vk.currentFrameIndex();
 
+    // Streaming, CPU mesh jobs and GPU buffer replacements are synchronized on
+    // the render thread; workers never call Vulkan.
+    updateVoxelChunks(vk, scene.camera.position);
+
     VkExtent2D ext = vk.swapchainExtent();
     float aspect = (ext.height > 0) ? ((float)ext.width / (float)ext.height) : 1.0f;
 
@@ -1125,8 +1220,8 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
 
     const FrustumPlanes cameraFrustum = makeFrustumPlanes(scene.camera.proj * scene.camera.view);
     auto drawVisibleVoxelChunks = [&](VkCommandBuffer drawCmd, const FrustumPlanes& frustum) {
-        for (const auto& chunkPtr : voxelChunks) {
-            if (!chunkPtr || chunkPtr->mesh.indexCount() == 0)
+        for (const auto& [coord, chunkPtr] : voxelChunks) {
+            if (!chunkPtr || chunkPtr->mesh.indexCount() == 0 || !chunkManager.isChunkRenderable(coord))
                 continue;
             const GpuVoxelChunk& chunk = *chunkPtr;
             if (!frustumIntersectsAABB(frustum, chunk.boundsMin, chunk.boundsMax))
@@ -1358,7 +1453,11 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
             }
 
             VkImageMemoryBarrier2 toSample{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
-            toSample.srcStageMask = VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            // Depth writes can execute in either early or late fragment tests.
+            // Source both stages before exposing the shadow layers to fragment
+            // shader sampling; sourcing only LATE_FRAGMENT_TESTS can miss early-Z
+            // writes on implementations that perform them before the fragment shader.
+            toSample.srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
             toSample.srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
             toSample.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
             toSample.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
@@ -1397,10 +1496,10 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
         gtaoPc.invProjection = invProjection;
         gtaoPc.fullResolution = glm::vec2(float(ext.width), float(ext.height));
         gtaoPc.aoResolution = glm::vec2(float(gtaoHalfExtent.width), float(gtaoHalfExtent.height));
-        gtaoPc.sampleRadiusPixels = 16.0f;
-        gtaoPc.radiusWorld = 1.5f;
+        gtaoPc.sampleRadiusPixels = 48.0f;  // Maximum projected radius; actual radius scales with view depth.
+        gtaoPc.radiusWorld = 1.5f;          // Approximately one-and-a-half voxel units.
         gtaoPc.bias = 0.045f;
-        gtaoPc.intensity = 1.25f;
+        gtaoPc.intensity = 0.95f;
 
         graph.addPass(
             "gtao-horizon-half-resolution", RenderGraph::PassType::Compute,

@@ -140,72 +140,211 @@ WorldGenerationStats WorldGenerator::generateOverworld(VoxelWorld& world, const 
     }
 
     if (config.generateTrees) {
-        // Jittered 4-block candidate grid creates natural spacing without the
-        // previous sparse, perfectly aligned 5-block tree lattice.
-        for (int gz = firstZ + 4; gz < lastZ - 4; gz += 4) {
-            for (int gx = firstX + 4; gx < lastX - 4; gx += 4) {
-                const std::uint32_t jitter = hash2D(config.seed ^ 0xa511e9b3u, gx, gz);
-                const int x = gx + int(jitter % 3u) - 1;
-                const int z = gz + int((jitter >> 8) % 3u) - 1;
-                const TerrainSample sample = sampleTerrain(config, x, z);
+        // Use the same chunk-local, world-anchored candidate grid as
+        // generateChunk(). The old map-wide grid included/excluded candidates
+        // at different chunk edges, so a streamed chunk could have different
+        // trees from the exact same chunk in a pre-generated region.
+        for (int cz = config.minChunkZ; cz <= config.maxChunkZ; ++cz) {
+            for (int cx = config.minChunkX; cx <= config.maxChunkX; ++cx) {
+                const int chunkFirstX = cx * ChunkSize;
+                const int chunkLastX = chunkFirstX + ChunkSize;
+                const int chunkFirstZ = cz * ChunkSize;
+                const int chunkLastZ = chunkFirstZ + ChunkSize;
+                for (int gz = chunkFirstZ + 4; gz < chunkLastZ; gz += 4) {
+                    for (int gx = chunkFirstX + 4; gx < chunkLastX; gx += 4) {
+                        const std::uint32_t jitter = hash2D(config.seed ^ 0xa511e9b3u, gx, gz);
+                        const int x = gx + int(jitter % 3u) - 1;
+                        const int z = gz + int((jitter >> 8) % 3u) - 1;
+                        const TerrainSample sample = sampleTerrain(config, x, z);
 
-                int chance = 9;
-                if (sample.temperature > 0.63f)
-                    chance = 24;
-                else if (sample.biome == Biome::Forest)
-                    chance = 42;
-                else if (sample.biome == Biome::Meadow)
-                    chance = 15;
-                else if (sample.biome == Biome::Dryland)
-                    chance = 3;
-                else if (sample.biome == Biome::Snowfield)
-                    chance = 9;
-                else
-                    chance = 0;
-                if (int((jitter >> 16) % 100u) >= chance)
-                    continue;
+                        int chance = 9;
+                        if (sample.temperature > 0.63f)
+                            chance = 24;
+                        else if (sample.biome == Biome::Forest)
+                            chance = 42;
+                        else if (sample.biome == Biome::Meadow)
+                            chance = 15;
+                        else if (sample.biome == Biome::Dryland)
+                            chance = 3;
+                        else if (sample.biome == Biome::Snowfield)
+                            chance = 9;
+                        else
+                            chance = 0;
+                        if (int((jitter >> 16) % 100u) >= chance)
+                            continue;
 
-                const int ground = sample.height;
-                const int trunkHeight = 4 + int((jitter >> 24) % 3u);
-                for (int y = 1; y <= trunkHeight; ++y)
-                    if (world.setBlock(x, ground + y, z, blocks.find("wood")))
-                        ++stats.blocksWritten;
+                        const int ground = sample.height;
+                        const int trunkHeight = 4 + int((jitter >> 24) % 3u);
+                        for (int y = 1; y <= trunkHeight; ++y) {
+                            if (world.setBlock(x, ground + y, z, blocks.find("wood")))
+                                ++stats.blocksWritten;
+                        }
 
-                const bool conifer = sample.temperature < 0.49f;
-                const bool autumn = !conifer && sample.temperature > 0.63f;
-                const BlockId leaf = conifer ? blocks.find("pine_leaves") : (autumn ? blocks.find("autumn_leaves") : blocks.find("leaves"));
-                const int crownY = ground + trunkHeight;
+                        const bool conifer = sample.temperature < 0.49f;
+                        const bool autumn = !conifer && sample.temperature > 0.63f;
+                        const BlockId leaf =
+                            conifer ? blocks.find("pine_leaves") : (autumn ? blocks.find("autumn_leaves") : blocks.find("leaves"));
+                        const int crownY = ground + trunkHeight;
 
-                if (conifer) {
-                    for (int layer = 0; layer < 5; ++layer) {
-                        const int y = crownY - 2 + layer;
-                        const int radius = std::max(0, 2 - layer / 2);
-                        for (int oz = -radius; oz <= radius; ++oz) {
-                            for (int ox = -radius; ox <= radius; ++ox) {
-                                if (std::abs(ox) + std::abs(oz) > radius + 1)
-                                    continue;
-                                const int wx = x + ox, wy = y, wz = z + oz;
-                                if (world.getBlock(wx, wy, wz) == Air && world.setBlock(wx, wy, wz, leaf))
-                                    ++stats.blocksWritten;
+                        if (conifer) {
+                            for (int layer = 0; layer < 5; ++layer) {
+                                const int y = crownY - 2 + layer;
+                                const int radius = std::max(0, 2 - layer / 2);
+                                for (int oz = -radius; oz <= radius; ++oz) {
+                                    for (int ox = -radius; ox <= radius; ++ox) {
+                                        if (std::abs(ox) + std::abs(oz) > radius + 1)
+                                            continue;
+                                        const int wx = x + ox;
+                                        const int wy = y;
+                                        const int wz = z + oz;
+                                        if (world.getBlock(wx, wy, wz) == Air && world.setBlock(wx, wy, wz, leaf))
+                                            ++stats.blocksWritten;
+                                    }
+                                }
+                            }
+                        } else {
+                            for (int oy = -1; oy <= 2; ++oy) {
+                                const int radius = oy == 2 ? 1 : 2;
+                                for (int oz = -radius; oz <= radius; ++oz) {
+                                    for (int ox = -radius; ox <= radius; ++ox) {
+                                        if (std::abs(ox) + std::abs(oz) > radius + 1)
+                                            continue;
+                                        const int wx = x + ox;
+                                        const int wy = crownY + oy;
+                                        const int wz = z + oz;
+                                        if (world.getBlock(wx, wy, wz) == Air && world.setBlock(wx, wy, wz, leaf))
+                                            ++stats.blocksWritten;
+                                    }
+                                }
                             }
                         }
+                        ++stats.treesCreated;
                     }
-                } else {
-                    for (int oy = -1; oy <= 2; ++oy) {
-                        const int radius = oy == 2 ? 1 : 2;
-                        for (int oz = -radius; oz <= radius; ++oz) {
-                            for (int ox = -radius; ox <= radius; ++ox) {
-                                if (std::abs(ox) + std::abs(oz) > radius + 1)
-                                    continue;
-                                const int wx = x + ox, wy = crownY + oy, wz = z + oz;
-                                if (world.getBlock(wx, wy, wz) == Air && world.setBlock(wx, wy, wz, leaf))
-                                    ++stats.blocksWritten;
-                            }
+                }
+            }
+        }
+    }
+    return stats;
+}
+
+WorldGenerationStats WorldGenerator::generateChunk(VoxelWorld& world,
+                                                   const BlockRegistry& blocks,
+                                                   const OverworldConfig& config,
+                                                   Int3 chunkCoord)
+{
+    WorldGenerationStats stats{};
+    if (chunkCoord.y != 0)
+        return stats;
+
+    const int firstX = chunkCoord.x * ChunkSize;
+    const int lastX = firstX + ChunkSize;
+    const int firstZ = chunkCoord.z * ChunkSize;
+    const int lastZ = firstZ + ChunkSize;
+    if (!world.findChunk({ chunkCoord.x, 0, chunkCoord.z })) {
+        world.ensureChunk({ chunkCoord.x, 0, chunkCoord.z });
+        ++stats.chunksCreated;
+    }
+    if (!world.findChunk({ chunkCoord.x, 1, chunkCoord.z })) {
+        world.ensureChunk({ chunkCoord.x, 1, chunkCoord.z });
+        ++stats.chunksCreated;
+    }
+
+    for (int z = firstZ; z < lastZ; ++z) {
+        for (int x = firstX; x < lastX; ++x) {
+            const TerrainSample sample = sampleTerrain(config, x, z);
+            const int height = std::min(ChunkSize * 2 - 7, sample.height);
+            BlockId surface = blocks.find("grass");
+            BlockId subsurface = blocks.find("dirt");
+            if (sample.biome == Biome::Shore) {
+                surface = blocks.find("sand");
+                subsurface = blocks.find("sand");
+            } else if (sample.biome == Biome::Dryland) {
+                surface = blocks.find("sand");
+                subsurface = blocks.find("clay");
+            } else if (sample.biome == Biome::Snowfield) {
+                surface = blocks.find("snow");
+                subsurface = blocks.find("stone");
+            } else if (sample.biome == Biome::Forest && sample.moisture > 0.78f) {
+                surface = blocks.find("moss");
+            }
+            for (int y = 0; y <= height; ++y) {
+                BlockId id = blocks.find("stone");
+                if (y == height)
+                    id = surface;
+                else if (y >= height - 3)
+                    id = subsurface;
+                if (world.setBlock(x, y, z, id))
+                    ++stats.blocksWritten;
+            }
+        }
+    }
+
+    if (!config.generateTrees)
+        return stats;
+
+    // Keep the candidate lattice anchored in world coordinates so a chunk
+    // generated now has identical trees to the same chunk in a full-world build.
+    const int firstGridX = firstX + 4;
+    const int firstGridZ = firstZ + 4;
+    for (int gz = firstGridZ; gz < lastZ; gz += 4) {
+        for (int gx = firstGridX; gx < lastX; gx += 4) {
+            const std::uint32_t jitter = hash2D(config.seed ^ 0xa511e9b3u, gx, gz);
+            const int x = gx + int(jitter % 3u) - 1;
+            const int z = gz + int((jitter >> 8) % 3u) - 1;
+            const TerrainSample sample = sampleTerrain(config, x, z);
+            int chance = 9;
+            if (sample.temperature > 0.63f)
+                chance = 24;
+            else if (sample.biome == Biome::Forest)
+                chance = 42;
+            else if (sample.biome == Biome::Meadow)
+                chance = 15;
+            else if (sample.biome == Biome::Dryland)
+                chance = 3;
+            else if (sample.biome == Biome::Snowfield)
+                chance = 9;
+            else
+                chance = 0;
+            if (int((jitter >> 16) % 100u) >= chance)
+                continue;
+
+            const int ground = sample.height;
+            const int trunkHeight = 4 + int((jitter >> 24) % 3u);
+            for (int y = 1; y <= trunkHeight; ++y) {
+                if (world.setBlock(x, ground + y, z, blocks.find("wood")))
+                    ++stats.blocksWritten;
+            }
+            const bool conifer = sample.temperature < 0.49f;
+            const bool autumn = !conifer && sample.temperature > 0.63f;
+            const BlockId leaf = conifer ? blocks.find("pine_leaves") : (autumn ? blocks.find("autumn_leaves") : blocks.find("leaves"));
+            const int crownY = ground + trunkHeight;
+            if (conifer) {
+                for (int layer = 0; layer < 5; ++layer) {
+                    const int y = crownY - 2 + layer;
+                    const int radius = std::max(0, 2 - layer / 2);
+                    for (int oz = -radius; oz <= radius; ++oz) {
+                        for (int ox = -radius; ox <= radius; ++ox) {
+                            if (std::abs(ox) + std::abs(oz) > radius + 1)
+                                continue;
+                            if (world.getBlock(x + ox, y, z + oz) == Air && world.setBlock(x + ox, y, z + oz, leaf))
+                                ++stats.blocksWritten;
                         }
                     }
                 }
-                ++stats.treesCreated;
+            } else {
+                for (int oy = -1; oy <= 2; ++oy) {
+                    const int radius = oy == 2 ? 1 : 2;
+                    for (int oz = -radius; oz <= radius; ++oz) {
+                        for (int ox = -radius; ox <= radius; ++ox) {
+                            if (std::abs(ox) + std::abs(oz) > radius + 1)
+                                continue;
+                            if (world.getBlock(x + ox, crownY + oy, z + oz) == Air && world.setBlock(x + ox, crownY + oy, z + oz, leaf))
+                                ++stats.blocksWritten;
+                        }
+                    }
+                }
             }
+            ++stats.treesCreated;
         }
     }
     return stats;

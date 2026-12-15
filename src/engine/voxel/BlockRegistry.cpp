@@ -22,14 +22,17 @@ bool BlockRegistry::registerBlock(BlockDefinition definition, std::string* error
             *error = "Block name cannot be empty";
         return false;
     }
+    if (definition.name == "air") {
+        if (error)
+            *error = "Block name 'air' is reserved for ID zero";
+        return false;
+    }
     if (definition.id > 4095) {
         if (error)
             *error = "Block ID exceeds the supported 12-bit range";
         return false;
     }
-    if (definitions.size() <= definition.id)
-        definitions.resize(static_cast<std::size_t>(definition.id) + 1);
-    if (!definitions[definition.id].name.empty() && definitions[definition.id].id != Air) {
+    if (definition.id < definitions.size() && !definitions[definition.id].name.empty() && definitions[definition.id].id != Air) {
         if (error)
             *error = "Block ID is already registered";
         return false;
@@ -41,6 +44,9 @@ bool BlockRegistry::registerBlock(BlockDefinition definition, std::string* error
             *error = "Block name is already registered";
         return false;
     }
+
+    if (definitions.size() <= definition.id)
+        definitions.resize(static_cast<std::size_t>(definition.id) + 1);
     definitions[definition.id] = std::move(definition);
     return true;
 }

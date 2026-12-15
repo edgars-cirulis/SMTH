@@ -1,3 +1,9 @@
+// These smoke tests use assert for both checks and setup; keep assertions
+// active even when the project is configured as Release/RelWithDebInfo.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
 #include "engine/voxel/BlockRegistry.hpp"
 #include "engine/voxel/GreedyMesher.hpp"
 #include "engine/voxel/StarterWorld.hpp"

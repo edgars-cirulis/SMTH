@@ -11,10 +11,12 @@
 #include "UploadManager.hpp"
 
 #include "../render/ShaderLayouts.hpp"
+#include "../voxel/ChunkManager.hpp"
 #include "../voxel/VoxelTypes.hpp"
 
 #include <glm/glm.hpp>
 #include <memory>
+#include <unordered_map>
 
 class Renderer {
    public:
@@ -22,6 +24,14 @@ class Renderer {
     void shutdown(VulkanContext& vk);
 
     void drawFrame(VulkanContext& vk, const RenderScene& scene);
+
+    // Gameplay-facing voxel edit API. Edits mark the owning chunk and any
+    // boundary neighbours dirty; updated meshes are built asynchronously.
+    bool setVoxelBlock(int worldX, int worldY, int worldZ, Engine::Voxel::BlockId block)
+    {
+        return chunkManager.setBlock(worldX, worldY, worldZ, block);
+    }
+    Engine::Voxel::BlockId getVoxelBlock(int worldX, int worldY, int worldZ) const { return chunkManager.getBlock(worldX, worldY, worldZ); }
 
     struct Texture {
         VkImage image{};
@@ -39,7 +49,7 @@ class Renderer {
             const VkDeviceMemory oldMem = mem;
 
             if (oldSampler || oldView || oldImage || oldMem) {
-                vk.frameDeletionQueue().push([dev, oldSampler, oldView, oldImage, oldMem]() {
+                vk.deferResourceDeletion([dev, oldSampler, oldView, oldImage, oldMem]() {
                     if (oldSampler)
                         vkDestroySampler(dev, oldSampler, nullptr);
                     if (oldView)
@@ -64,6 +74,8 @@ class Renderer {
     void destroyPipelines(VulkanContext& vk);
 
     void createVoxelWorld(VulkanContext& vk);
+    bool uploadVoxelChunkMesh(VulkanContext& vk, const Engine::Voxel::ChunkMeshBuildResult& result);
+    void updateVoxelChunks(VulkanContext& vk, const glm::vec3& cameraPosition);
     void createShadowResources(VulkanContext& vk);
     void destroyShadowResources(VulkanContext& vk);
     void makeCascadeViewProjections(const RenderScene& scene, glm::mat4 outMatrices[4], glm::vec4& outSplits) const;
@@ -117,8 +129,10 @@ class Renderer {
         glm::vec3 boundsMin{ 0.0f };
         glm::vec3 boundsMax{ 0.0f };
         std::size_t triangleCount = 0;
+        std::uint64_t revisionToken = 0;
     };
-    std::vector<std::unique_ptr<GpuVoxelChunk>> voxelChunks;
+    Engine::Voxel::ChunkManager chunkManager;
+    std::unordered_map<Engine::Voxel::Int3, std::unique_ptr<GpuVoxelChunk>, Engine::Voxel::Int3Hash> voxelChunks;
     std::size_t voxelTriangleCount = 0;
 
     struct GpuMaterial {

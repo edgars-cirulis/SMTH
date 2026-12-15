@@ -18,7 +18,23 @@ if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
   set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS Debug Release RelWithDebInfo MinSizeRel)
 endif()
 
-find_package(Vulkan REQUIRED)
+option(CSOS_BUILD_GAME "Build the Vulkan client and compile its shaders" ON)
+find_package(Threads REQUIRED)
+
+if (CSOS_BUILD_GAME)
+  # This source archive does not include dependency checkouts or .gitmodules,
+  # so give reproducible manual setup instructions rather than suggesting a
+  # submodule command that cannot work from the extracted archive.
+  if (NOT EXISTS "${CMAKE_SOURCE_DIR}/external/glfw/CMakeLists.txt")
+    message(FATAL_ERROR
+      "external/glfw is missing. Clone GLFW with: git clone https://github.com/glfw/glfw.git external/glfw")
+  endif()
+  if (NOT EXISTS "${CMAKE_SOURCE_DIR}/external/glm/glm/glm.hpp")
+    message(FATAL_ERROR
+      "external/glm is missing. Clone GLM with: git clone https://github.com/g-truc/glm.git external/glm")
+  endif()
+
+  find_package(Vulkan REQUIRED)
 
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -103,6 +119,7 @@ add_library(engine STATIC
   src/engine/voxel/WorldGenerator.cpp
   src/engine/voxel/DungeonBuilder.cpp
   src/engine/voxel/StarterWorld.cpp
+  src/engine/voxel/ChunkManager.cpp
   src/engine/platform/Input.cpp
 )
 
@@ -115,7 +132,7 @@ add_executable(CSOS
 add_dependencies(CSOS Shaders)
 
 target_include_directories(engine PUBLIC src)
-target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw glm_header)
+target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw glm_header Threads::Threads)
 target_link_libraries(CSOS PRIVATE engine)
 target_compile_definitions(engine PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_definitions(engine PUBLIC GLM_ENABLE_EXPERIMENTAL)
@@ -160,7 +177,7 @@ if (MSVC)
 endif()
 
 option(LTO "Enable LTO in Release/RelWithDebInfo" ON)
-if (LTO AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+if (CSOS_BUILD_GAME AND LTO AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   target_compile_options(engine PRIVATE
     "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-flto>"
   )
@@ -170,7 +187,7 @@ if (LTO AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 option(ASAN "Enable AddressSanitizer in Debug (clang-cl)" OFF)
-if (ASAN AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+if (CSOS_BUILD_GAME AND ASAN AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   target_compile_options(engine PRIVATE "$<$<CONFIG:Debug>:-fsanitize=address>")
   target_link_options(engine PRIVATE "$<$<CONFIG:Debug>:-fsanitize=address>")
 endif()
@@ -181,8 +198,11 @@ add_custom_command(TARGET CSOS POST_BUILD
           ${SHADER_OUT}
           $<TARGET_FILE_DIR:CSOS>/shaders
 )
+
+endif() # CSOS_BUILD_GAME
+
 include(CTest)
-if (BUILD_TESTING)
+if (BUILD_TESTING AND CSOS_BUILD_GAME)
   add_executable(camera_frustum_smoke
     tests/camera_frustum_smoke.cpp
     src/game/Camera.cpp
@@ -194,7 +214,7 @@ if (BUILD_TESTING)
   add_test(NAME camera_frustum_smoke COMMAND camera_frustum_smoke)
 endif()
 
-if (BUILD_TESTING)
+if (BUILD_TESTING AND CSOS_BUILD_GAME)
   add_executable(scene_ecs_smoke tests/scene_ecs_smoke.cpp)
   target_link_libraries(scene_ecs_smoke PRIVATE glm_header)
   target_include_directories(scene_ecs_smoke PRIVATE src)
@@ -202,6 +222,14 @@ if (BUILD_TESTING)
   add_test(NAME scene_ecs_smoke COMMAND scene_ecs_smoke)
 endif()
 
+
+
+if (BUILD_TESTING)
+  add_executable(small_fn_smoke tests/small_fn_smoke.cpp)
+  target_include_directories(small_fn_smoke PRIVATE src)
+  target_compile_features(small_fn_smoke PRIVATE cxx_std_23)
+  add_test(NAME small_fn_smoke COMMAND small_fn_smoke)
+endif()
 
 # CPU-only regression test for promoted Vulkan core-feature / extension selection.
 if (BUILD_TESTING)
@@ -211,8 +239,8 @@ if (BUILD_TESTING)
   add_test(NAME vulkan_feature_policy_smoke COMMAND vulkan_feature_policy_smoke)
 endif()
 
-# CPU-only GTAO image-format fallback policy test.
-if (BUILD_TESTING)
+# GTAO image-format fallback policy test (requires Vulkan headers).
+if (BUILD_TESTING AND CSOS_BUILD_GAME)
   add_executable(gtao_format_policy_smoke tests/gtao_format_policy_smoke.cpp)
   target_include_directories(gtao_format_policy_smoke PRIVATE src)
   target_link_libraries(gtao_format_policy_smoke PRIVATE Vulkan::Vulkan)
@@ -220,8 +248,8 @@ if (BUILD_TESTING)
   add_test(NAME gtao_format_policy_smoke COMMAND gtao_format_policy_smoke)
 endif()
 
-# CPU-only RenderGraph image-use mapping smoke test.
-if (BUILD_TESTING)
+# RenderGraph image-use mapping smoke test (requires the Vulkan engine).
+if (BUILD_TESTING AND CSOS_BUILD_GAME)
   add_executable(render_graph_image_use_smoke tests/render_graph_image_use_smoke.cpp)
   target_link_libraries(render_graph_image_use_smoke PRIVATE engine)
   target_compile_features(render_graph_image_use_smoke PRIVATE cxx_std_23)
@@ -260,4 +288,23 @@ if (BUILD_TESTING)
   target_include_directories(voxel_chunk_mesh_smoke PRIVATE src)
   target_compile_features(voxel_chunk_mesh_smoke PRIVATE cxx_std_23)
   add_test(NAME voxel_chunk_mesh_smoke COMMAND voxel_chunk_mesh_smoke)
+endif()
+
+# Asynchronous ChunkManager regression: invalidation, stale job rejection,
+# mesh completion, streaming unload/cache/restore, and block persistence.
+if (BUILD_TESTING)
+  add_executable(chunk_manager_smoke
+    tests/chunk_manager_smoke.cpp
+    src/engine/voxel/BlockRegistry.cpp
+    src/engine/voxel/VoxelWorld.cpp
+    src/engine/voxel/GreedyMesher.cpp
+    src/engine/voxel/WorldGenerator.cpp
+    src/engine/voxel/DungeonBuilder.cpp
+    src/engine/voxel/StarterWorld.cpp
+    src/engine/voxel/ChunkManager.cpp
+  )
+  target_include_directories(chunk_manager_smoke PRIVATE src)
+  target_compile_features(chunk_manager_smoke PRIVATE cxx_std_23)
+  target_link_libraries(chunk_manager_smoke PRIVATE Threads::Threads)
+  add_test(NAME chunk_manager_smoke COMMAND chunk_manager_smoke)
 endif()

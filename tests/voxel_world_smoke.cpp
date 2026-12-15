@@ -1,3 +1,9 @@
+// These smoke tests use assert for both checks and setup; keep assertions
+// active even when the project is configured as Release/RelWithDebInfo.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
 #include "engine/voxel/BlockRegistry.hpp"
 #include "engine/voxel/DungeonBuilder.hpp"
 #include "engine/voxel/GreedyMesher.hpp"
@@ -16,6 +22,11 @@ int main()
     assert(blocks.find("grass") == BlockRegistry::Grass);
     assert(blocks.find("stone") == BlockRegistry::Stone);
     assert(blocks.get(Air).occludesFaces == false);
+    BlockRegistry registrationTest;
+    BlockDefinition reservedAirName{};
+    reservedAirName.id = 1;
+    reservedAirName.name = "air";
+    assert(!registrationTest.registerBlock(reservedAirName));
 
     // Negative world coordinates map to the expected chunk and local voxel.
     assert(floorDiv(-1, ChunkSize) == -1);
@@ -107,6 +118,21 @@ int main()
     }
     const VoxelMeshData terrainChunk = GreedyMesher::build(generatedA, { -1, 0, -1 }, blocks);
     assert(!terrainChunk.empty());
+
+    // Streaming chunks in a different order must produce the exact same
+    // terrain and tree placements as the finite region generator.
+    VoxelWorld streamedTrees;
+    const Int3 generationOrder[] = { { 0, 0, 0 }, { -1, 0, 0 }, { 0, 0, -1 }, { -1, 0, -1 } };
+    std::size_t streamedTreeCount = 0;
+    for (const Int3 coordinate : generationOrder)
+        streamedTreeCount += WorldGenerator::generateChunk(streamedTrees, blocks, config, coordinate).treesCreated;
+    assert(streamedTreeCount == statsA.treesCreated);
+    for (int z = -16; z < 16; ++z) {
+        for (int x = -16; x < 16; ++x) {
+            for (int y = 0; y < 32; ++y)
+                assert(generatedA.getBlock(x, y, z) == streamedTrees.getBlock(x, y, z));
+        }
+    }
 
     const auto blueprint = DungeonBuilder::makeCryptBlueprint();
     const auto dungeon = DungeonBuilder::build(generatedA, blueprint, { 40, 24, 40 });

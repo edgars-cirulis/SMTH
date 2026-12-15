@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -29,13 +30,19 @@ class SmallFn<R(Args...), InlineBytes> {
 
     ~SmallFn() { reset(); }
 
-    template <typename F>
+    template <typename F, std::enable_if_t<std::is_invocable_r_v<R, std::decay_t<F>&, Args...>, int> = 0>
     SmallFn(F&& f)
     {
         emplace<std::decay_t<F>>(std::forward<F>(f));
     }
 
-    template <typename F>
+    SmallFn& operator=(std::nullptr_t) noexcept
+    {
+        reset();
+        return *this;
+    }
+
+    template <typename F, std::enable_if_t<std::is_invocable_r_v<R, std::decay_t<F>&, Args...>, int> = 0>
     SmallFn& operator=(F&& f)
     {
         reset();
@@ -45,7 +52,12 @@ class SmallFn<R(Args...), InlineBytes> {
 
     explicit operator bool() const { return invoke_ != nullptr; }
 
-    R operator()(Args... args) const { return invoke_(storagePtr(), std::forward<Args>(args)...); }
+    R operator()(Args... args) const
+    {
+        if (!invoke_)
+            throw std::bad_function_call();
+        return invoke_(storagePtr(), std::forward<Args>(args)...);
+    }
 
     void reset()
     {
@@ -74,13 +86,16 @@ class SmallFn<R(Args...), InlineBytes> {
     {
         using T = std::decay_t<F>;
         static_assert(sizeof(T) <= InlineBytes, "Callable too large for SmallFn inline storage");
-        static_assert(std::is_move_constructible_v<T>, "Callable must be move constructible");
+        static_assert(alignof(T) <= alignof(std::max_align_t), "Callable alignment exceeds SmallFn inline storage alignment");
+        static_assert(std::is_nothrow_move_constructible_v<T>,
+                      "Callable must be nothrow move constructible because SmallFn moves are noexcept");
+        static_assert(std::is_nothrow_destructible_v<T>, "Callable destructor must be noexcept");
 
         new (storage_) T(std::forward<F>(f));
 
         invoke_ = [](void* p, Args&&... a) -> R { return (*reinterpret_cast<T*>(p))(std::forward<Args>(a)...); };
         destroy_ = [](void* p) { reinterpret_cast<T*>(p)->~T(); };
-        move_ = [](void* dst, void* src) {
+        move_ = [](void* dst, void* src) noexcept {
             new (dst) T(std::move(*reinterpret_cast<T*>(src)));
             reinterpret_cast<T*>(src)->~T();
         };

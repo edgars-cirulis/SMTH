@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <tuple>
+#include <type_traits>
 #include <typeindex>
 #include <unordered_map>
 #include <utility>
@@ -24,6 +26,11 @@ class Registry {
 
     template <class T>
     struct Storage final : IStorage {
+        static_assert(std::is_nothrow_move_constructible_v<T>,
+                      "ECS components must be nothrow move constructible for stable sparse-set storage");
+        static_assert(std::is_nothrow_move_assignable_v<T>, "ECS components must be nothrow move assignable for swap-remove");
+        static_assert(std::is_nothrow_destructible_v<T>, "ECS component destructors must be noexcept");
+
         std::vector<std::uint32_t> sparse;
         std::vector<Entity> entities;
         std::vector<T> components;
@@ -55,6 +62,11 @@ class Registry {
                 throw std::logic_error("Entity already has this component");
             if (sparse.size() <= e.index)
                 sparse.resize(static_cast<std::size_t>(e.index) + 1, 0);
+            // Reserve both dense arrays before constructing the component. Once
+            // construction succeeds, pushing this trivial Entity cannot allocate
+            // or throw, so the sparse index and both dense arrays stay in sync.
+            components.reserve(components.size() + 1);
+            entities.reserve(entities.size() + 1);
             components.emplace_back(std::forward<Args>(args)...);
             entities.push_back(e);
             sparse[e.index] = static_cast<std::uint32_t>(components.size());
@@ -77,6 +89,7 @@ class Registry {
    public:
     [[nodiscard]] Entity create()
     {
+        ensureNotIterating("create");
         std::uint32_t index;
         if (!freeIndices.empty()) {
             index = freeIndices.back();
@@ -85,6 +98,11 @@ class Registry {
             if (generations.size() >= Entity::InvalidIndex)
                 throw std::overflow_error("Entity capacity exhausted");
             index = static_cast<std::uint32_t>(generations.size());
+            const std::size_t nextSize = generations.size() + 1;
+            // Reserve both arrays before changing either size so allocation
+            // failure cannot leave entity generations and alive flags misaligned.
+            generations.reserve(nextSize);
+            alive.reserve(nextSize);
             generations.push_back(1);
             alive.push_back(false);
         }
@@ -95,14 +113,17 @@ class Registry {
 
     void destroy(Entity e)
     {
+        ensureNotIterating("destroy");
         validate(e);
+        // Reserve the reusable index first; component erasure is noexcept by
+        // the Storage<T> requirements below, so destruction remains atomic.
+        freeIndices.push_back(e.index);
         for (auto& [_, storage] : storages)
             storage->erase(e);
         alive[e.index] = false;
         ++generations[e.index];
         if (generations[e.index] == 0)
             ++generations[e.index];
-        freeIndices.push_back(e.index);
         --aliveCount;
     }
 
@@ -116,6 +137,7 @@ class Registry {
     template <class T, class... Args>
     T& emplace(Entity e, Args&&... args)
     {
+        ensureNotIterating("emplace");
         validate(e);
         return storage<T>().emplace(e, std::forward<Args>(args)...);
     }
@@ -123,22 +145,32 @@ class Registry {
     T& get(Entity e)
     {
         validate(e);
-        return storage<T>().get(e);
+        const auto* pool = findStorage<T>();
+        if (!pool)
+            throw std::out_of_range("Component not found");
+        return pool->get(e);
     }
     template <class T>
     const T& get(Entity e) const
     {
         validate(e);
-        return storage<T>().get(e);
+        const auto* pool = findStorage<T>();
+        if (!pool)
+            throw std::out_of_range("Component not found");
+        return pool->get(e);
     }
     template <class T>
     [[nodiscard]] bool has(Entity e) const
     {
-        return aliveEntity(e) && findStorage<T>() && findStorage<T>()->contains(e);
+        if (!aliveEntity(e))
+            return false;
+        const auto* pool = findStorage<T>();
+        return pool && pool->contains(e);
     }
     template <class T>
     void remove(Entity e)
     {
+        ensureNotIterating("remove");
         validate(e);
         if (auto* s = findStorage<T>())
             s->erase(e);
@@ -154,6 +186,14 @@ class Registry {
         auto* iterationPool = findStorage<First>();
         if (!iterationPool)
             return;
+        // Structural mutation is rejected while any each() callback is active,
+        // rather than relying on a comment to prevent vector invalidation.
+        struct IterationGuard {
+            Registry& registry;
+            explicit IterationGuard(Registry& value) : registry(value) { ++registry.iterationDepth; }
+            ~IterationGuard() { --registry.iterationDepth; }
+        } guard(*this);
+
         // Iterate a dense pool and test membership in the remaining pools in O(1).
         for (Entity e : iterationPool->entities) {
             if ((has<Components>(e) && ...))
@@ -162,6 +202,12 @@ class Registry {
     }
 
    private:
+    void ensureNotIterating(const char* operation) const
+    {
+        if (iterationDepth != 0)
+            throw std::logic_error(std::string("Registry structural operation '") + operation + "' is not allowed inside each() callbacks");
+    }
+
     void validate(Entity e) const
     {
         if (!aliveEntity(e))
@@ -194,6 +240,7 @@ class Registry {
     std::vector<std::uint32_t> freeIndices;
     std::unordered_map<std::type_index, std::unique_ptr<IStorage>> storages;
     std::size_t aliveCount = 0;
+    std::size_t iterationDepth = 0;
 };
 
 }  // namespace Engine

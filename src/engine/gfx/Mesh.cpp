@@ -54,7 +54,7 @@ void Mesh::destroy(VulkanContext& vk)
     const VkDeviceMemory oldIbMem = ibMem;
 
     if (oldVb || oldVbMem || oldIb || oldIbMem) {
-        vk.frameDeletionQueue().push([dev, oldVb, oldVbMem, oldIb, oldIbMem]() {
+        vk.deferResourceDeletion([dev, oldVb, oldVbMem, oldIb, oldIbMem]() {
             if (oldVb)
                 vkDestroyBuffer(dev, oldVb, nullptr);
             if (oldVbMem)
