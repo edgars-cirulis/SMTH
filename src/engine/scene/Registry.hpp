@@ -16,6 +16,7 @@
 
 namespace Engine {
 
+// Compact sparse-set ECS. Components are stored densely for cache-friendly iteration.
 class Registry {
     struct IStorage {
         virtual ~IStorage() = default;
@@ -144,6 +145,8 @@ class Registry {
     T& get(Entity e)
     {
         validate(e);
+        // Preserve the mutable storage overload: a non-const Registry must
+        // return T&, while the const overload below returns const T&.
         auto* pool = findStorage<T>();
         if (!pool)
             throw std::out_of_range("Component not found");

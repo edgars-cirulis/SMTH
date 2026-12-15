@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -63,6 +62,12 @@ class ChunkManager {
     std::size_t workerCount() const noexcept { return workers.size(); }
 
    private:
+    struct MeshJob {
+        VoxelChunkSnapshot snapshot;
+        std::shared_ptr<const BlockRegistry> registry;
+        std::uint64_t worldGeneration = 0;
+    };
+
     struct InFlightMesh {
         std::uint64_t worldGeneration = 0;
         std::uint64_t revisionToken = 0;
@@ -83,7 +88,7 @@ class ChunkManager {
     mutable std::mutex jobsMutex;
     std::condition_variable jobsCv;
     std::condition_variable idleCv;
-    std::deque<std::function<void()>> jobs;
+    std::deque<MeshJob> jobs;
     std::deque<ChunkMeshBuildResult> completed;
     std::unordered_map<Int3, InFlightMesh, Int3Hash> inFlight;
     std::vector<std::thread> workers;

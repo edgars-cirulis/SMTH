@@ -4,6 +4,8 @@
 #include "engine/core/Log.hpp"
 #include "engine/render/Frustum.hpp"
 
+#include <GLFW/glfw3.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,6 +17,9 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 namespace {
 constexpr uint32_t kMaxTransforms = 4096;
@@ -186,25 +191,6 @@ struct alignas(16) GtaoUpsamplePushConstants {
 static_assert(sizeof(GtaoPushConstants) == 96);
 static_assert(sizeof(GtaoBlurPushConstants) == 112);
 static_assert(sizeof(GtaoUpsamplePushConstants) == 96);
-}  // namespace
-
-#include <GLFW/glfw3.h>
-
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-#include <filesystem>
-#include <glm/gtc/matrix_inverse.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtx/norm.hpp>
-#include <limits>
-#include <stdexcept>
-#include <vector>
-
-namespace {
 
 static VkPipelineShaderStageCreateInfo shaderStage(VkShaderStageFlagBits stage, VkShaderModule mod, const char* entry = "main")
 {
@@ -294,18 +280,15 @@ static void createTexture2D(VulkanContext& vk,
     vkCheck(vkBindImageMemory(dev, tex.image, tex.mem, 0), "vkBindImageMemory(tex)");
 
     const VkDeviceSize byteSize = (VkDeviceSize)w * (VkDeviceSize)h * 4ull;
-    auto a = up.alloc(byteSize, 4);
-    if (!a.cpu) {
-        std::fprintf(stderr, "[upload] Out of staging memory while uploading texture %ux%u (need %llu bytes)\n", w, h,
-                     (unsigned long long)byteSize);
-        std::abort();
-    }
-    std::memcpy((uint8_t*)a.cpu, rgbaPixels, (size_t)byteSize);
+    const auto allocation = up.alloc(byteSize, 4);
+    if (!allocation.cpu)
+        throw std::runtime_error("Texture upload exceeds the available staging-buffer capacity");
+    std::memcpy(allocation.cpu, rgbaPixels, static_cast<std::size_t>(byteSize));
 
     transitionImage(up.cmd(), tex.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
     VkBufferImageCopy bic{};
-    bic.bufferOffset = a.srcOffset;
+    bic.bufferOffset = allocation.srcOffset;
     bic.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     bic.imageSubresource.mipLevel = 0;
     bic.imageSubresource.baseArrayLayer = 0;
@@ -352,10 +335,13 @@ createSolidTexture(VulkanContext& vk, UploadManager& up, Renderer::Texture& tex,
 
 VkShaderModule Renderer::makeShader(VulkanContext& vk, const char* path)
 {
-    auto bytes = readFile(path);
+    const auto bytes = readFile(path);
+    if (bytes.empty() || bytes.size() % sizeof(std::uint32_t) != 0)
+        throw std::runtime_error(std::string("Invalid SPIR-V bytecode size: ") + path);
+
     VkShaderModuleCreateInfo ci{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
     ci.codeSize = bytes.size();
-    ci.pCode = reinterpret_cast<const uint32_t*>(bytes.data());
+    ci.pCode = reinterpret_cast<const std::uint32_t*>(bytes.data());
     VkShaderModule mod{};
     vkCheck(vkCreateShaderModule(vk.device(), &ci, nullptr, &mod), "vkCreateShaderModule");
     return mod;
@@ -582,7 +568,11 @@ void Renderer::destroyVoxelWorld(VulkanContext& vk)
     gpuMaterials.clear();
 }
 
-void Renderer::makeCascadeViewProjections(const RenderScene& scene, glm::mat4 outMatrices[4], glm::vec4& outSplits) const
+void Renderer::makeCascadeViewProjections(const RenderScene& scene,
+                                          glm::mat4 outMatrices[4],
+                                          glm::vec4& outSplits,
+                                          glm::vec4& outDepthRanges,
+                                          glm::vec4& outTexelWorldSizes) const
 {
     // Practical Split Scheme (PSSM): blend logarithmic and uniform partitions.
     // Camera visibility remains long-range, but shadow cascades are fitted to
@@ -617,7 +607,7 @@ void Renderer::makeCascadeViewProjections(const RenderScene& scene, glm::mat4 ou
         if (cascade > 0) {
             const float previousIntervalStart = (cascade == 1) ? cameraNear : outSplits[cascade - 2];
             const float previousIntervalLength = std::max(previousSplit - previousIntervalStart, 0.001f);
-            const float overlap = previousIntervalLength * 0.10f;
+            const float overlap = previousIntervalLength * 0.12f;
             sliceNear = std::max(cameraNear, previousSplit - overlap);
         }
 
@@ -661,20 +651,64 @@ void Renderer::makeCascadeViewProjections(const RenderScene& scene, glm::mat4 ou
             lightMax = glm::max(lightMax, q);
         }
 
+        // Preserve the receiver footprint in light XY for the cascade's
+        // camera-following orthographic projection.
+        const float receiverMinX = lightMin.x;
+        const float receiverMaxX = lightMax.x;
+        const float receiverMinY = lightMin.y;
+        const float receiverMaxY = lightMax.y;
+
+        // For robust coverage, include the depth of EVERY resident mesh in this
+        // cascade, rather than first rejecting casters with a second projected
+        // AABB test. A false negative in that test clips a caster at a chunk or
+        // cascade edge and creates the hard shadow cut-off seen while flying.
+        // The orthographic projection still clips rasterized fragments in XY;
+        // expanding Z is conservative and does not change shadow texel density.
+        for (const auto& [chunkCoord, chunkPtr] : voxelChunks) {
+            (void)chunkCoord;
+            if (!chunkPtr || chunkPtr->mesh.indexCount() == 0)
+                continue;
+
+            const glm::vec3& bmin = chunkPtr->boundsMin;
+            const glm::vec3& bmax = chunkPtr->boundsMax;
+            const glm::vec3 worldCorners[8] = {
+                { bmin.x, bmin.y, bmin.z }, { bmax.x, bmin.y, bmin.z }, { bmin.x, bmax.y, bmin.z }, { bmax.x, bmax.y, bmin.z },
+                { bmin.x, bmin.y, bmax.z }, { bmax.x, bmin.y, bmax.z }, { bmin.x, bmax.y, bmax.z }, { bmax.x, bmax.y, bmax.z },
+            };
+            for (const glm::vec3& corner : worldCorners) {
+                const glm::vec3 q = glm::vec3(lightOrientation * glm::vec4(corner, 1.0f));
+                lightMin.z = std::min(lightMin.z, q.z);
+                lightMax.z = std::max(lightMax.z, q.z);
+            }
+        }
+
         // Keep a square XY footprint. Snap its center in the fixed light basis,
         // not in a camera-following view matrix (which would cancel the snap).
         const float halfExtent = radius + 2.0f;
         const float texelWorld = (halfExtent * 2.0f) / float(kShadowResolution);
-        const float centerX = std::round(((lightMin.x + lightMax.x) * 0.5f) / texelWorld) * texelWorld;
-        const float centerY = std::round(((lightMin.y + lightMax.y) * 0.5f) / texelWorld) * texelWorld;
+        outTexelWorldSizes[cascade] = texelWorld;
+        const float centerX = std::round(((receiverMinX + receiverMaxX) * 0.5f) / texelWorld) * texelWorld;
+        const float centerY = std::round(((receiverMinY + receiverMaxY) * 0.5f) / texelWorld) * texelWorld;
+
+        // Keep the light-space depth envelope stable while the camera and
+        // streamed caster set move. With continuously changing near/far planes,
+        // a normalized shadow bias becomes a changing world-space offset and
+        // causes visible peter-panning. Expand the actual receiver/caster bounds,
+        // then quantize them in world units so chunk arrivals do not continuously
+        // rescale the depth mapping.
+        constexpr float kDepthRangeQuantum = 16.0f;
+        lightMin.z = std::floor((lightMin.z - kDepthPadding) / kDepthRangeQuantum) * kDepthRangeQuantum;
+        lightMax.z = std::ceil((lightMax.z + kDepthPadding) / kDepthRangeQuantum) * kDepthRangeQuantum;
 
         // Move the light camera only along its forward axis. This preserves the
-        // snapped XY coordinates while placing the entire slice in front of it.
-        const float eyeDistance = lightMax.z + kDepthPadding;
+        // snapped XY coordinates while placing receivers and overlapping casters
+        // inside the quantized depth range of the shadow map.
+        const float nearDistance = 0.1f;
+        const float eyeDistance = lightMax.z + nearDistance;
         const glm::vec3 lightEye = lightDirection * eyeDistance;
         const glm::mat4 lightView = glm::lookAt(lightEye, lightEye - lightDirection, lightUp);
-        const float nearDistance = 0.1f;
-        const float farDistance = std::max(nearDistance + 1.0f, eyeDistance - lightMin.z + kDepthPadding);
+        const float farDistance = std::max(nearDistance + 1.0f, eyeDistance - lightMin.z + nearDistance);
+        outDepthRanges[cascade] = farDistance - nearDistance;
         glm::mat4 lightProj =
             glm::ortho(centerX - halfExtent, centerX + halfExtent, centerY - halfExtent, centerY + halfExtent, nearDistance, farDistance);
         // GLM's default ortho is OpenGL depth [-1,1]; convert to Vulkan [0,1].
@@ -1219,12 +1253,19 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
     vkCmdSetScissor(cmd, 0, 1, &sc);
 
     const FrustumPlanes cameraFrustum = makeFrustumPlanes(scene.camera.proj * scene.camera.view);
-    auto drawVisibleVoxelChunks = [&](VkCommandBuffer drawCmd, const FrustumPlanes& frustum) {
+    auto drawVisibleVoxelChunks = [&](VkCommandBuffer drawCmd, const FrustumPlanes& frustum, bool includeShadowCasters = false) {
         for (const auto& [coord, chunkPtr] : voxelChunks) {
-            if (!chunkPtr || chunkPtr->mesh.indexCount() == 0 || !chunkManager.isChunkRenderable(coord))
+            // Main/depth passes draw only the active render radius. Shadow maps
+            // also draw every already-meshed chunk in the streaming hysteresis
+            // ring: it may be outside the camera-visible set but still cast onto it.
+            if (!chunkPtr || chunkPtr->mesh.indexCount() == 0 || (!includeShadowCasters && !chunkManager.isChunkRenderable(coord)))
                 continue;
             const GpuVoxelChunk& chunk = *chunkPtr;
-            if (!frustumIntersectsAABB(frustum, chunk.boundsMin, chunk.boundsMax))
+            // Correctness-first shadow coverage: draw every resident mesh into
+            // the cascade. The GPU clips against the light frustum. Avoid CPU
+            // AABB/frustum rejection here until the caster volume is validated;
+            // a false negative produces a visible hard cut-off at chunk edges.
+            if (!includeShadowCasters && !frustumIntersectsAABB(frustum, chunk.boundsMin, chunk.boundsMax))
                 continue;
 
             const VkBuffer vertexBuffer = chunk.mesh.vertexBuffer();
@@ -1250,9 +1291,13 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
     lightUbo.lightIntensity = scene.sun.intensity;
     lightUbo.lightColor = scene.sun.color;
     lightUbo.exposure = scene.exposure;
-    makeCascadeViewProjections(scene, lightUbo.cascadeViewProj, lightUbo.cascadeSplits);
+    makeCascadeViewProjections(scene, lightUbo.cascadeViewProj, lightUbo.cascadeSplits, lightUbo.cascadeDepthRanges,
+                               lightUbo.cascadeTexelWorldSizes);
+    // Keep a narrow, controlled transition between the corrected cascade maps.
+    // Coverage diagnostics showed that disabling blend alone did not remove the
+    // cut-off, so retain smooth transitions while using conservative caster fit.
     lightUbo.cascadeBlendParams =
-        glm::vec4(std::max(scene.camera.nearPlane, 0.01f), 0.10f, isSrgbSwapchainFormat(vk.swapchainFormat()) ? 0.0f : 1.0f, 0.0f);
+        glm::vec4(std::max(scene.camera.nearPlane, 0.01f), 0.12f, isSrgbSwapchainFormat(vk.swapchainFormat()) ? 0.0f : 1.0f, 0.0f);
     lightUbo.fogColor = glm::vec4(0.39f, 0.53f, 0.67f, 1.0f);
     lightUbo.fogParams = glm::vec4(58.0f, 190.0f, 1.0f, 0.0f);
     lightUbo.lightViewProj = lightUbo.cascadeViewProj[0];  // Compatibility alias.
@@ -1448,7 +1493,7 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
                 vkCmdSetScissor(pcmd, 0, 1, &shadowSc);
                 vkCmdPushConstants(pcmd, shadowLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4), &shadowVP);
                 const FrustumPlanes shadowFrustum = makeFrustumPlanes(shadowVP);
-                drawVisibleVoxelChunks(pcmd, shadowFrustum);
+                drawVisibleVoxelChunks(pcmd, shadowFrustum, true);
                 vk.endRendering(pcmd);
             }
 
@@ -1496,10 +1541,10 @@ void Renderer::drawFrame(VulkanContext& vk, const RenderScene& scene)
         gtaoPc.invProjection = invProjection;
         gtaoPc.fullResolution = glm::vec2(float(ext.width), float(ext.height));
         gtaoPc.aoResolution = glm::vec2(float(gtaoHalfExtent.width), float(gtaoHalfExtent.height));
-        gtaoPc.sampleRadiusPixels = 48.0f;  // Maximum projected radius; actual radius scales with view depth.
-        gtaoPc.radiusWorld = 1.5f;          // Approximately one-and-a-half voxel units.
+        gtaoPc.sampleRadiusPixels = 32.0f;  // Tight screen-space contact footprint.
+        gtaoPc.radiusWorld = 0.9f;          // Less than one voxel to avoid broad, detached-looking AO.
         gtaoPc.bias = 0.045f;
-        gtaoPc.intensity = 0.95f;
+        gtaoPc.intensity = 0.85f;
 
         graph.addPass(
             "gtao-horizon-half-resolution", RenderGraph::PassType::Compute,
@@ -1987,9 +2032,12 @@ void Renderer::createPipelines(VulkanContext& vk)
         rs.polygonMode = VK_POLYGON_MODE_FILL;
         rs.cullMode = VK_CULL_MODE_NONE;
         rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-        rs.depthBiasEnable = VK_TRUE;
-        rs.depthBiasConstantFactor = 1.25f;
-        rs.depthBiasSlopeFactor = 1.75f;
+        // Shadow bias is applied in the fragment shader in world units and
+        // converted per cascade. A second rasterizer bias here would compound
+        // it and visibly detach shadows from voxel casters.
+        rs.depthBiasEnable = VK_FALSE;
+        rs.depthBiasConstantFactor = 0.0f;
+        rs.depthBiasSlopeFactor = 0.0f;
         rs.depthBiasClamp = 0.0f;
         rs.lineWidth = 1.0f;
         VkPipelineDepthStencilStateCreateInfo dss{ VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO };

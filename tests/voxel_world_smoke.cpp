@@ -13,6 +13,7 @@
 #include <cassert>
 #include <cstdint>
 #include <iostream>
+#include <stdexcept>
 
 using namespace Engine::Voxel;
 
@@ -101,6 +102,18 @@ int main()
     config.minChunkZ = -1;
     config.maxChunkZ = 0;
     config.generateTrees = true;
+
+    // Invalid content registries fail before partially mutating the world.
+    VoxelWorld invalidRegistryWorld;
+    bool rejectedMissingTerrainBlocks = false;
+    try {
+        (void)WorldGenerator::generateOverworld(invalidRegistryWorld, registrationTest, config);
+    } catch (const std::invalid_argument&) {
+        rejectedMissingTerrainBlocks = true;
+    }
+    assert(rejectedMissingTerrainBlocks);
+    assert(invalidRegistryWorld.chunkCount() == 0);
+
     VoxelWorld generatedA;
     VoxelWorld generatedB;
     const auto statsA = WorldGenerator::generateOverworld(generatedA, blocks, config);

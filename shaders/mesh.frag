@@ -64,15 +64,29 @@ vec2 voxelAtlasUv(vec2 repeatingTileUv, uint tileIndex) {
     return (tile + local) / grid;
 }
 
-float sampleCascadeShadow(vec3 worldPos, vec3 N, vec3 L, int cascade) {
-    vec4 clip = uLight.cascadeViewProj[cascade] * vec4(worldPos, 1.0);
+float sampleCascadeShadow(vec3 worldPos, vec3 geometricNormal, vec3 L, int cascade) {
+    // Shadow receivers use the geometric surface normal, never the normal-map
+    // perturbed shading normal. The per-cascade texel footprint keeps the
+    // offset proportional to the actual orthographic shadow-map resolution.
+    vec3 N = normalize(geometricNormal);
+    float noL = clamp(dot(N, normalize(L)), 0.0, 1.0);
+    float slope = sqrt(max(1.0 - noL * noL, 0.0)) / max(noL, 0.20);
+    float texelWorld = max(uLight.cascadeTexelWorldSizes[cascade], 0.001);
+    float normalBiasWorld = clamp(texelWorld * (0.45 + 0.20 * slope), 0.006, 0.05);
+    vec3 biasedWorldPos = worldPos + N * normalBiasWorld;
+
+    vec4 clip = uLight.cascadeViewProj[cascade] * vec4(biasedWorldPos, 1.0);
     if (clip.w <= 0.0) return 1.0;
     vec3 proj = clip.xyz / clip.w;
     vec2 uv = proj.xy * 0.5 + 0.5;
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))) ||
         proj.z <= 0.0 || proj.z >= 1.0) return 1.0;
 
-    float bias = max(0.00045 * (1.0 - dot(N, L)), 0.00008);
+    // A very small depth-space offset complements the normal offset. Keep it
+    // in world units so cascade depth-range changes do not change its scale.
+    float cascadeDepthRange = max(uLight.cascadeDepthRanges[cascade], 1.0);
+    float depthBiasWorld = 0.004 + texelWorld * 0.05;
+    float bias = depthBiasWorld / cascadeDepthRange;
     // All four cascade layers use the same fixed 2048x2048 resolution.
     vec2 texel = vec2(1.0 / 2048.0);
     float visibility = 0.0;
@@ -104,10 +118,10 @@ float sampleSunShadow(vec3 worldPos, vec3 N, vec3 L) {
 
     float currentVisibility = sampleCascadeShadow(worldPos, N, L, cascade);
 
-    // Blend over the final 10% of each cascade interval. The next cascade's
+    // Blend over the final 12% of each cascade interval. The next cascade's
     // frustum is expanded backwards by the same amount on the CPU, so both
     // projections validly cover the complete transition region.
-    if (cascade < 3) {
+    if (cascade < 3 && uLight.cascadeBlendParams.y > 0.001) {
         float intervalStart = (cascade == 0)
             ? uLight.cascadeBlendParams.x
             : uLight.cascadeSplits[cascade - 1];
@@ -188,7 +202,9 @@ void main() {
     vec3 kD = (vec3(1.0) - kS) * (1.0 - metallic);
 
     vec3 diffuse = (kD * albedo) / PI;
-    float shadow = sampleSunShadow(vPosW, Nw, L);
+    // The geometric normal must drive shadow bias; normal maps only affect
+    // lighting and must not move the shadow receiver or cause shadow swim.
+    float shadow = sampleSunShadow(vPosW, N, L);
     vec3 col = (diffuse + specular) * radiance * NoL * shadow;
 
     float hemi = clamp(Nw.y * 0.5 + 0.5, 0.0, 1.0);

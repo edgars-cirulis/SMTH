@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -179,33 +178,8 @@ std::size_t ChunkManager::scheduleDirtyMeshes(std::size_t maxJobs)
             if (flight != inFlight.end() && flight->second.worldGeneration == scheduledWorldGeneration &&
                 flight->second.revisionToken == snapshot.revisionToken)
                 continue;
-            const auto registry = blockRegistry;
-            std::function<void()> job = [this, snapshot = std::move(snapshot), registry, scheduledWorldGeneration]() mutable {
-                ChunkMeshBuildResult result{};
-                result.coordinate = snapshot.coordinate;
-                result.revisionToken = snapshot.revisionToken;
-                result.worldGeneration = scheduledWorldGeneration;
-                try {
-                    result.mesh = GreedyMesher::build(snapshot, *registry);
-                } catch (...) {
-                    result.buildSucceeded = false;
-                }
-                {
-                    std::lock_guard lock(jobsMutex);
-                    try {
-                        completed.push_back(std::move(result));
-                    } catch (...) {
-                        // A failed completion allocation must not leave this
-                        // revision permanently marked in-flight.
-                        const auto pending = inFlight.find(snapshot.coordinate);
-                        if (pending != inFlight.end() && pending->second.worldGeneration == scheduledWorldGeneration &&
-                            pending->second.revisionToken == snapshot.revisionToken)
-                            inFlight.erase(pending);
-                    }
-                }
-                idleCv.notify_all();
-            };
-            inFlight.insert_or_assign(coord, InFlightMesh{ scheduledWorldGeneration, snapshot.revisionToken });
+            MeshJob job{ std::move(snapshot), blockRegistry, scheduledWorldGeneration };
+            inFlight.insert_or_assign(coord, InFlightMesh{ scheduledWorldGeneration, job.snapshot.revisionToken });
             try {
                 jobs.emplace_back(std::move(job));
             } catch (...) {
@@ -311,24 +285,42 @@ std::size_t ChunkManager::activeDirtyChunkCount() const
 void ChunkManager::workerLoop()
 {
     for (;;) {
-        std::function<void()> job;
+        MeshJob job{};
         {
             std::unique_lock lock(jobsMutex);
             jobsCv.wait(lock, [this] { return stopping || !jobs.empty(); });
             if (stopping && jobs.empty())
                 return;
+
             job = std::move(jobs.front());
             jobs.pop_front();
             ++activeWorkers;
         }
+
+        ChunkMeshBuildResult result{};
+        result.coordinate = job.snapshot.coordinate;
+        result.revisionToken = job.snapshot.revisionToken;
+        result.worldGeneration = job.worldGeneration;
         try {
-            job();
+            result.mesh = GreedyMesher::build(job.snapshot, *job.registry);
         } catch (...) {
-            // Meshing is isolated from the render thread. A failed job is not
-            // committed; its chunk remains dirty and can be retried next update.
+            // Worker failures do not cross the thread boundary. The owner
+            // thread sees a failed result and the dirty chunk can be retried.
+            result.buildSucceeded = false;
         }
+
         {
             std::lock_guard lock(jobsMutex);
+            try {
+                completed.push_back(std::move(result));
+            } catch (...) {
+                // A failed completion allocation must not leave this revision
+                // permanently marked in-flight.
+                const auto pending = inFlight.find(job.snapshot.coordinate);
+                if (pending != inFlight.end() && pending->second.worldGeneration == job.worldGeneration &&
+                    pending->second.revisionToken == job.snapshot.revisionToken)
+                    inFlight.erase(pending);
+            }
             --activeWorkers;
         }
         idleCv.notify_all();

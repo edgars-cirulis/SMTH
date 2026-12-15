@@ -78,7 +78,11 @@ class Renderer {
     void updateVoxelChunks(VulkanContext& vk, const glm::vec3& cameraPosition);
     void createShadowResources(VulkanContext& vk);
     void destroyShadowResources(VulkanContext& vk);
-    void makeCascadeViewProjections(const RenderScene& scene, glm::mat4 outMatrices[4], glm::vec4& outSplits) const;
+    void makeCascadeViewProjections(const RenderScene& scene,
+                                    glm::mat4 outMatrices[4],
+                                    glm::vec4& outSplits,
+                                    glm::vec4& outDepthRanges,
+                                    glm::vec4& outTexelWorldSizes) const;
     void destroyVoxelWorld(VulkanContext& vk);
 
     void createFrameResources(VulkanContext& vk);

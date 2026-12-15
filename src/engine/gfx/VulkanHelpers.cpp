@@ -1,5 +1,6 @@
 #include "VulkanHelpers.hpp"
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 
 [[noreturn]] void vkFail(const char* where, VkResult r)
@@ -12,16 +13,22 @@ void vkCheck(VkResult r, const char* where)
         vkFail(where, r);
 }
 
-std::vector<uint8_t> readFile(const char* path)
+std::vector<std::uint8_t> readFile(const char* path)
 {
-    std::ifstream f(path, std::ios::binary);
-    if (!f)
-        throw std::runtime_error(std::string("readFile: can't open ") + path);
-    f.seekg(0, std::ios::end);
-    size_t sz = (size_t)f.tellg();
-    f.seekg(0, std::ios::beg);
-    std::vector<uint8_t> data(sz);
-    f.read((char*)data.data(), (std::streamsize)sz);
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file)
+        throw std::runtime_error(std::string("readFile: cannot open '") + path + "'");
+
+    const std::streamoff fileSize = file.tellg();
+    if (fileSize < 0 || static_cast<std::uintmax_t>(fileSize) > std::numeric_limits<std::size_t>::max() ||
+        fileSize > std::numeric_limits<std::streamsize>::max())
+        throw std::runtime_error(std::string("readFile: invalid file size for '") + path + "'");
+
+    const auto size = static_cast<std::size_t>(fileSize);
+    std::vector<std::uint8_t> data(size);
+    file.seekg(0, std::ios::beg);
+    if (size > 0 && !file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(fileSize)))
+        throw std::runtime_error(std::string("readFile: failed while reading '") + path + "'");
     return data;
 }
 
