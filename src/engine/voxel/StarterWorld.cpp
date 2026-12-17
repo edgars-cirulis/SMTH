@@ -1,123 +1,160 @@
 #include "StarterWorld.hpp"
 
+#include "DungeonBuilder.hpp"
+
 #include <algorithm>
 
 namespace Engine::Voxel {
 namespace {
-bool isTreeBlock(BlockId id)
+
+constexpr int kStarterRadius = 2;     // Columns generated around the origin.
+constexpr int kCanopyRadius = 2;      // Horizontal reach of a tree's leaves.
+constexpr int kSpawnClearRadius = 4;  // Area around the spawn without trees.
+constexpr int kSpawnPadRadius = 2;    // Area around the spawn that is levelled.
+
+bool isWood(BlockId id)
 {
-    return id == BlockRegistry::Wood || id == BlockRegistry::Leaves || id == BlockRegistry::PineLeaves || id == BlockRegistry::AutumnLeaves;
+    return id == Blocks::Wood || id == Blocks::BirchWood || id == Blocks::PineWood;
 }
 
-// A tree can overhang the handcrafted crypt while its trunk is inside the
-// construction footprint. Clearing only the footprint leaves detached foliage
-// outside the walls. Remove the complete tree whenever any of its voxels would
-// intersect the crypt's playable volume.
-void removeTreesOverlappingCrypt(VoxelWorld& world, int cryptX, int cryptZ, int width, int depth, int floorY)
+bool isTreeBlock(BlockId id)
 {
-    constexpr int kCanopyRadius = 2;
-    constexpr int kWorldMaxY = ChunkSize * 2 - 1;
-    const int wood = BlockRegistry::Wood;
+    return isWood(id) || id == Blocks::Leaves || id == Blocks::PineLeaves || id == Blocks::AutumnLeaves;
+}
 
-    for (int rootZ = cryptZ - kCanopyRadius; rootZ < cryptZ + depth + kCanopyRadius; ++rootZ) {
-        for (int rootX = cryptX - kCanopyRadius; rootX < cryptX + width + kCanopyRadius; ++rootX) {
-            for (int rootY = 1; rootY <= kWorldMaxY; ++rootY) {
-                if (world.getBlock(rootX, rootY, rootZ) != wood || world.getBlock(rootX, rootY - 1, rootZ) == wood)
+// Height of the highest block at or below `startY` that is neither air nor part
+// of a tree, or WorldMinY - 1 if there is none.
+int groundHeight(const VoxelWorld& world, int x, int z, int startY = WorldMaxY)
+{
+    for (int y = startY; y >= WorldMinY; --y) {
+        const BlockId id = world.getBlock(x, y, z);
+        if (id != Air && !isTreeBlock(id))
+            return y;
+    }
+    return WorldMinY - 1;
+}
+
+struct Box {
+    Int3 min;
+    Int3 max;  // Inclusive.
+};
+
+template <typename Visitor>
+void forEachBlock(const Box& box, Visitor&& visit)
+{
+    for (int z = box.min.z; z <= box.max.z; ++z)
+        for (int x = box.min.x; x <= box.max.x; ++x)
+            for (int y = box.min.y; y <= box.max.y; ++y)
+                visit(x, y, z);
+}
+
+void clearTreeBlocks(VoxelWorld& world, const Box& box)
+{
+    forEachBlock(box, [&](int x, int y, int z) {
+        if (isTreeBlock(world.getBlock(x, y, z)))
+            world.setBlock(x, y, z, Air);
+    });
+}
+
+bool containsTreeBlock(const VoxelWorld& world, const Box& box)
+{
+    bool found = false;
+    forEachBlock(box, [&](int x, int y, int z) { found = found || isTreeBlock(world.getBlock(x, y, z)); });
+    return found;
+}
+
+// Removes every tree that reaches into `volume`. Removing only the blocks inside
+// it would leave half trees and floating leaves around the walls.
+void removeTreesOverlapping(VoxelWorld& world, const Box& volume)
+{
+    for (int rootZ = volume.min.z - kCanopyRadius; rootZ <= volume.max.z + kCanopyRadius; ++rootZ) {
+        for (int rootX = volume.min.x - kCanopyRadius; rootX <= volume.max.x + kCanopyRadius; ++rootX) {
+            for (int rootY = WorldMinY + 1; rootY <= WorldMaxY; ++rootY) {
+                const bool isTrunkBase = isWood(world.getBlock(rootX, rootY, rootZ)) && !isWood(world.getBlock(rootX, rootY - 1, rootZ));
+                if (!isTrunkBase)
                     continue;
 
                 int trunkTop = rootY;
-                while (trunkTop < kWorldMaxY && world.getBlock(rootX, trunkTop + 1, rootZ) == wood)
+                while (trunkTop < WorldMaxY && isWood(world.getBlock(rootX, trunkTop + 1, rootZ)))
                     ++trunkTop;
 
-                bool overlapsCrypt = false;
-                const int treeTop = std::min(kWorldMaxY, trunkTop + 2);
-                for (int z = rootZ - kCanopyRadius; z <= rootZ + kCanopyRadius && !overlapsCrypt; ++z) {
-                    for (int x = rootX - kCanopyRadius; x <= rootX + kCanopyRadius && !overlapsCrypt; ++x) {
-                        if (x < cryptX || x >= cryptX + width || z < cryptZ || z >= cryptZ + depth)
-                            continue;
-                        for (int y = std::max(floorY, rootY); y <= treeTop; ++y) {
-                            if (isTreeBlock(world.getBlock(x, y, z))) {
-                                overlapsCrypt = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                if (!overlapsCrypt)
-                    continue;
-
-                for (int z = rootZ - kCanopyRadius; z <= rootZ + kCanopyRadius; ++z) {
-                    for (int x = rootX - kCanopyRadius; x <= rootX + kCanopyRadius; ++x) {
-                        for (int y = rootY; y <= treeTop; ++y) {
-                            if (isTreeBlock(world.getBlock(x, y, z)))
-                                world.setBlock(x, y, z, Air);
-                        }
-                    }
-                }
+                const Box tree{ { rootX - kCanopyRadius, rootY, rootZ - kCanopyRadius },
+                                { rootX + kCanopyRadius, std::min(WorldMaxY, trunkTop + 2), rootZ + kCanopyRadius } };
+                const Box overlap{ { std::max(tree.min.x, volume.min.x), std::max(tree.min.y, volume.min.y),
+                                     std::max(tree.min.z, volume.min.z) },
+                                   { std::min(tree.max.x, volume.max.x), tree.max.y, std::min(tree.max.z, volume.max.z) } };
+                if (containsTreeBlock(world, overlap))
+                    clearTreeBlocks(world, tree);
             }
         }
     }
 }
+
+// Places the crypt just above the highest ground under it and fills the gap
+// below so that the platform is solid where the terrain dips.
+void placeCrypt(VoxelWorld& world, StarterWorldStats& stats)
+{
+    const DungeonBlueprint crypt = makeCryptBlueprint();
+    const int x0 = kCryptOrigin.x;
+    const int z0 = kCryptOrigin.z;
+    const int x1 = x0 + crypt.width() - 1;
+    const int z1 = z0 + crypt.depth() - 1;
+
+    int highestGround = WorldMinY;
+    for (int z = z0; z <= z1; ++z)
+        for (int x = x0; x <= x1; ++x)
+            highestGround = std::max(highestGround, groundHeight(world, x, z));
+    stats.cryptFloorY = highestGround + 1;
+    removeTreesOverlapping(world, { { x0, stats.cryptFloorY, z0 }, { x1, WorldMaxY, z1 } });
+
+    for (int z = z0; z <= z1; ++z) {
+        for (int x = x0; x <= x1; ++x) {
+            for (int y = groundHeight(world, x, z, stats.cryptFloorY - 1) + 1; y < stats.cryptFloorY; ++y)
+                world.setBlock(x, y, z, Blocks::Stone);
+            // Carve out the rooms.
+            for (int y = stats.cryptFloorY; y <= stats.cryptFloorY + crypt.wallHeight + 1; ++y)
+                world.setBlock(x, y, z, Air);
+        }
+    }
+
+    stats.cryptBlocksPlaced = buildDungeon(world, crypt, { x0, stats.cryptFloorY, z0 });
+}
+
+// Levels a small pad under the player. The collision box is wider than the
+// block it stands on, so a higher neighbouring column would trap the player.
+void prepareSpawn(VoxelWorld& world, StarterWorldStats& stats)
+{
+    const int sx = stats.spawnX;
+    const int sz = stats.spawnZ;
+    clearTreeBlocks(world, { { sx - kSpawnClearRadius, WorldMinY + 1, sz - kSpawnClearRadius },
+                             { sx + kSpawnClearRadius, WorldMaxY, sz + kSpawnClearRadius } });
+
+    stats.spawnGroundY = WorldMinY;
+    for (int z = sz - kSpawnPadRadius; z <= sz + kSpawnPadRadius; ++z)
+        for (int x = sx - kSpawnPadRadius; x <= sx + kSpawnPadRadius; ++x)
+            stats.spawnGroundY = std::max(stats.spawnGroundY, groundHeight(world, x, z));
+
+    for (int z = sz - kSpawnPadRadius; z <= sz + kSpawnPadRadius; ++z) {
+        for (int x = sx - kSpawnPadRadius; x <= sx + kSpawnPadRadius; ++x) {
+            for (int y = groundHeight(world, x, z) + 1; y < stats.spawnGroundY; ++y)
+                world.setBlock(x, y, z, Blocks::Dirt);
+            world.setBlock(x, stats.spawnGroundY, z, Blocks::Grass);
+        }
+    }
+}
+
 }  // namespace
 
-StarterWorldStats StarterWorldBuilder::build(VoxelWorld& world, const BlockRegistry& blocks, std::uint32_t seed)
+StarterWorldStats buildStarterWorld(VoxelWorld& world, const OverworldConfig& config)
 {
     StarterWorldStats stats{};
-    OverworldConfig config{};
-    config.seed = seed;
-    config.minChunkX = -2;
-    config.maxChunkX = 2;
-    config.minChunkZ = -2;
-    config.maxChunkZ = 2;
-    config.baseHeight = 8;
-    config.heightVariation = 6;
-    config.generateTrees = true;
-    stats.overworld = WorldGenerator::generateOverworld(world, blocks, config);
+    for (int z = -kStarterRadius; z <= kStarterRadius; ++z)
+        for (int x = -kStarterRadius; x <= kStarterRadius; ++x)
+            stats.overworld += generateColumn(world, config, x, z);
 
-    const DungeonBlueprint crypt = DungeonBuilder::makeCryptBlueprint();
-    constexpr int cryptX = 24;
-    constexpr int cryptZ = 24;
-    int highestGround = 0;
-    for (int z = 0; z < static_cast<int>(crypt.layout.size()); ++z) {
-        for (int x = 0; x < static_cast<int>(crypt.layout[static_cast<std::size_t>(z)].size()); ++x) {
-            for (int y = ChunkSize * 2 - 1; y >= 0; --y) {
-                const BlockId id = world.getBlock(cryptX + x, y, cryptZ + z);
-                if (id != Air && !isTreeBlock(id)) {
-                    highestGround = std::max(highestGround, y);
-                    break;
-                }
-            }
-        }
-    }
+    placeCrypt(world, stats);
+    prepareSpawn(world, stats);
 
-    stats.cryptFloorY = highestGround + 1;
-    const int cryptWidth = static_cast<int>(crypt.layout.front().size());
-    const int cryptDepth = static_cast<int>(crypt.layout.size());
-    removeTreesOverlappingCrypt(world, cryptX, cryptZ, cryptWidth, cryptDepth, stats.cryptFloorY);
-    for (int z = 0; z < cryptDepth; ++z) {
-        for (int x = 0; x < cryptWidth; ++x) {
-            int ground = -1;
-            for (int y = stats.cryptFloorY - 1; y >= 0; --y) {
-                const BlockId id = world.getBlock(cryptX + x, y, cryptZ + z);
-                if (id != Air && !isTreeBlock(id)) {
-                    ground = y;
-                    break;
-                }
-            }
-
-            // Fill support columns so the raised crypt platform is solid even
-            // where the procedural terrain dips below its highest neighbour.
-            for (int y = ground + 1; y < stats.cryptFloorY; ++y)
-                world.setBlock(cryptX + x, y, cryptZ + z, blocks.find("stone"));
-
-            // Clear tree crowns and terrain from the crypt's playable volume.
-            for (int y = stats.cryptFloorY; y <= stats.cryptFloorY + crypt.wallHeight + 1; ++y)
-                world.setBlock(cryptX + x, y, cryptZ + z, Air);
-        }
-    }
-
-    stats.crypt = DungeonBuilder::build(world, crypt, { cryptX, stats.cryptFloorY, cryptZ });
     stats.chunks = world.chunkCount();
     stats.blocks = world.blockCount();
     return stats;

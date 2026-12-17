@@ -1,36 +1,39 @@
 #pragma once
 
+#include "KeyPress.hpp"
+
 struct GLFWwindow;
 
+namespace Engine::Platform {
+
+// Polled keyboard and mouse-look state. A click captures the cursor, Escape
+// releases it, and nothing is reported while the window is unfocused.
 class Input {
    public:
-    void attach(GLFWwindow* win);
+    explicit Input(GLFWwindow* window);
+
+    // Call once per frame, after polling window events.
     void update();
-    void endFrame() noexcept;
 
     bool keyDown(int glfwKey) const;
-    bool mouseDown(int glfwButton) const;
-
-    double mouseDx() const { return mdx; }
-    double mouseDy() const { return mdy; }
-
-    double scrollDy() const noexcept { return sdy; }
-
-    void setMouseDelta(double dx, double dy) noexcept
-    {
-        mdx = dx;
-        mdy = dy;
-    }
-
-    void setScrollDelta(double dy) noexcept { sdy = dy; }
+    bool windowFocused() const;
+    bool mouseCaptured() const noexcept { return captured; }
+    // Cursor movement between the last two updates while captured.
+    double mouseDx() const noexcept { return dx; }
+    double mouseDy() const noexcept { return dy; }
 
    private:
-    GLFWwindow* window = nullptr;
+    void setMouseCaptured(bool shouldCapture);
 
-    double lastX = 0.0, lastY = 0.0;
-    double mdx = 0.0, mdy = 0.0;
-    double sdy = 0.0;
-    bool firstMouse = true;
-
-    static void onScroll(GLFWwindow* win, double xoff, double yoff);
+    GLFWwindow* window;
+    double lastX = 0.0;
+    double lastY = 0.0;
+    double dx = 0.0;
+    double dy = 0.0;
+    bool haveLastPosition = false;
+    bool captured = false;
+    KeyPress escapePress;
+    KeyPress clickPress;
 };
+
+}  // namespace Engine::Platform

@@ -1,0 +1,82 @@
+#include "ShadowMap.hpp"
+
+#include "VulkanCheck.hpp"
+
+namespace Engine::Gfx {
+
+ShadowMap::ShadowMap(VulkanContext& context) : context(context)
+{
+    const VkImageCreateInfo imageInfo{ .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                                       .imageType = VK_IMAGE_TYPE_2D,
+                                       .format = kDepthFormat,
+                                       .extent = { kResolution, kResolution, 1 },
+                                       .mipLevels = 1,
+                                       .arrayLayers = Render::kShadowCascadeCount,
+                                       .samples = VK_SAMPLE_COUNT_1_BIT,
+                                       .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                       .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT };
+    image = Image(context.deviceRef(), imageInfo, VK_IMAGE_ASPECT_DEPTH_BIT);
+
+    for (std::uint32_t layer = 0; layer < Render::kShadowCascadeCount; ++layer)
+        layerViews[layer] =
+            createImageView(context.device(), image.handle(), VK_IMAGE_VIEW_TYPE_2D, kDepthFormat,
+                            { .aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .levelCount = 1, .baseArrayLayer = layer, .layerCount = 1 });
+
+    // The shaders only use texelFetch, so filtering and addressing do not matter.
+    const VkSamplerCreateInfo samplerInfo{ .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                                           .magFilter = VK_FILTER_NEAREST,
+                                           .minFilter = VK_FILTER_NEAREST,
+                                           .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST };
+    VkSampler handle{};
+    vkCheck(vkCreateSampler(context.device(), &samplerInfo, nullptr, &handle), "vkCreateSampler");
+    nearestSampler = { context.device(), handle };
+}
+
+void ShadowMap::render(VkCommandBuffer cmd, const std::function<void(std::uint32_t cascade)>& drawCasters)
+{
+    // Every layer is cleared, so the previous contents can be discarded. The
+    // source stage still has to wait for last frame's reads.
+    VkImageMemoryBarrier2 barrier{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+        .srcStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+        .dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        .dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = image.handle(),
+        .subresourceRange = { .aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .levelCount = 1, .layerCount = Render::kShadowCascadeCount }
+    };
+    context.barrier(cmd, { &barrier, 1 });
+
+    const VkViewport viewport{ 0.0f, 0.0f, float(kResolution), float(kResolution), 0.0f, 1.0f };
+    const VkRect2D scissor{ { 0, 0 }, { kResolution, kResolution } };
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+
+    for (std::uint32_t cascade = 0; cascade < Render::kShadowCascadeCount; ++cascade) {
+        const VkRenderingAttachmentInfo depth{ .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                               .imageView = layerViews[cascade].get(),
+                                               .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                               .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                               .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+                                               .clearValue = { .depthStencil = { 1.0f, 0 } } };
+        const VkRenderingInfo rendering{
+            .sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = scissor, .layerCount = 1, .pDepthAttachment = &depth
+        };
+        context.beginRendering(cmd, rendering);
+        drawCasters(cascade);
+        context.endRendering(cmd);
+    }
+
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+    context.barrier(cmd, { &barrier, 1 });
+}
+
+}  // namespace Engine::Gfx

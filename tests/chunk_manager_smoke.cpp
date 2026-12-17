@@ -4,45 +4,22 @@
 #undef NDEBUG
 #endif
 
+#include "engine/voxel/Blocks.hpp"
 #include "engine/voxel/ChunkManager.hpp"
 
 #include <cassert>
-#include <chrono>
 #include <cstddef>
 #include <iostream>
-#include <thread>
 
 using namespace Engine::Voxel;
 
 int main()
 {
-    // Streaming generation must use the exact same elevation/configuration as
-    // the initial finite starter-world generator; otherwise chunk seams appear.
-    const BlockRegistry referenceBlocks = BlockRegistry::makeDefault();
-    OverworldConfig referenceConfig{};
-    referenceConfig.seed = 0xC05F05u;
-    referenceConfig.minChunkX = 3;
-    referenceConfig.maxChunkX = 3;
-    referenceConfig.minChunkZ = 3;
-    referenceConfig.maxChunkZ = 3;
-    referenceConfig.baseHeight = 8;
-    referenceConfig.heightVariation = 6;
-    referenceConfig.generateTrees = false;
-    VoxelWorld regionWorld;
-    VoxelWorld streamedWorld;
-    WorldGenerator::generateOverworld(regionWorld, referenceBlocks, referenceConfig);
-    WorldGenerator::generateChunk(streamedWorld, referenceBlocks, referenceConfig, { 3, 0, 3 });
-    for (int z = 3 * ChunkSize; z < 4 * ChunkSize; ++z)
-        for (int x = 3 * ChunkSize; x < 4 * ChunkSize; ++x)
-            for (int y = 0; y < ChunkSize * 2; ++y)
-                assert(regionWorld.getBlock(x, y, z) == streamedWorld.getBlock(x, y, z));
-
     ChunkManager manager(2);
     const StarterWorldStats starter = manager.initializeStarterWorld(0xC05F05u);
     assert(starter.blocks > 0);
-    assert(manager.loadedChunkCount() >= 40);
+    assert(manager.debugStats().activeChunks >= 40);
     const ChunkManagerDebugStats initialDebugStats = manager.debugStats();
-    assert(initialDebugStats.activeChunks == manager.loadedChunkCount());
     assert(initialDebugStats.activeBlocks > 0);
     assert(initialDebugStats.workerCount == 2);
     assert(initialDebugStats.queuedMeshJobs == 0);
@@ -65,7 +42,7 @@ int main()
             ++uploaded;
     }
     assert(uploaded > 1);
-    assert(manager.activeDirtyChunkCount() == 0);
+    assert(manager.debugStats().dirtyChunks == 0);
     const ChunkManagerDebugStats meshedDebugStats = manager.debugStats();
     assert(meshedDebugStats.dirtyChunks == 0);
     assert(meshedDebugStats.runningMeshJobs == 0);
@@ -73,23 +50,29 @@ int main()
     assert(meshedDebugStats.completedMeshJobs == 0);
 
     // An interior edit rebuilds only its owning chunk.
-    const BlockId stone = BlockRegistry::Stone;
-    assert(manager.setBlock(3, 24, 3, stone));
-    assert(manager.activeDirtyChunkCount() == 1);
-    assert(manager.scheduleDirtyMeshes(64) == 1);
+    const BlockId stone = Blocks::Stone;
+    assert(manager.setBlock(3, 90, 3, stone));
+    // The full Minecraft-height world permits edits above the generated
+    // terrain sections; those upper sections must be restored independently.
+    assert(manager.setBlock(3, 200, 3, stone));
+    assert(manager.debugStats().dirtyChunks == 2);
+    assert(manager.scheduleDirtyMeshes(64) == 2);
     manager.waitForMeshingIdle();
     auto interior = manager.takeCompletedMeshResults();
-    assert(interior.size() == 1);
-    assert(interior.front().buildSucceeded && manager.isResultCurrent(interior.front()));
-    assert(manager.markMeshUploaded(interior.front()));
+    assert(interior.size() == 2);
+    for (const auto& result : interior) {
+        assert(result.buildSucceeded && manager.isResultCurrent(result));
+        assert(manager.markMeshUploaded(result));
+    }
 
-    // A block on X+ and Z- chunk faces dirties the owner and both face neighbours.
-    assert(manager.setBlock(15, 24, 0, stone));
-    assert(manager.activeDirtyChunkCount() == 3);
-    assert(manager.scheduleDirtyMeshes(64) == 3);
+    // A block on X+ and Z- chunk faces dirties the owner, both face neighbours,
+    // and the diagonal neighbour whose AO halo also contains this voxel.
+    assert(manager.setBlock(15, 90, 0, stone));
+    assert(manager.debugStats().dirtyChunks == 4);
+    assert(manager.scheduleDirtyMeshes(64) == 4);
     // Change the same boundary immediately. Any result captured before this
     // edit must be rejected by the revision token before GPU upload.
-    assert(manager.setBlock(15, 24, 0, BlockRegistry::Dirt));
+    assert(manager.setBlock(15, 90, 0, Blocks::Dirt));
     manager.waitForMeshingIdle();
     auto edited = manager.takeCompletedMeshResults();
     bool observedStale = false;
@@ -101,7 +84,7 @@ int main()
         assert(result.buildSucceeded);
         assert(manager.markMeshUploaded(result));
     }
-    assert(observedStale || manager.activeDirtyChunkCount() > 0);
+    assert(observedStale || manager.debugStats().dirtyChunks > 0);
 
     // Drain any revision that changed while the first asynchronous job ran.
     manager.scheduleDirtyMeshes(64);
@@ -113,15 +96,16 @@ int main()
             assert(manager.markMeshUploaded(result));
     }
 
-    const std::size_t beforeMove = manager.loadedChunkCount();
+    const std::size_t beforeMove = manager.debugStats().activeChunks;
     manager.updateStreaming({ 12, 0, 12 }, 1, 16);
-    const std::size_t cachedAfterMove = manager.cachedChunkCount();
+    const std::size_t cachedAfterMove = manager.debugStats().cachedChunks;
     assert(cachedAfterMove > 0);
-    assert(manager.loadedChunkCount() < beforeMove + 40);
+    assert(manager.debugStats().activeChunks < beforeMove + 40);
 
     manager.updateStreaming({ 0, 0, 0 }, 1, 16);
     // The edit was cached with the chunk and must survive an unload/reload.
-    assert(manager.getBlock(15, 24, 0) == BlockRegistry::Dirt);
+    assert(manager.getBlock(15, 90, 0) == Blocks::Dirt);
+    assert(manager.getBlock(3, 200, 3) == stone);
     assert(manager.isChunkRenderable({ 0, 1, 0 }));
 
     // Reinitializing the world invalidates mesh results already produced for
@@ -152,7 +136,7 @@ int main()
         assert(resetManager.markMeshUploaded(result));
     }
 
-    std::cout << "ChunkManager smoke passed: initialMeshes=" << uploaded << " activeChunks=" << manager.loadedChunkCount()
-              << " cachedChunks=" << manager.cachedChunkCount() << " workers=" << manager.workerCount() << '\n';
+    std::cout << "ChunkManager smoke passed: initialMeshes=" << uploaded << " activeChunks=" << manager.debugStats().activeChunks
+              << " cachedChunks=" << manager.debugStats().cachedChunks << " workers=" << manager.workerCount() << '\n';
     return 0;
 }

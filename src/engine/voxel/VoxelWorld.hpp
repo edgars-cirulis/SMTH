@@ -10,52 +10,62 @@
 namespace Engine::Voxel {
 
 inline constexpr int ChunkSnapshotSize = ChunkSize + 2;
-inline constexpr int ChunkSnapshotBlockCount = ChunkSnapshotSize * ChunkSnapshotSize * ChunkSnapshotSize;
 
-// Immutable 18^3 neighborhood captured on the owner thread. Worker threads mesh
-// this snapshot without reading mutable world state.
+// Copy of one chunk plus a one-block border of its neighbours. Mesh workers read
+// this instead of the live world.
 struct VoxelChunkSnapshot {
     Int3 coordinate{};
     std::uint64_t revisionToken = 0;
     bool hasCenterChunk = false;
-    std::array<BlockId, ChunkSnapshotBlockCount> blocks{};
+    std::array<BlockId, ChunkSnapshotSize * ChunkSnapshotSize * ChunkSnapshotSize> blocks{};
 
-    BlockId getBlock(int worldX, int worldY, int worldZ) const noexcept
+    // Chunk-local coordinates in [-1, ChunkSize].
+    static constexpr std::size_t index(int x, int y, int z) noexcept
     {
-        const int lx = worldX - (coordinate.x * ChunkSize - 1);
-        const int ly = worldY - (coordinate.y * ChunkSize - 1);
-        const int lz = worldZ - (coordinate.z * ChunkSize - 1);
-        if (lx < 0 || lx >= ChunkSnapshotSize || ly < 0 || ly >= ChunkSnapshotSize || lz < 0 || lz >= ChunkSnapshotSize)
-            return Air;
-        return blocks[static_cast<std::size_t>(lx + ChunkSnapshotSize * (lz + ChunkSnapshotSize * ly))];
+        return static_cast<std::size_t>((x + 1) + ChunkSnapshotSize * ((z + 1) + ChunkSnapshotSize * (y + 1)));
     }
+    BlockId get(int x, int y, int z) const noexcept { return blocks[index(x, y, z)]; }
 };
 
 class VoxelWorld {
    public:
-    VoxelChunk& ensureChunk(Int3 chunkCoord);
-    bool insertChunk(Int3 chunkCoord, VoxelChunk chunk);
-    std::optional<VoxelChunk> extractChunk(Int3 chunkCoord);
-    VoxelChunkSnapshot snapshotChunk(Int3 chunkCoord) const;
-    std::uint64_t meshRevisionToken(Int3 chunkCoord) const noexcept;
-    bool markChunkMeshClean(Int3 chunkCoord, std::uint64_t revisionToken) noexcept;
-    VoxelChunk* findChunk(Int3 chunkCoord) noexcept;
-    const VoxelChunk* findChunk(Int3 chunkCoord) const noexcept;
+    VoxelChunk& ensureChunk(Int3 coord);
+    bool insertChunk(Int3 coord, VoxelChunk chunk);
+    std::optional<VoxelChunk> extractChunk(Int3 coord);
+    VoxelChunk* findChunk(Int3 coord) noexcept;
+    const VoxelChunk* findChunk(Int3 coord) const noexcept;
 
-    BlockId getBlock(int worldX, int worldY, int worldZ) const noexcept;
-    bool setBlock(int worldX, int worldY, int worldZ, BlockId id);
+    VoxelChunkSnapshot snapshotChunk(Int3 coord) const;
+    // Changes whenever blocks in the chunk or its one-voxel dependency halo change.
+    std::uint64_t meshRevisionToken(Int3 coord) const noexcept;
+    bool markChunkMeshClean(Int3 coord, std::uint64_t revisionToken) noexcept;
+
+    // World block coordinates. Out-of-bounds and unloaded blocks read as air.
+    BlockId getBlock(int x, int y, int z) const noexcept;
+    bool setBlock(int x, int y, int z, BlockId id);
 
     std::size_t chunkCount() const noexcept { return chunks.size(); }
     std::size_t blockCount() const noexcept;
     void clear() noexcept { chunks.clear(); }
+
+    const std::unordered_map<Int3, VoxelChunk, Int3Hash>& allChunks() const noexcept { return chunks; }
+    // Sorted by y, then z, then x.
     std::vector<Int3> chunkCoordinates() const;
 
    private:
-    static Int3 worldToChunk(int x, int y, int z) noexcept;
-    static Int3 worldToLocal(int x, int y, int z) noexcept;
-    void markBoundaryNeighboursDirty(Int3 chunkCoord, Int3 localCoord);
+    void markNeighboursDirty(Int3 coord) noexcept;
 
     std::unordered_map<Int3, VoxelChunk, Int3Hash> chunks;
 };
+
+// Ordering used wherever chunk processing order should be deterministic.
+constexpr bool chunkOrder(const Int3& a, const Int3& b) noexcept
+{
+    if (a.y != b.y)
+        return a.y < b.y;
+    if (a.z != b.z)
+        return a.z < b.z;
+    return a.x < b.x;
+}
 
 }  // namespace Engine::Voxel

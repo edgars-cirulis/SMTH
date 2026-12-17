@@ -1,32 +1,28 @@
 #pragma once
 
-#include "BlockRegistry.hpp"
+#include "Blocks.hpp"
 #include "VoxelWorld.hpp"
 
-#include <string>
+#include <string_view>
 #include <vector>
 
 namespace Engine::Voxel {
 
+// A floor plan: '#' is a wall, 'D' a doorway, '.' open floor, ' ' nothing.
 struct DungeonBlueprint {
-    std::string name;
-    std::vector<std::string> layout;
+    std::vector<std::string_view> layout;
     int wallHeight = 5;
-    BlockId floorBlock = BlockRegistry::Brick;
-    BlockId wallBlock = BlockRegistry::Stone;
-    BlockId accentBlock = BlockRegistry::Moss;
+    BlockId floorBlock = Blocks::Brick;
+    BlockId wallBlock = Blocks::Stone;
+    BlockId accentBlock = Blocks::Moss;  // Scattered along the tops of walls.
+
+    int width() const;
+    int depth() const { return static_cast<int>(layout.size()); }
 };
 
-struct DungeonBuildResult {
-    Int3 origin{};
-    Int3 size{};
-    std::size_t blocksPlaced = 0;
-};
+DungeonBlueprint makeCryptBlueprint();
 
-class DungeonBuilder {
-   public:
-    static DungeonBlueprint makeCryptBlueprint();
-    static DungeonBuildResult build(VoxelWorld& world, const DungeonBlueprint& blueprint, Int3 origin);
-};
+// Places the blueprint with its floor at origin.y. Returns the number of blocks placed.
+std::size_t buildDungeon(VoxelWorld& world, const DungeonBlueprint& blueprint, Int3 origin);
 
 }  // namespace Engine::Voxel

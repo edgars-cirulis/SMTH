@@ -4,7 +4,6 @@
 #undef NDEBUG
 #endif
 
-#include "engine/voxel/BlockRegistry.hpp"
 #include "engine/voxel/GreedyMesher.hpp"
 #include "engine/voxel/StarterWorld.hpp"
 #include "engine/voxel/VoxelWorld.hpp"
@@ -19,16 +18,15 @@ using namespace Engine::Voxel;
 
 int main()
 {
-    const BlockRegistry blocks = BlockRegistry::makeDefault();
     VoxelWorld world;
-    const StarterWorldStats stats = StarterWorldBuilder::build(world, blocks);
+    const StarterWorldStats stats = buildStarterWorld(world);
 
     std::size_t gpuMeshCount = 0;
     std::size_t totalVertices = 0;
     std::size_t totalIndices = 0;
 
     for (const Int3 coord : world.chunkCoordinates()) {
-        const VoxelMeshData mesh = GreedyMesher::build(world, coord, blocks);
+        const VoxelMeshData mesh = GreedyMesher::build(world, coord);
         if (mesh.empty())
             continue;
 
@@ -40,12 +38,14 @@ int main()
         assert(mesh.indices.size() <= std::numeric_limits<std::uint32_t>::max());
         assert(mesh.indices.size() % 3 == 0);
 
-        const float minX = float(coord.x * ChunkSize);
-        const float minY = float(coord.y * ChunkSize);
-        const float minZ = float(coord.z * ChunkSize);
-        const float maxX = minX + float(ChunkSize);
-        const float maxY = minY + float(ChunkSize);
-        const float maxZ = minZ + float(ChunkSize);
+        // Mesher output is chunk-local so far-world coordinates retain block
+        // precision after the renderer applies a camera-relative transform.
+        constexpr float minX = 0.0f;
+        constexpr float minY = 0.0f;
+        constexpr float minZ = 0.0f;
+        constexpr float maxX = float(ChunkSize);
+        constexpr float maxY = float(ChunkSize);
+        constexpr float maxZ = float(ChunkSize);
 
         for (const std::uint32_t index : mesh.indices)
             assert(index < mesh.vertices.size());
@@ -66,9 +66,6 @@ int main()
     assert(totalVertices > 0 && totalIndices > 0);
     assert(stats.chunks == world.chunkCount());
 
-    // Independent chunk meshing must not accidentally collapse into a single
-    // world-sized mesh: at least several spatially distinct chunk coordinates
-    // must produce separately indexable mesh payloads.
     std::cout << "Voxel chunk mesh smoke passed: sourceChunks=" << world.chunkCount() << " gpuMeshes=" << gpuMeshCount
               << " vertices=" << totalVertices << " triangles=" << totalIndices / 3 << '\n';
     return 0;

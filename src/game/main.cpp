@@ -7,23 +7,26 @@
 #include <windows.h>
 #endif
 
+namespace {
+void reportFatal(const char* message)
+{
+    std::fprintf(stderr, "Fatal error: %s\n", message);
+#if defined(_WIN32)
+    MessageBoxA(nullptr, message, "Fatal error", MB_OK | MB_ICONERROR);
+#endif
+}
+}  // namespace
+
 int main()
 {
     try {
-        App app;
+        Game::App app;
         app.run();
         return 0;
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "Fatal error: %s\n", e.what());
-#if defined(_WIN32)
-        MessageBoxA(nullptr, e.what(), "Fatal error", MB_OK | MB_ICONERROR);
-#endif
-        return 1;
+        reportFatal(e.what());
     } catch (...) {
-        std::fprintf(stderr, "Fatal error: unknown exception\n");
-#if defined(_WIN32)
-        MessageBoxA(nullptr, "Unknown exception", "Fatal error", MB_OK | MB_ICONERROR);
-#endif
-        return 1;
+        reportFatal("unknown exception");
     }
+    return 1;
 }

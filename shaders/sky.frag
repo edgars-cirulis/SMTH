@@ -1,19 +1,22 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
-layout(push_constant) uniform PC {
-    vec3 camForward;
+#include "color.glsl"
+
+// Mirrors Engine::Render::SkyPush.
+layout(push_constant) uniform SkyPush {
+    vec3 forward;
     float tanHalfFov;
-    vec3 camRight;
+    vec3 right;
     float aspect;
-    vec3 camUp;
+    vec3 up;
     float time;
-    vec3 sunDir;
-    float _pad;
+    vec3 sunDirection;
+    float manualSrgb;
 } pc;
 
 layout(location = 0) in vec2 vNdc;
 layout(location = 0) out vec4 outColor;
-
 
 float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 345.45));
@@ -44,31 +47,26 @@ float fbm(vec2 p) {
 }
 
 void main() {
-
     vec2 uv = vec2(vNdc.x, -vNdc.y);
     vec3 dir = normalize(
-        pc.camForward +
-        uv.x * pc.camRight * (pc.tanHalfFov * pc.aspect) +
-        uv.y * pc.camUp * pc.tanHalfFov
+        pc.forward +
+        uv.x * pc.right * (pc.tanHalfFov * pc.aspect) +
+        uv.y * pc.up * pc.tanHalfFov
     );
-
 
     float h = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 zenith = vec3(0.055, 0.12, 0.27);
     vec3 horizon = vec3(0.34, 0.50, 0.65);
     vec3 sky = mix(horizon, zenith, pow(h, 1.55));
 
-
-    vec3 sdir = normalize(pc.sunDir);
+    vec3 sdir = normalize(pc.sunDirection);
     float sunDot = clamp(dot(dir, sdir), 0.0, 1.0);
     float sunCore = smoothstep(0.99935, 1.0, sunDot);
     float sunHalo = smoothstep(0.975, 1.0, sunDot) * 0.22;
     vec3 sunCol = vec3(1.0, 0.90, 0.72) * (sunCore * 3.2 + sunHalo);
     sky += vec3(0.16, 0.12, 0.075) * pow(sunDot, 28.0);
 
-
-
-    // Keep cloud coverage near the horizon and use a defined smoothstep order.
+    // Clouds only in a band above the horizon.
     float cloudMask = smoothstep(0.04, 0.20, dir.y) * (1.0 - smoothstep(0.68, 0.86, dir.y));
     vec2 p = dir.xz / max(0.22, dir.y + 0.30);
     p *= 0.38;
@@ -82,11 +80,7 @@ void main() {
     vec3 col = mix(sky, cloudCol, clouds * 0.72);
     col += sunCol;
 
-    const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
-    col = clamp((col * (a * col + b)) / (col * (c * col + d) + e), 0.0, 1.0);
-    // The sky and mesh now use the same swapchain-dependent output transfer.
-    if (pc._pad > 0.5)
-        col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+    col = toSwapchain(col, pc.manualSrgb > 0.5);
 
     outColor = vec4(col, 1.0);
 }

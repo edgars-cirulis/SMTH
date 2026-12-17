@@ -8,8 +8,24 @@ namespace Engine::Voxel {
 
 using BlockId = std::uint16_t;
 inline constexpr BlockId Air = 0;
+
 inline constexpr int ChunkSize = 16;
 inline constexpr int ChunkBlockCount = ChunkSize * ChunkSize * ChunkSize;
+
+// Overworld bounds: a 59,999,968-block square border and 384 vertical blocks.
+// Rendering uses a camera-relative origin to keep sub-block precision far out.
+inline constexpr int WorldBorderBlocks = 29'999'984;
+inline constexpr int WorldMinY = -64;
+inline constexpr int WorldMaxY = 319;
+inline constexpr int WorldMinChunkY = -4;
+inline constexpr int WorldMaxChunkY = 19;
+
+// Terrain is generated in the lower part of the world only. Sections above the
+// surface are created when something is placed in them.
+inline constexpr int TerrainMinChunkY = WorldMinChunkY;
+inline constexpr int TerrainMaxChunkY = 5;
+
+inline constexpr int DefaultViewDistanceChunks = 6;
 
 struct Int3 {
     int x = 0;
@@ -22,8 +38,7 @@ struct Int3 {
 struct Int3Hash {
     std::size_t operator()(const Int3& value) const noexcept
     {
-        // SplitMix-style combination; signed coordinates are intentionally
-        // converted to uint32_t so negative world coordinates remain stable.
+        // SplitMix64 finaliser per axis; negative coordinates wrap to uint32.
         const auto mix = [](std::uint64_t x) {
             x += 0x9e3779b97f4a7c15ull;
             x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
@@ -37,6 +52,18 @@ struct Int3Hash {
     }
 };
 
+constexpr int floorDiv(int value, int divisor)
+{
+    const int quotient = value / divisor;
+    return value % divisor < 0 ? quotient - 1 : quotient;
+}
+
+constexpr int floorMod(int value, int divisor)
+{
+    const int remainder = value % divisor;
+    return remainder < 0 ? remainder + divisor : remainder;
+}
+
 struct Float2 {
     float x = 0.0f;
     float y = 0.0f;
@@ -48,22 +75,12 @@ struct Float3 {
     float z = 0.0f;
 };
 
-struct Float4 {
-    float x = 1.0f;
-    float y = 1.0f;
-    float z = 1.0f;
-    float w = 1.0f;
-};
-
-// A renderer-neutral vertex. The Vulkan adapter can convert this to the
-// engine's existing Vertex layout without coupling the voxel core to Vulkan.
+// Chunk-local mesh vertex. The renderer uploads this layout unchanged.
 struct VoxelVertex {
     Float3 position{};
     Float3 normal{ 0.0f, 1.0f, 0.0f };
-    Float2 uv{};
-    Float4 color{};
-    BlockId block = Air;
-    std::uint8_t textureTile = 0;
+    Float2 uv{};  // In block units, so the texture repeats across merged quads.
+    std::uint32_t textureTile = 0;
     float ambientOcclusion = 1.0f;
 };
 
@@ -74,18 +91,5 @@ struct VoxelMeshData {
     bool empty() const noexcept { return indices.empty(); }
     std::size_t triangleCount() const noexcept { return indices.size() / 3; }
 };
-
-constexpr int floorDiv(int value, int divisor)
-{
-    const int quotient = value / divisor;
-    const int remainder = value % divisor;
-    return remainder < 0 ? quotient - 1 : quotient;
-}
-
-constexpr int floorMod(int value, int divisor)
-{
-    const int remainder = value % divisor;
-    return remainder < 0 ? remainder + divisor : remainder;
-}
 
 }  // namespace Engine::Voxel

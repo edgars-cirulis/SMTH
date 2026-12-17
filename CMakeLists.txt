@@ -7,28 +7,37 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Keep diagnostics target-scoped so third-party dependencies do not inherit
-# project-specific warning policy.
-function(csos_enable_warnings TARGET_NAME)
-  if (MSVC)
-    target_compile_options(${TARGET_NAME} PRIVATE /W4 /permissive-)
-  else()
-    target_compile_options(${TARGET_NAME} PRIVATE -Wall -Wextra -Wpedantic)
-  endif()
-endfunction()
-
 if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
   set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS Debug Release RelWithDebInfo MinSizeRel)
 endif()
 
 option(CSOS_BUILD_GAME "Build the Vulkan client and compile its shaders" ON)
+option(LTO "Enable LTO for the Vulkan client in Release/RelWithDebInfo (Clang)" ON)
+option(ASAN "Enable AddressSanitizer for the Vulkan client in Debug (Clang)" OFF)
+
 find_package(Threads REQUIRED)
 
-# CPU voxel simulation is a standalone library. Both the Vulkan client and
-# CPU regression tests consume the same compiled implementation.
+# Settings for our own targets; third-party dependencies do not inherit them.
+function(csos_configure_target target)
+  if (MSVC)
+    target_compile_options(${target} PRIVATE /W4 /permissive- /Zc:__cplusplus /Zc:inline)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+  # Designated initializers that leave members at their defaults are intended.
+  target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wno-missing-field-initializers>)
+  target_compile_definitions(${target} PRIVATE
+    NOMINMAX WIN32_LEAN_AND_MEAN
+    $<$<CONFIG:Debug,RelWithDebInfo>:CSOS_DIAGNOSTICS>
+  )
+  target_include_directories(${target} PUBLIC src)
+  target_compile_features(${target} PUBLIC cxx_std_23)
+endfunction()
+
+# --- CPU libraries, shared by the client and the tests -----------------------
+
 add_library(voxel_core STATIC
-  src/engine/voxel/BlockRegistry.cpp
   src/engine/voxel/VoxelWorld.cpp
   src/engine/voxel/GreedyMesher.cpp
   src/engine/voxel/WorldGenerator.cpp
@@ -36,28 +45,34 @@ add_library(voxel_core STATIC
   src/engine/voxel/StarterWorld.cpp
   src/engine/voxel/ChunkManager.cpp
 )
-target_include_directories(voxel_core PUBLIC src)
+csos_configure_target(voxel_core)
 target_link_libraries(voxel_core PUBLIC Threads::Threads)
-target_compile_features(voxel_core PUBLIC cxx_std_23)
-csos_enable_warnings(voxel_core)
 
-# Keep CPU-only tests concise and ensure they link the same voxel code as the game.
-function(csos_add_cpu_test TARGET_NAME SOURCE_FILE)
-  add_executable(${TARGET_NAME} ${SOURCE_FILE})
-  target_include_directories(${TARGET_NAME} PRIVATE src)
-  target_compile_features(${TARGET_NAME} PRIVATE cxx_std_23)
-  csos_enable_warnings(${TARGET_NAME})
-  add_test(NAME ${TARGET_NAME} COMMAND ${TARGET_NAME})
-endfunction()
+add_library(texture_core STATIC src/engine/gfx/TextureMipChain.cpp)
+csos_configure_target(texture_core)
+
+# Camera, shadow, overlay and player code: needs GLM but no GPU or window.
+if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
+  add_library(game_core STATIC
+    src/engine/render/DebugText.cpp
+    src/engine/render/DiagnosticsOverlay.cpp
+    src/engine/render/ShadowCascades.cpp
+    src/game/Player.cpp
+  )
+  csos_configure_target(game_core)
+  target_include_directories(game_core SYSTEM PUBLIC external/glm)
+  target_link_libraries(game_core PUBLIC voxel_core)
+endif()
+
+# --- Vulkan client -----------------------------------------------------------
 
 if (CSOS_BUILD_GAME)
-  # Source ZIPs contain the submodule declarations but not the dependency
-  # working trees. Fail early with exact setup commands when they are absent.
-  if (NOT EXISTS "${CMAKE_SOURCE_DIR}/external/glfw/CMakeLists.txt")
+  # Source archives carry the submodule declarations but not their contents.
+  if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glfw/CMakeLists.txt")
     message(FATAL_ERROR
       "external/glfw is missing. Clone GLFW with: git clone https://github.com/glfw/glfw.git external/glfw")
   endif()
-  if (NOT EXISTS "${CMAKE_SOURCE_DIR}/external/glm/glm/glm.hpp")
+  if (NOT TARGET game_core)
     message(FATAL_ERROR
       "external/glm is missing. Clone GLM with: git clone https://github.com/g-truc/glm.git external/glm")
   endif()
@@ -70,224 +85,112 @@ if (CSOS_BUILD_GAME)
   set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
   add_subdirectory(external/glfw)
 
-  add_library(glm_header INTERFACE)
-  target_include_directories(glm_header INTERFACE external/glm)
+  add_library(engine STATIC
+    src/engine/gfx/ChunkRenderer.cpp
+    src/engine/gfx/MaterialAtlas.cpp
+    src/engine/gfx/Pipelines.cpp
+    src/engine/gfx/Renderer.cpp
+    src/engine/gfx/Resources.cpp
+    src/engine/gfx/ShadowMap.cpp
+    src/engine/gfx/TgaImage.cpp
+    src/engine/gfx/Uploader.cpp
+    src/engine/gfx/VulkanContext.cpp
+    src/engine/platform/Input.cpp
+    src/engine/platform/Window.cpp
+  )
+  csos_configure_target(engine)
+  target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw game_core texture_core)
+  # Keeps GLFW from pulling in OpenGL headers.
+  target_compile_definitions(engine PUBLIC GLFW_INCLUDE_NONE)
 
-  set(SHADER_DIR ${CMAKE_SOURCE_DIR}/shaders)
+  add_executable(CSOS
+    src/game/App.cpp
+    src/game/main.cpp
+  )
+  csos_configure_target(CSOS)
+  target_link_libraries(CSOS PRIVATE engine)
+  set_target_properties(CSOS PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:CSOS>")
+
+  if (MSVC)
+    target_compile_options(engine PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:/Gy /Gw>)
+    target_link_options(CSOS PRIVATE
+      $<$<CONFIG:Debug,RelWithDebInfo>:/DEBUG:FULL>
+      $<$<CONFIG:Release,RelWithDebInfo>:/OPT:REF /OPT:ICF /INCREMENTAL:NO>
+    )
+  endif()
+
+  # clang-cl needs no extra linker flags for either of these.
+  if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    if (LTO)
+      target_compile_options(engine PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:-flto>)
+      if (NOT MSVC)
+        target_link_options(CSOS PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:-flto>)
+      endif()
+    endif()
+    if (ASAN)
+      target_compile_options(engine PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
+      if (NOT MSVC)
+        target_link_options(CSOS PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
+      endif()
+    endif()
+  endif()
+
+  # Shaders are compiled into the build tree and, like the assets, copied next
+  # to the executable on every build.
+  if (TARGET Vulkan::glslc)
+    set(GLSLC Vulkan::glslc)
+  else()
+    find_program(GLSLC glslc HINTS ENV VULKAN_SDK PATH_SUFFIXES Bin bin REQUIRED)
+  endif()
+
   set(SHADER_OUT ${CMAKE_BINARY_DIR}/shaders)
   file(MAKE_DIRECTORY ${SHADER_OUT})
+  file(GLOB SHADER_SOURCES CONFIGURE_DEPENDS shaders/*.vert shaders/*.frag)
+  file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS shaders/*.glsl)
 
-  set(GLSLC_EXE "")
-  if (TARGET Vulkan::glslc)
-    set(GLSLC_EXE Vulkan::glslc)
-  else()
-    find_program(GLSLC_EXE glslc HINTS ENV VULKAN_SDK PATH_SUFFIXES Bin bin)
-  endif()
-  if (NOT GLSLC_EXE)
-    message(FATAL_ERROR "glslc not found")
-  endif()
-
-  set(SPVS "")
-  function(compile_shader SRC)
-    get_filename_component(FILE ${SRC} NAME)
-    set(OUT ${SHADER_OUT}/${FILE}.spv)
+  set(SPIRV_FILES "")
+  foreach(source IN LISTS SHADER_SOURCES)
+    get_filename_component(name ${source} NAME)
+    set(output ${SHADER_OUT}/${name}.spv)
     add_custom_command(
-      OUTPUT ${OUT}
-      COMMAND ${GLSLC_EXE} -O ${SRC} -o ${OUT}
-      MAIN_DEPENDENCY ${SRC}
-      DEPENDS ${SHADER_DIR}/shared.glsl
+      OUTPUT ${output}
+      COMMAND ${GLSLC} -O ${source} -o ${output}
+      MAIN_DEPENDENCY ${source}
+      DEPENDS ${SHADER_INCLUDES}
       VERBATIM
     )
-    list(APPEND SPVS ${OUT})
-    set(SPVS "${SPVS}" PARENT_SCOPE)
-  endfunction()
-
-  function(compile_shader_variant SRC SUFFIX DEFINE)
-    get_filename_component(FILE ${SRC} NAME)
-    set(OUT ${SHADER_OUT}/${FILE}.${SUFFIX}.spv)
-    add_custom_command(
-      OUTPUT ${OUT}
-      COMMAND ${GLSLC_EXE} -O -D${DEFINE}=1 ${SRC} -o ${OUT}
-      MAIN_DEPENDENCY ${SRC}
-      DEPENDS ${SHADER_DIR}/shared.glsl
-      VERBATIM
-    )
-    list(APPEND SPVS ${OUT})
-    set(SPVS "${SPVS}" PARENT_SCOPE)
-  endfunction()
-  compile_shader(${SHADER_DIR}/sky.vert)
-  compile_shader(${SHADER_DIR}/sky.frag)
-  compile_shader(${SHADER_DIR}/mesh.vert)
-  compile_shader(${SHADER_DIR}/mesh.frag)
-  compile_shader(${SHADER_DIR}/depth.vert)
-  compile_shader(${SHADER_DIR}/depth.frag)
-  compile_shader(${SHADER_DIR}/shadow.vert)
-  compile_shader(${SHADER_DIR}/shadow.frag)
-  compile_shader(${SHADER_DIR}/debug_overlay.vert)
-  compile_shader(${SHADER_DIR}/debug_overlay.frag)
-
-  # Compile both GTAO storage-image variants. VulkanContext selects R16_SFLOAT
-  # when shaderStorageImageExtendedFormats is enabled and supported; otherwise
-  # the renderer uses the portable R32_SFLOAT variant.
-  foreach(GTAO_SHADER gtao.comp gtao_blur.comp gtao_upsample.comp)
-    compile_shader(${SHADER_DIR}/${GTAO_SHADER})
-    compile_shader_variant(${SHADER_DIR}/${GTAO_SHADER} r32 GTAO_STORAGE_R32)
+    list(APPEND SPIRV_FILES ${output})
   endforeach()
 
-  list(REMOVE_DUPLICATES SPVS)
-  add_custom_target(Shaders ALL DEPENDS ${SPVS})
-
-add_library(engine STATIC
-  src/engine/gfx/Mesh.cpp
-  src/engine/gfx/Renderer.cpp
-  src/engine/gfx/RenderGraph.cpp
-  src/engine/gfx/UploadManager.cpp
-  src/engine/gfx/VulkanContext.cpp
-  src/engine/gfx/VulkanHelpers.cpp
-  src/engine/platform/Input.cpp
-)
-
-add_executable(CSOS
-  src/game/App.cpp
-  src/game/Camera.cpp
-  src/game/main.cpp
-)
-
-csos_enable_warnings(engine)
-csos_enable_warnings(CSOS)
-
-add_dependencies(CSOS Shaders)
-
-target_include_directories(engine PUBLIC src)
-target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw glm_header Threads::Threads voxel_core)
-target_link_libraries(CSOS PRIVATE engine)
-target_compile_definitions(engine PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-target_compile_definitions(engine PUBLIC GLM_ENABLE_EXPERIMENTAL)
-target_compile_definitions(engine PRIVATE
-  $<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:CFGC_DIAGNOSTICS=1>
-)
-
-set_property(TARGET engine PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
-set_property(TARGET CSOS PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
-
-if (MSVC)
-  target_compile_options(engine PRIVATE
-    /permissive-
-    /EHsc
-    /Zc:__cplusplus
-    /Zc:inline
-
-    "$<$<CONFIG:Debug>:/Od>"
-    "$<$<CONFIG:Debug>:/Ob0>"
-    "$<$<CONFIG:Debug>:/Zi>"
-    "$<$<CONFIG:Debug>:/RTC1>"
-    "$<$<CONFIG:Debug>:/Oy->"
-
-    # RelWithDebInfo: omit /Ob2 so it does not override MSVC's /Ob1 default.
-    "$<$<CONFIG:RelWithDebInfo>:/O2>"
-    "$<$<CONFIG:RelWithDebInfo>:/Zi>"
-    "$<$<CONFIG:RelWithDebInfo>:/DNDEBUG>"
-
-    "$<$<CONFIG:Release>:/O2>"
-    "$<$<CONFIG:Release>:/DNDEBUG>"
-
-    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/Gy>"
-    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/Gw>"
+  add_custom_target(CSOSRuntimeFiles
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${SHADER_OUT} "$<TARGET_FILE_DIR:CSOS>/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets "$<TARGET_FILE_DIR:CSOS>/assets"
+    DEPENDS ${SPIRV_FILES}
+    VERBATIM
   )
-
-  target_link_options(engine PRIVATE
-    "$<$<OR:$<CONFIG:Debug>,$<CONFIG:RelWithDebInfo>>:/DEBUG:FULL>"
-    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/OPT:REF>"
-    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/OPT:ICF>"
-    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:/INCREMENTAL:NO>"
-  )
+  add_dependencies(CSOS CSOSRuntimeFiles)
 endif()
 
-option(LTO "Enable LTO in Release/RelWithDebInfo" ON)
-if (CSOS_BUILD_GAME AND LTO AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  target_compile_options(engine PRIVATE
-    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-flto>"
-  )
-  target_link_options(engine PRIVATE
-    "$<$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>>:-flto>"
-  )
-endif()
-
-option(ASAN "Enable AddressSanitizer in Debug (clang-cl)" OFF)
-if (CSOS_BUILD_GAME AND ASAN AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  target_compile_options(engine PRIVATE "$<$<CONFIG:Debug>:-fsanitize=address>")
-  target_link_options(engine PRIVATE "$<$<CONFIG:Debug>:-fsanitize=address>")
-endif()
-
-add_custom_command(TARGET CSOS POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:CSOS>/shaders
-  COMMAND ${CMAKE_COMMAND} -E copy_directory
-          ${SHADER_OUT}
-          $<TARGET_FILE_DIR:CSOS>/shaders
-)
-
-endif() # CSOS_BUILD_GAME
+# --- Tests -------------------------------------------------------------------
 
 include(CTest)
-if (BUILD_TESTING AND CSOS_BUILD_GAME)
-  add_executable(camera_frustum_smoke
-    tests/camera_frustum_smoke.cpp
-    src/game/Camera.cpp
-    src/engine/platform/Input.cpp
-  )
-  csos_enable_warnings(camera_frustum_smoke)
-  target_include_directories(camera_frustum_smoke PRIVATE src)
-  target_link_libraries(camera_frustum_smoke PRIVATE glm_header glfw)
-  target_compile_features(camera_frustum_smoke PRIVATE cxx_std_23)
-  add_test(NAME camera_frustum_smoke COMMAND camera_frustum_smoke)
-endif()
-
-if (BUILD_TESTING AND CSOS_BUILD_GAME)
-  add_executable(scene_ecs_smoke tests/scene_ecs_smoke.cpp)
-  csos_enable_warnings(scene_ecs_smoke)
-  target_link_libraries(scene_ecs_smoke PRIVATE glm_header)
-  target_include_directories(scene_ecs_smoke PRIVATE src)
-  target_compile_features(scene_ecs_smoke PRIVATE cxx_std_23)
-  add_test(NAME scene_ecs_smoke COMMAND scene_ecs_smoke)
-endif()
-
-
-
 if (BUILD_TESTING)
-  csos_add_cpu_test(small_fn_smoke tests/small_fn_smoke.cpp)
-  csos_add_cpu_test(shadow_projection_smoke tests/shadow_projection_smoke.cpp)
-  csos_add_cpu_test(shadow_cascade_policy_smoke tests/shadow_cascade_policy_smoke.cpp)
-  csos_add_cpu_test(vulkan_feature_policy_smoke tests/vulkan_feature_policy_smoke.cpp)
-  csos_add_cpu_test(gtao_policy_smoke tests/gtao_policy_smoke.cpp)
-  csos_add_cpu_test(lighting_policy_smoke tests/lighting_policy_smoke.cpp)
-  csos_add_cpu_test(frame_timing_smoke tests/frame_timing_smoke.cpp)
-  csos_add_cpu_test(voxel_ao_smoke tests/voxel_ao_smoke.cpp)
-  csos_add_cpu_test(voxel_world_smoke tests/voxel_world_smoke.cpp)
-  csos_add_cpu_test(voxel_chunk_mesh_smoke tests/voxel_chunk_mesh_smoke.cpp)
-  csos_add_cpu_test(chunk_manager_smoke tests/chunk_manager_smoke.cpp)
-  csos_add_cpu_test(debug_overlay_smoke tests/debug_overlay_smoke.cpp)
+  # Tests undefine NDEBUG before including <cassert>, so they also check in
+  # Release builds.
+  function(csos_add_test name library)
+    add_executable(${name} tests/${name}.cpp)
+    csos_configure_target(${name})
+    target_link_libraries(${name} PRIVATE ${library})
+    add_test(NAME ${name} COMMAND ${name})
+  endfunction()
 
-  target_link_libraries(voxel_ao_smoke PRIVATE voxel_core)
-  target_link_libraries(voxel_world_smoke PRIVATE voxel_core)
-  target_link_libraries(voxel_chunk_mesh_smoke PRIVATE voxel_core)
-  target_link_libraries(chunk_manager_smoke PRIVATE voxel_core)
-endif()
-
-# GTAO image-format fallback policy test (requires Vulkan headers).
-if (BUILD_TESTING AND CSOS_BUILD_GAME)
-  add_executable(gtao_format_policy_smoke tests/gtao_format_policy_smoke.cpp)
-  csos_enable_warnings(gtao_format_policy_smoke)
-  target_include_directories(gtao_format_policy_smoke PRIVATE src)
-  target_link_libraries(gtao_format_policy_smoke PRIVATE Vulkan::Vulkan)
-  target_compile_features(gtao_format_policy_smoke PRIVATE cxx_std_23)
-  add_test(NAME gtao_format_policy_smoke COMMAND gtao_format_policy_smoke)
-endif()
-
-# RenderGraph image-use mapping smoke test (requires the Vulkan engine).
-if (BUILD_TESTING AND CSOS_BUILD_GAME)
-  add_executable(render_graph_image_use_smoke tests/render_graph_image_use_smoke.cpp)
-  csos_enable_warnings(render_graph_image_use_smoke)
-  target_link_libraries(render_graph_image_use_smoke PRIVATE engine)
-  target_compile_features(render_graph_image_use_smoke PRIVATE cxx_std_23)
-  add_test(NAME render_graph_image_use_smoke COMMAND render_graph_image_use_smoke)
+  csos_add_test(voxel_world_smoke voxel_core)
+  csos_add_test(voxel_chunk_mesh_smoke voxel_core)
+  csos_add_test(voxel_ao_smoke voxel_core)
+  csos_add_test(chunk_manager_smoke voxel_core)
+  csos_add_test(texture_mip_streaming_smoke texture_core)
+  if (TARGET game_core)
+    csos_add_test(shadow_cascades_smoke game_core)
+    csos_add_test(player_smoke game_core)
+  endif()
 endif()

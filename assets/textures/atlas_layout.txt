@@ -1,0 +1,28 @@
+CSOS Voxel Material Atlas
+Columns: 5
+Rows: 4
+Tile: 32x32
+Gutter: 16px extruded
+Cell: 64x64
+Atlas: 320x256
+
+0: grass_top
+1: grass_side
+2: dirt
+3: stone
+4: sand
+5: oak_bark
+6: oak_end
+7: oak_leaves
+8: brick
+9: moss
+10: water
+11: snow
+12: clay
+13: autumn_leaves
+14: pine_leaves
+15: dark_stone
+16: birch_bark
+17: pine_bark
+18: cobblestone
+19: granite

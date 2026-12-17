@@ -1,58 +1,72 @@
 #include "Input.hpp"
+
 #include <GLFW/glfw3.h>
 
-void Input::attach(GLFWwindow* win)
-{
-    window = win;
-    glfwSetWindowUserPointer(window, this);
-    glfwSetScrollCallback(window, &Input::onScroll);
-    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+namespace Engine::Platform {
 
-    if (glfwRawMouseMotionSupported()) {
-        glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
-    }
+Input::Input(GLFWwindow* window) : window(window)
+{
+    setMouseCaptured(true);
+}
+
+bool Input::windowFocused() const
+{
+    return glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE;
+}
+
+void Input::setMouseCaptured(bool shouldCapture)
+{
+    if (captured == shouldCapture || (shouldCapture && !windowFocused()))
+        return;
+
+    captured = shouldCapture;
+    glfwSetInputMode(window, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+    if (glfwRawMouseMotionSupported())
+        glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, captured ? GLFW_TRUE : GLFW_FALSE);
+
+    // Changing the cursor mode can warp the cursor. Skip that jump.
+    haveLastPosition = false;
 }
 
 void Input::update()
 {
-    if (!window)
+    dx = 0.0;
+    dy = 0.0;
+
+    if (!windowFocused()) {
+        setMouseCaptured(false);
+        haveLastPosition = false;
+        escapePress = {};
+        clickPress = {};
         return;
-
-    double x, y;
-    glfwGetCursorPos(window, &x, &y);
-
-    if (firstMouse) {
-        lastX = x;
-        lastY = y;
-        firstMouse = false;
     }
 
-    mdx = x - lastX;
-    mdy = y - lastY;
+    const bool escapeDown = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
+    if (escapePress(escapeDown))
+        setMouseCaptured(false);
+
+    const bool clicked = clickPress(glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS);
+    if (clicked && !escapeDown)
+        setMouseCaptured(true);
+
+    if (!captured)
+        return;
+
+    double x = 0.0;
+    double y = 0.0;
+    glfwGetCursorPos(window, &x, &y);
+    if (haveLastPosition) {
+        dx = x - lastX;
+        dy = y - lastY;
+    }
     lastX = x;
     lastY = y;
+    haveLastPosition = true;
 }
 
 bool Input::keyDown(int glfwKey) const
 {
-    return window && glfwGetKey(window, glfwKey) == GLFW_PRESS;
+    return windowFocused() && glfwGetKey(window, glfwKey) == GLFW_PRESS;
 }
 
-bool Input::mouseDown(int glfwButton) const
-{
-    return window && glfwGetMouseButton(window, glfwButton) == GLFW_PRESS;
-}
-
-void Input::endFrame() noexcept
-{
-    sdy = 0.0;
-}
-
-void Input::onScroll(GLFWwindow* win, double, double yoff)
-{
-    auto* self = static_cast<Input*>(glfwGetWindowUserPointer(win));
-    if (!self)
-        return;
-
-    self->sdy += yoff;
-}
+}  // namespace Engine::Platform

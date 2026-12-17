@@ -2,9 +2,8 @@
 #undef NDEBUG
 #endif
 
-#include "engine/voxel/BlockRegistry.hpp"
+#include "engine/voxel/Blocks.hpp"
 #include "engine/voxel/GreedyMesher.hpp"
-#include "engine/voxel/VoxelAoPolicy.hpp"
 #include "engine/voxel/VoxelWorld.hpp"
 
 #include <algorithm>
@@ -17,16 +16,15 @@ using namespace Engine::Voxel;
 
 int main()
 {
-    const BlockRegistry blocks = BlockRegistry::makeDefault();
     VoxelWorld world;
 
     // Target block: the top face remains visible. Two blocks placed just above
     // and around one corner should darken only that corner, not the whole face.
-    world.setBlock(0, 0, 0, BlockRegistry::Grass);
-    world.setBlock(0, 1, -1, BlockRegistry::Stone);
-    world.setBlock(-1, 1, 0, BlockRegistry::Stone);
+    world.setBlock(0, 0, 0, Blocks::Grass);
+    world.setBlock(0, 1, -1, Blocks::Stone);
+    world.setBlock(-1, 1, 0, Blocks::Stone);
 
-    const VoxelMeshData mesh = GreedyMesher::build(world, { 0, 0, 0 }, blocks);
+    const VoxelMeshData mesh = GreedyMesher::build(world, { 0, 0, 0 });
     assert(!mesh.empty());
 
     float minimumTopAo = 1.0f;
@@ -50,13 +48,10 @@ int main()
     // Every emitted AO value remains one of the four calibrated levels. This
     // protects the four individual corner samples from accidental averaging.
     for (const VoxelVertex& vertex : mesh.vertices) {
-        assert(vertex.ambientOcclusion >= kVoxelAoMinimumVisibility - 1.0e-4f);
+        assert(vertex.ambientOcclusion >= float(kAoLevels.back()) / 255.0f - 1.0e-4f);
         assert(vertex.ambientOcclusion <= 1.0f);
         const int quantizedByte = static_cast<int>(std::lround(vertex.ambientOcclusion * 255.0f));
-        bool isQuantizedLevel = false;
-        for (const std::uint8_t level : kVoxelAoQuantizedLevels)
-            isQuantizedLevel = isQuantizedLevel || quantizedByte == int(level);
-        assert(isQuantizedLevel);
+        assert(std::ranges::find(kAoLevels, quantizedByte) != kAoLevels.end());
     }
 
     // All generated triangles retain the authored face winding after the AO

@@ -1,72 +1,104 @@
 #include "VoxelWorld.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace Engine::Voxel {
+namespace {
 
-Int3 VoxelWorld::worldToChunk(int x, int y, int z) noexcept
+template <typename Function>
+void forEachNeighbour(Int3 coord, Function&& function)
+{
+    for (int z = -1; z <= 1; ++z) {
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                if (x == 0 && y == 0 && z == 0)
+                    continue;
+                function(Int3{ coord.x + x, coord.y + y, coord.z + z });
+            }
+        }
+    }
+}
+
+constexpr bool affectsNeighbour(int local, int offset) noexcept
+{
+    return offset == 0 || (offset == -1 && local == 0) || (offset == 1 && local == ChunkSize - 1);
+}
+
+constexpr bool insideWorld(int x, int y, int z)
+{
+    return x >= -WorldBorderBlocks && x <= WorldBorderBlocks && z >= -WorldBorderBlocks && z <= WorldBorderBlocks && y >= WorldMinY &&
+           y <= WorldMaxY;
+}
+
+constexpr Int3 chunkOf(int x, int y, int z)
 {
     return { floorDiv(x, ChunkSize), floorDiv(y, ChunkSize), floorDiv(z, ChunkSize) };
 }
 
-Int3 VoxelWorld::worldToLocal(int x, int y, int z) noexcept
+}  // namespace
+
+VoxelChunk& VoxelWorld::ensureChunk(Int3 coord)
 {
-    return { floorMod(x, ChunkSize), floorMod(y, ChunkSize), floorMod(z, ChunkSize) };
+    return chunks.try_emplace(coord).first->second;
 }
 
-VoxelChunk& VoxelWorld::ensureChunk(Int3 chunkCoord)
+bool VoxelWorld::insertChunk(Int3 coord, VoxelChunk chunk)
 {
-    return chunks.try_emplace(chunkCoord).first->second;
-}
-
-bool VoxelWorld::insertChunk(Int3 chunkCoord, VoxelChunk chunk)
-{
-    auto [it, inserted] = chunks.try_emplace(chunkCoord, std::move(chunk));
+    const auto [it, inserted] = chunks.try_emplace(coord, std::move(chunk));
     if (!inserted)
         return false;
     it->second.markMeshDirty();
-    // Insertion can expose faces on every side.
-    const Int3 neighbours[] = { { chunkCoord.x - 1, chunkCoord.y, chunkCoord.z }, { chunkCoord.x + 1, chunkCoord.y, chunkCoord.z },
-                                { chunkCoord.x, chunkCoord.y - 1, chunkCoord.z }, { chunkCoord.x, chunkCoord.y + 1, chunkCoord.z },
-                                { chunkCoord.x, chunkCoord.y, chunkCoord.z - 1 }, { chunkCoord.x, chunkCoord.y, chunkCoord.z + 1 } };
-    for (const Int3 n : neighbours)
-        if (VoxelChunk* adjacent = findChunk(n))
-            adjacent->markMeshDirty();
+    markNeighboursDirty(coord);
     return true;
 }
 
-std::optional<VoxelChunk> VoxelWorld::extractChunk(Int3 chunkCoord)
+std::optional<VoxelChunk> VoxelWorld::extractChunk(Int3 coord)
 {
-    const auto it = chunks.find(chunkCoord);
-    if (it == chunks.end())
+    auto node = chunks.extract(coord);
+    if (node.empty())
         return std::nullopt;
-    VoxelChunk result = std::move(it->second);
-    chunks.erase(it);
-    const Int3 neighbours[] = { { chunkCoord.x - 1, chunkCoord.y, chunkCoord.z }, { chunkCoord.x + 1, chunkCoord.y, chunkCoord.z },
-                                { chunkCoord.x, chunkCoord.y - 1, chunkCoord.z }, { chunkCoord.x, chunkCoord.y + 1, chunkCoord.z },
-                                { chunkCoord.x, chunkCoord.y, chunkCoord.z - 1 }, { chunkCoord.x, chunkCoord.y, chunkCoord.z + 1 } };
-    for (const Int3 n : neighbours)
-        if (VoxelChunk* adjacent = findChunk(n))
-            adjacent->markMeshDirty();
-    return result;
+    markNeighboursDirty(coord);
+    return std::move(node.mapped());
+}
+
+void VoxelWorld::markNeighboursDirty(Int3 coord) noexcept
+{
+    // The mesher's one-voxel snapshot halo feeds both face culling and corner
+    // AO. A chunk can therefore depend on face-, edge- and corner-neighbours.
+    forEachNeighbour(coord, [&](Int3 neighbourCoord) {
+        if (VoxelChunk* neighbour = findChunk(neighbourCoord))
+            neighbour->markMeshDirty();
+    });
+}
+
+VoxelChunk* VoxelWorld::findChunk(Int3 coord) noexcept
+{
+    const auto it = chunks.find(coord);
+    return it == chunks.end() ? nullptr : &it->second;
+}
+
+const VoxelChunk* VoxelWorld::findChunk(Int3 coord) const noexcept
+{
+    const auto it = chunks.find(coord);
+    return it == chunks.end() ? nullptr : &it->second;
 }
 
 std::uint64_t VoxelWorld::meshRevisionToken(Int3 coord) const noexcept
 {
-    // Include center + six face-neighbour revisions. Only those blocks can
-    // affect a chunk's exposed-face mesh, so corner/edge neighbours are omitted.
-    const Int3 neighbours[] = { { coord.x, coord.y, coord.z },     { coord.x - 1, coord.y, coord.z }, { coord.x + 1, coord.y, coord.z },
-                                { coord.x, coord.y - 1, coord.z }, { coord.x, coord.y + 1, coord.z }, { coord.x, coord.y, coord.z - 1 },
-                                { coord.x, coord.y, coord.z + 1 } };
+    // The snapshot includes a one-block halo on all axes. Include all 26
+    // neighbouring chunks so edge/corner AO dependencies invalidate stale jobs.
     std::uint64_t hash = 1469598103934665603ull;
-    for (const Int3 n : neighbours) {
-        const VoxelChunk* chunk = findChunk(n);
+    const auto add = [&](Int3 c) {
+        const VoxelChunk* chunk = findChunk(c);
         const std::uint64_t revision = chunk ? chunk->meshRevision() : 0ull;
-        hash ^= revision + 0x9e3779b97f4a7c15ull + (static_cast<std::uint64_t>(static_cast<std::uint32_t>(n.x)) << 1) +
-                (static_cast<std::uint64_t>(static_cast<std::uint32_t>(n.y)) << 17) +
-                (static_cast<std::uint64_t>(static_cast<std::uint32_t>(n.z)) << 33);
+        hash ^= revision + 0x9e3779b97f4a7c15ull + (static_cast<std::uint64_t>(static_cast<std::uint32_t>(c.x)) << 1) +
+                (static_cast<std::uint64_t>(static_cast<std::uint32_t>(c.y)) << 17) +
+                (static_cast<std::uint64_t>(static_cast<std::uint32_t>(c.z)) << 33);
         hash *= 1099511628211ull;
-    }
+    };
+    add(coord);
+    forEachNeighbour(coord, add);
     return hash;
 }
 
@@ -79,93 +111,67 @@ VoxelChunkSnapshot VoxelWorld::snapshotChunk(Int3 coord) const
     if (!snapshot.hasCenterChunk)
         return snapshot;
 
-    const int originX = coord.x * ChunkSize - 1;
-    const int originY = coord.y * ChunkSize - 1;
-    const int originZ = coord.z * ChunkSize - 1;
-    for (int y = 0; y < ChunkSnapshotSize; ++y) {
-        for (int z = 0; z < ChunkSnapshotSize; ++z) {
-            for (int x = 0; x < ChunkSnapshotSize; ++x) {
-                const auto index = static_cast<std::size_t>(x + ChunkSnapshotSize * (z + ChunkSnapshotSize * y));
-                snapshot.blocks[index] = getBlock(originX + x, originY + y, originZ + z);
-            }
-        }
-    }
+    for (int y = -1; y <= ChunkSize; ++y)
+        for (int z = -1; z <= ChunkSize; ++z)
+            for (int x = -1; x <= ChunkSize; ++x)
+                snapshot.blocks[VoxelChunkSnapshot::index(x, y, z)] =
+                    getBlock(coord.x * ChunkSize + x, coord.y * ChunkSize + y, coord.z * ChunkSize + z);
     return snapshot;
 }
 
-bool VoxelWorld::markChunkMeshClean(Int3 coord, std::uint64_t token) noexcept
+bool VoxelWorld::markChunkMeshClean(Int3 coord, std::uint64_t revisionToken) noexcept
 {
     VoxelChunk* chunk = findChunk(coord);
-    if (!chunk || meshRevisionToken(coord) != token)
+    if (!chunk || meshRevisionToken(coord) != revisionToken)
         return false;
     chunk->clearDirty();
     return true;
 }
 
-VoxelChunk* VoxelWorld::findChunk(Int3 chunkCoord) noexcept
+BlockId VoxelWorld::getBlock(int x, int y, int z) const noexcept
 {
-    const auto it = chunks.find(chunkCoord);
-    return it == chunks.end() ? nullptr : &it->second;
+    if (!insideWorld(x, y, z))
+        return Air;
+    const VoxelChunk* chunk = findChunk(chunkOf(x, y, z));
+    return chunk ? chunk->get(floorMod(x, ChunkSize), floorMod(y, ChunkSize), floorMod(z, ChunkSize)) : Air;
 }
 
-const VoxelChunk* VoxelWorld::findChunk(Int3 chunkCoord) const noexcept
+bool VoxelWorld::setBlock(int x, int y, int z, BlockId id)
 {
-    const auto it = chunks.find(chunkCoord);
-    return it == chunks.end() ? nullptr : &it->second;
-}
-
-BlockId VoxelWorld::getBlock(int worldX, int worldY, int worldZ) const noexcept
-{
-    const Int3 chunkCoord = worldToChunk(worldX, worldY, worldZ);
-    const Int3 local = worldToLocal(worldX, worldY, worldZ);
-    const VoxelChunk* chunk = findChunk(chunkCoord);
-    return chunk ? chunk->get(local.x, local.y, local.z) : Air;
-}
-
-bool VoxelWorld::setBlock(int worldX, int worldY, int worldZ, BlockId id)
-{
-    const Int3 chunkCoord = worldToChunk(worldX, worldY, worldZ);
-    const Int3 local = worldToLocal(worldX, worldY, worldZ);
-    if (id == Air && !findChunk(chunkCoord))
+    if (!insideWorld(x, y, z))
         return false;
-    VoxelChunk& chunk = ensureChunk(chunkCoord);
-    const bool changed = chunk.set(local.x, local.y, local.z, id);
-    if (changed)
-        markBoundaryNeighboursDirty(chunkCoord, local);
-    return changed;
-}
+    const Int3 coord = chunkOf(x, y, z);
+    if (id == Air && !findChunk(coord))
+        return false;
 
-void VoxelWorld::markBoundaryNeighboursDirty(Int3 coord, Int3 local)
-{
-    // Neighbour chunk's face visibility changed when a boundary voxel changes.
-    const auto mark = [&](Int3 neighbour) {
-        if (VoxelChunk* chunk = findChunk(neighbour)) {
-            // set() intentionally rejects out-of-range coordinates; using a
-            // dedicated marker avoids changing block data for mesh invalidation.
-            chunk->markMeshDirty();
+    const Int3 local{ floorMod(x, ChunkSize), floorMod(y, ChunkSize), floorMod(z, ChunkSize) };
+    if (!ensureChunk(coord).set(local.x, local.y, local.z, id))
+        return false;
+
+    // Any chunk whose one-block halo contains this voxel depends on the edit.
+    // At edges/corners that includes diagonal chunks, which need fresh AO too.
+    for (int dz = -1; dz <= 1; ++dz) {
+        if (!affectsNeighbour(local.z, dz))
+            continue;
+        for (int dy = -1; dy <= 1; ++dy) {
+            if (!affectsNeighbour(local.y, dy))
+                continue;
+            for (int dx = -1; dx <= 1; ++dx) {
+                if (!affectsNeighbour(local.x, dx) || (dx == 0 && dy == 0 && dz == 0))
+                    continue;
+                if (VoxelChunk* neighbour = findChunk({ coord.x + dx, coord.y + dy, coord.z + dz }))
+                    neighbour->markMeshDirty();
+            }
         }
-    };
-    if (local.x == 0)
-        mark({ coord.x - 1, coord.y, coord.z });
-    if (local.x == ChunkSize - 1)
-        mark({ coord.x + 1, coord.y, coord.z });
-    if (local.y == 0)
-        mark({ coord.x, coord.y - 1, coord.z });
-    if (local.y == ChunkSize - 1)
-        mark({ coord.x, coord.y + 1, coord.z });
-    if (local.z == 0)
-        mark({ coord.x, coord.y, coord.z - 1 });
-    if (local.z == ChunkSize - 1)
-        mark({ coord.x, coord.y, coord.z + 1 });
+    }
+    return true;
 }
 
 std::size_t VoxelWorld::blockCount() const noexcept
 {
     std::size_t count = 0;
-    for (const auto& [coord, chunk] : chunks) {
-        (void)coord;
+    for (const auto& [coord, chunk] : chunks)
         count += chunk.nonAirCount();
-    }
     return count;
 }
 
@@ -173,17 +179,9 @@ std::vector<Int3> VoxelWorld::chunkCoordinates() const
 {
     std::vector<Int3> result;
     result.reserve(chunks.size());
-    for (const auto& [coord, chunk] : chunks) {
-        (void)chunk;
+    for (const auto& [coord, chunk] : chunks)
         result.push_back(coord);
-    }
-    std::sort(result.begin(), result.end(), [](const Int3& a, const Int3& b) {
-        if (a.y != b.y)
-            return a.y < b.y;
-        if (a.z != b.z)
-            return a.z < b.z;
-        return a.x < b.x;
-    });
+    std::sort(result.begin(), result.end(), chunkOrder);
     return result;
 }
 

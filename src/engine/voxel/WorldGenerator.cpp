@@ -1,9 +1,10 @@
 #include "WorldGenerator.hpp"
 
+#include "Blocks.hpp"
+
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
-#include <stdexcept>
+#include <cstdlib>
 
 namespace Engine::Voxel {
 namespace {
@@ -21,26 +22,29 @@ std::uint32_t hash2D(std::uint32_t seed, int x, int z) noexcept
     return hash;
 }
 
-float lattice(std::uint32_t seed, int x, int z) noexcept
+float latticeValue(std::uint32_t seed, int x, int z) noexcept
 {
     return static_cast<float>(hash2D(seed, x, z) & 0x00ffffffu) / static_cast<float>(0x00ffffffu);
 }
 
-float smooth(float value) noexcept
+float smoothstep(float value) noexcept
 {
     return value * value * (3.0f - 2.0f * value);
 }
 
-float valueNoise(std::uint32_t seed, float x, float z)
+// Smoothly interpolated value noise in [0, 1], sampled at (x, z) * frequency.
+float valueNoise(std::uint32_t seed, int x, int z, double frequency)
 {
-    const int ix = static_cast<int>(std::floor(x));
-    const int iz = static_cast<int>(std::floor(z));
-    const float fx = smooth(x - static_cast<float>(ix));
-    const float fz = smooth(z - static_cast<float>(iz));
-    const float a = lattice(seed, ix, iz);
-    const float b = lattice(seed, ix + 1, iz);
-    const float c = lattice(seed, ix, iz + 1);
-    const float d = lattice(seed, ix + 1, iz + 1);
+    const double sx = static_cast<double>(x) * frequency;
+    const double sz = static_cast<double>(z) * frequency;
+    const int ix = static_cast<int>(std::floor(sx));
+    const int iz = static_cast<int>(std::floor(sz));
+    const float fx = smoothstep(static_cast<float>(sx - ix));
+    const float fz = smoothstep(static_cast<float>(sz - iz));
+    const float a = latticeValue(seed, ix, iz);
+    const float b = latticeValue(seed, ix + 1, iz);
+    const float c = latticeValue(seed, ix, iz + 1);
+    const float d = latticeValue(seed, ix + 1, iz + 1);
     const float lower = a + (b - a) * fx;
     const float upper = c + (d - c) * fx;
     return lower + (upper - lower) * fz;
@@ -55,288 +59,162 @@ struct TerrainSample {
     Biome biome = Biome::Meadow;
 };
 
-struct OverworldBlockIds {
-    BlockId grass = Air;
-    BlockId dirt = Air;
-    BlockId stone = Air;
-    BlockId sand = Air;
-    BlockId clay = Air;
-    BlockId snow = Air;
-    BlockId moss = Air;
-    BlockId wood = Air;
-    BlockId leaves = Air;
-    BlockId pineLeaves = Air;
-    BlockId autumnLeaves = Air;
-};
-
-OverworldBlockIds resolveBlockIds(const BlockRegistry& blocks, bool requireVegetation)
+TerrainSample sampleTerrain(const OverworldConfig& config, int x, int z)
 {
-    OverworldBlockIds ids{
-        .grass = blocks.find("grass"),
-        .dirt = blocks.find("dirt"),
-        .stone = blocks.find("stone"),
-        .sand = blocks.find("sand"),
-        .clay = blocks.find("clay"),
-        .snow = blocks.find("snow"),
-        .moss = blocks.find("moss"),
-        .wood = blocks.find("wood"),
-        .leaves = blocks.find("leaves"),
-        .pineLeaves = blocks.find("pine_leaves"),
-        .autumnLeaves = blocks.find("autumn_leaves"),
-    };
-
-    const bool terrainBlocksMissing =
-        ids.grass == Air || ids.dirt == Air || ids.stone == Air || ids.sand == Air || ids.clay == Air || ids.snow == Air || ids.moss == Air;
-    const bool vegetationBlocksMissing =
-        requireVegetation && (ids.wood == Air || ids.leaves == Air || ids.pineLeaves == Air || ids.autumnLeaves == Air);
-    if (terrainBlocksMissing || vegetationBlocksMissing)
-        throw std::invalid_argument("Overworld generation requires the standard terrain and vegetation block definitions");
-
-    return ids;
-}
-
-TerrainSample sampleTerrain(const OverworldConfig& config, int worldX, int worldZ)
-{
-    // Large, low-frequency landforms carry most of the elevation. Smaller
-    // octaves add detail without producing a noisy, staircase-like surface.
-    const float continental = valueNoise(config.seed, static_cast<float>(worldX) * 0.014f, static_cast<float>(worldZ) * 0.014f);
-    const float hills = valueNoise(config.seed ^ 0x9e3779b9u, static_cast<float>(worldX) * 0.032f, static_cast<float>(worldZ) * 0.032f);
-    const float detail = valueNoise(config.seed ^ 0x85ebca6bu, static_cast<float>(worldX) * 0.075f, static_cast<float>(worldZ) * 0.075f);
+    // Low-frequency landforms carry most of the elevation; the smaller octaves
+    // add detail without turning slopes into noisy staircases.
+    const float continental = valueNoise(config.seed, x, z, 0.0014);
+    const float hills = valueNoise(config.seed ^ 0x9e3779b9u, x, z, 0.0065);
+    const float detail = valueNoise(config.seed ^ 0x85ebca6bu, x, z, 0.035);
     const float elevation = continental * 0.68f + hills * 0.25f + detail * 0.07f;
 
     TerrainSample sample{};
-    sample.height =
-        std::max(2, config.baseHeight + static_cast<int>(std::lround((elevation - 0.5f) * static_cast<float>(config.heightVariation))));
+    sample.height = std::clamp(config.baseHeight + static_cast<int>(std::lround((elevation - 0.5f) * float(config.heightVariation))),
+                               WorldMinY + 8, WorldMaxY - 16);
 
-    const float temperatureNoise =
-        valueNoise(config.seed ^ 0x68bc21ebu, static_cast<float>(worldX) * 0.010f, static_cast<float>(worldZ) * 0.010f);
-    // A broad north/south climate gradient creates distinct warm and cool
-    // regions; low-frequency noise softens the transition between them.
-    sample.temperature = std::clamp(0.58f - static_cast<float>(worldZ) * 0.006f + (temperatureNoise - 0.5f) * 0.24f, 0.0f, 1.0f);
-    sample.moisture = valueNoise(config.seed ^ 0x02e5be93u, static_cast<float>(worldX) * 0.013f, static_cast<float>(worldZ) * 0.013f);
+    // Broad climate regions, plus a medium-scale term that creates transition
+    // belts close to the spawn point.
+    const float climate = valueNoise(config.seed ^ 0x68bc21ebu, x, z, 0.0007);
+    const float climateDetail = valueNoise(config.seed ^ 0x4f1bbcdcu, x, z, 0.020);
+    sample.temperature = std::clamp(0.50f + (climate - 0.5f) * 0.70f + (climateDetail - 0.5f) * 1.35f, 0.0f, 1.0f);
+    sample.moisture = valueNoise(config.seed ^ 0x02e5be93u, x, z, 0.0011);
 
-    if (sample.height >= config.baseHeight + 1 && sample.temperature < 0.48f)
+    if (sample.temperature < 0.48f)
         sample.biome = Biome::Snowfield;
-    else if (sample.height <= config.baseHeight - 2 && sample.moisture < 0.43f)
+    else if (sample.height <= config.baseHeight - 4 && sample.moisture < 0.30f)
         sample.biome = Biome::Shore;
-    else if (sample.moisture > 0.60f)
+    else if (sample.moisture > 0.52f)
         sample.biome = Biome::Forest;
-    else if (sample.moisture < 0.28f)
+    else if (sample.moisture < 0.22f)
         sample.biome = Biome::Dryland;
     else
         sample.biome = Biome::Meadow;
     return sample;
 }
 
-void ensureChunkColumn(VoxelWorld& world, Int3 coordinate, WorldGenerationStats& stats)
+struct SurfaceLayers {
+    BlockId top;
+    BlockId below;  // The three blocks under the top one.
+};
+
+SurfaceLayers surfaceLayers(const TerrainSample& sample)
 {
-    for (int y = 0; y <= 1; ++y) {
-        const Int3 chunkCoordinate{ coordinate.x, y, coordinate.z };
-        if (!world.findChunk(chunkCoordinate)) {
-            world.ensureChunk(chunkCoordinate);
-            ++stats.chunksCreated;
-        }
+    switch (sample.biome) {
+        case Biome::Shore:
+            return { Blocks::Sand, Blocks::Sand };
+        case Biome::Dryland:
+            return { Blocks::Sand, Blocks::Clay };
+        case Biome::Snowfield:
+            return { Blocks::Snow, Blocks::Stone };
+        case Biome::Forest:
+            return { sample.moisture > 0.78f ? Blocks::Moss : Blocks::Grass, Blocks::Dirt };
+        case Biome::Meadow:
+            break;
     }
+    return { Blocks::Grass, Blocks::Dirt };
 }
 
-void generateTerrainColumn(VoxelWorld& world,
-                           const OverworldBlockIds& blockIds,
-                           const OverworldConfig& config,
-                           Int3 chunkCoordinate,
-                           WorldGenerationStats& stats)
+void generateTerrain(VoxelWorld& world, const OverworldConfig& config, int firstX, int firstZ, WorldGenerationStats& stats)
 {
-    const int firstX = chunkCoordinate.x * ChunkSize;
-    const int firstZ = chunkCoordinate.z * ChunkSize;
-
-    for (int localZ = 0; localZ < ChunkSize; ++localZ) {
-        for (int localX = 0; localX < ChunkSize; ++localX) {
-            const int worldX = firstX + localX;
-            const int worldZ = firstZ + localZ;
-            const TerrainSample sample = sampleTerrain(config, worldX, worldZ);
-            const int height = std::min(ChunkSize * 2 - 7, sample.height);
-
-            BlockId surface = blockIds.grass;
-            BlockId subsurface = blockIds.dirt;
-            switch (sample.biome) {
-                case Biome::Shore:
-                    surface = blockIds.sand;
-                    subsurface = surface;
-                    break;
-                case Biome::Dryland:
-                    surface = blockIds.sand;
-                    subsurface = blockIds.clay;
-                    break;
-                case Biome::Snowfield:
-                    surface = blockIds.snow;
-                    subsurface = blockIds.stone;
-                    break;
-                case Biome::Forest:
-                    if (sample.moisture > 0.78f)
-                        surface = blockIds.moss;
-                    break;
-                case Biome::Meadow:
-                    break;
-            }
-
-            for (int y = 0; y <= height; ++y) {
-                BlockId block = blockIds.stone;
-                if (y == height)
-                    block = surface;
-                else if (y >= height - 3)
-                    block = subsurface;
-                if (world.setBlock(worldX, y, worldZ, block))
+    for (int z = firstZ; z < firstZ + ChunkSize; ++z) {
+        for (int x = firstX; x < firstX + ChunkSize; ++x) {
+            const TerrainSample sample = sampleTerrain(config, x, z);
+            const SurfaceLayers layers = surfaceLayers(sample);
+            for (int y = WorldMinY; y <= sample.height; ++y) {
+                const BlockId block = y == sample.height ? layers.top : (y >= sample.height - 3 ? layers.below : Blocks::Stone);
+                if (world.setBlock(x, y, z, block))
                     ++stats.blocksWritten;
             }
         }
     }
 }
 
-int treeSpawnChance(const TerrainSample& sample) noexcept
+int treeSpawnPercent(const TerrainSample& sample) noexcept
 {
-    if (sample.temperature > 0.63f)
+    if (sample.temperature > 0.60f)
         return 24;
 
     switch (sample.biome) {
         case Biome::Forest:
             return 42;
         case Biome::Meadow:
-            return 15;
+            return 22;
         case Biome::Dryland:
-            return 3;
+            return 6;
         case Biome::Snowfield:
-            return 9;
+            return 12;
         case Biome::Shore:
-            return 0;
+            break;
     }
     return 0;
 }
 
-void placeTree(VoxelWorld& world,
-               const OverworldBlockIds& blockIds,
-               int worldX,
-               int worldZ,
-               const TerrainSample& sample,
-               std::uint32_t jitter,
-               WorldGenerationStats& stats)
+// `random` is the hash of the tree's cell; different bits drive different traits.
+void placeTree(VoxelWorld& world, int rootX, int rootZ, const TerrainSample& sample, std::uint32_t random, WorldGenerationStats& stats)
 {
-    const int ground = sample.height;
-    const int trunkHeight = 4 + static_cast<int>((jitter >> 24) % 3u);
-    const BlockId wood = blockIds.wood;
-
-    for (int y = 1; y <= trunkHeight; ++y) {
-        if (world.setBlock(worldX, ground + y, worldZ, wood))
-            ++stats.blocksWritten;
-    }
-
     const bool conifer = sample.temperature < 0.49f;
-    const bool autumn = !conifer && sample.temperature > 0.63f;
-    const BlockId leaves = conifer ? blockIds.pineLeaves : (autumn ? blockIds.autumnLeaves : blockIds.leaves);
-    const int crownY = ground + trunkHeight;
+    const bool autumn = !conifer && sample.temperature > 0.60f;
+    const BlockId wood = conifer ? Blocks::PineWood : ((random & 0x7u) == 0u ? Blocks::BirchWood : Blocks::Wood);
+    const BlockId leaves = conifer ? Blocks::PineLeaves : (autumn ? Blocks::AutumnLeaves : Blocks::Leaves);
+    const int trunkHeight = 4 + static_cast<int>((random >> 24) % 3u);
+    const int crownY = sample.height + trunkHeight;
 
-    const auto placeLeaf = [&](int x, int y, int z) {
-        if (world.getBlock(x, y, z) == Air && world.setBlock(x, y, z, leaves))
+    for (int y = sample.height + 1; y <= crownY; ++y)
+        if (world.setBlock(rootX, y, rootZ, wood))
             ++stats.blocksWritten;
+
+    // A square of leaves with its far corners cut off.
+    const auto placeLeafLayer = [&](int y, int radius) {
+        for (int dz = -radius; dz <= radius; ++dz)
+            for (int dx = -radius; dx <= radius; ++dx)
+                if (std::abs(dx) + std::abs(dz) <= radius + 1 && world.getBlock(rootX + dx, y, rootZ + dz) == Air &&
+                    world.setBlock(rootX + dx, y, rootZ + dz, leaves))
+                    ++stats.blocksWritten;
     };
 
     if (conifer) {
-        for (int layer = 0; layer < 5; ++layer) {
-            const int y = crownY - 2 + layer;
-            const int radius = std::max(0, 2 - layer / 2);
-            for (int offsetZ = -radius; offsetZ <= radius; ++offsetZ) {
-                for (int offsetX = -radius; offsetX <= radius; ++offsetX) {
-                    if (std::abs(offsetX) + std::abs(offsetZ) > radius + 1)
-                        continue;
-                    placeLeaf(worldX + offsetX, y, worldZ + offsetZ);
-                }
-            }
-        }
+        for (int layer = 0; layer < 5; ++layer)
+            placeLeafLayer(crownY - 2 + layer, std::max(0, 2 - layer / 2));
     } else {
-        for (int offsetY = -1; offsetY <= 2; ++offsetY) {
-            const int radius = offsetY == 2 ? 1 : 2;
-            for (int offsetZ = -radius; offsetZ <= radius; ++offsetZ) {
-                for (int offsetX = -radius; offsetX <= radius; ++offsetX) {
-                    if (std::abs(offsetX) + std::abs(offsetZ) > radius + 1)
-                        continue;
-                    placeLeaf(worldX + offsetX, crownY + offsetY, worldZ + offsetZ);
-                }
-            }
-        }
+        for (int offset = -1; offset <= 2; ++offset)
+            placeLeafLayer(crownY + offset, offset == 2 ? 1 : 2);
     }
-
     ++stats.treesCreated;
 }
 
-void generateTreesForColumn(VoxelWorld& world,
-                            const OverworldBlockIds& blockIds,
-                            const OverworldConfig& config,
-                            Int3 chunkCoordinate,
-                            WorldGenerationStats& stats)
+void generateTrees(VoxelWorld& world, const OverworldConfig& config, int firstX, int firstZ, WorldGenerationStats& stats)
 {
-    if (!config.generateTrees)
-        return;
-
-    // Candidate positions are anchored to world coordinates. Every chunk owns
-    // one non-overlapping candidate region, so generation order is stable.
-    const int firstX = chunkCoordinate.x * ChunkSize;
-    const int firstZ = chunkCoordinate.z * ChunkSize;
-    for (int gridZ = firstZ + 4; gridZ < firstZ + ChunkSize; gridZ += 4) {
-        for (int gridX = firstX + 4; gridX < firstX + ChunkSize; gridX += 4) {
-            const std::uint32_t jitter = hash2D(config.seed ^ 0xa511e9b3u, gridX, gridZ);
-            const int worldX = gridX + static_cast<int>(jitter % 3u) - 1;
-            const int worldZ = gridZ + static_cast<int>((jitter >> 8) % 3u) - 1;
-            const TerrainSample sample = sampleTerrain(config, worldX, worldZ);
-            if (static_cast<int>((jitter >> 16) % 100u) >= treeSpawnChance(sample))
-                continue;
-
-            placeTree(world, blockIds, worldX, worldZ, sample, jitter, stats);
+    // One candidate per 4x4 cell, jittered by one block. The margin of the
+    // column is left empty so that a canopy stays inside it.
+    for (int cellZ = firstZ + 4; cellZ < firstZ + ChunkSize; cellZ += 4) {
+        for (int cellX = firstX + 4; cellX < firstX + ChunkSize; cellX += 4) {
+            const std::uint32_t random = hash2D(config.seed ^ 0xa511e9b3u, cellX, cellZ);
+            const int x = cellX + static_cast<int>(random % 3u) - 1;
+            const int z = cellZ + static_cast<int>((random >> 8) % 3u) - 1;
+            const TerrainSample sample = sampleTerrain(config, x, z);
+            if (static_cast<int>((random >> 16) % 100u) < treeSpawnPercent(sample))
+                placeTree(world, x, z, sample, random, stats);
         }
     }
 }
 
 }  // namespace
 
-WorldGenerationStats WorldGenerator::generateOverworld(VoxelWorld& world, const BlockRegistry& blocks, const OverworldConfig& config)
+WorldGenerationStats generateColumn(VoxelWorld& world, const OverworldConfig& config, int chunkX, int chunkZ)
 {
     WorldGenerationStats stats{};
-    if (config.minChunkX > config.maxChunkX || config.minChunkZ > config.maxChunkZ)
-        return stats;
-
-    const OverworldBlockIds blockIds = resolveBlockIds(blocks, config.generateTrees);
-
-    // Create the complete region first, then terrain, then vegetation. Keeping
-    // these phases stable prevents tree placement from depending on traversal
-    // order when a feature crosses a chunk boundary.
-    for (int chunkZ = config.minChunkZ; chunkZ <= config.maxChunkZ; ++chunkZ) {
-        for (int chunkX = config.minChunkX; chunkX <= config.maxChunkX; ++chunkX)
-            ensureChunkColumn(world, { chunkX, 0, chunkZ }, stats);
+    for (int y = TerrainMinChunkY; y <= TerrainMaxChunkY; ++y) {
+        if (!world.findChunk({ chunkX, y, chunkZ })) {
+            world.ensureChunk({ chunkX, y, chunkZ });
+            ++stats.chunksCreated;
+        }
     }
 
-    for (int chunkZ = config.minChunkZ; chunkZ <= config.maxChunkZ; ++chunkZ) {
-        for (int chunkX = config.minChunkX; chunkX <= config.maxChunkX; ++chunkX)
-            generateTerrainColumn(world, blockIds, config, { chunkX, 0, chunkZ }, stats);
-    }
-
-    for (int chunkZ = config.minChunkZ; chunkZ <= config.maxChunkZ; ++chunkZ) {
-        for (int chunkX = config.minChunkX; chunkX <= config.maxChunkX; ++chunkX)
-            generateTreesForColumn(world, blockIds, config, { chunkX, 0, chunkZ }, stats);
-    }
-
-    return stats;
-}
-
-WorldGenerationStats WorldGenerator::generateChunk(VoxelWorld& world,
-                                                   const BlockRegistry& blocks,
-                                                   const OverworldConfig& config,
-                                                   Int3 chunkCoord)
-{
-    WorldGenerationStats stats{};
-    if (chunkCoord.y != 0)
-        return stats;
-
-    const OverworldBlockIds blockIds = resolveBlockIds(blocks, config.generateTrees);
-    ensureChunkColumn(world, chunkCoord, stats);
-    generateTerrainColumn(world, blockIds, config, chunkCoord, stats);
-    generateTreesForColumn(world, blockIds, config, chunkCoord, stats);
+    const int firstX = chunkX * ChunkSize;
+    const int firstZ = chunkZ * ChunkSize;
+    generateTerrain(world, config, firstX, firstZ, stats);
+    if (config.generateTrees)
+        generateTrees(world, config, firstX, firstZ, stats);
     return stats;
 }
 

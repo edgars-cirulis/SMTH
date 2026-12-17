@@ -1,20 +1,17 @@
 #pragma once
 
-#include "BlockRegistry.hpp"
 #include "VoxelWorld.hpp"
 
 #include <cstdint>
 
 namespace Engine::Voxel {
 
+inline constexpr std::uint32_t kDefaultWorldSeed = 0xC05F05u;
+
 struct OverworldConfig {
-    std::uint32_t seed = 0xC05F05u;
-    int minChunkX = -2;
-    int maxChunkX = 2;
-    int minChunkZ = -2;
-    int maxChunkZ = 2;
-    int baseHeight = 8;
-    int heightVariation = 8;
+    std::uint32_t seed = kDefaultWorldSeed;
+    int baseHeight = 64;
+    int heightVariation = 24;
     bool generateTrees = true;
 };
 
@@ -22,18 +19,19 @@ struct WorldGenerationStats {
     std::size_t chunksCreated = 0;
     std::size_t blocksWritten = 0;
     std::size_t treesCreated = 0;
+
+    WorldGenerationStats& operator+=(const WorldGenerationStats& other)
+    {
+        chunksCreated += other.chunksCreated;
+        blocksWritten += other.blocksWritten;
+        treesCreated += other.treesCreated;
+        return *this;
+    }
 };
 
-class WorldGenerator {
-   public:
-    static WorldGenerationStats generateOverworld(VoxelWorld& world, const BlockRegistry& blocks, const OverworldConfig& config = {});
-    // Deterministically generates one X/Z column of chunks (Y=0 and Y=1).
-    // Feature candidates are chunk-local and world-anchored so generation
-    // order does not change the result at chunk seams.
-    static WorldGenerationStats generateChunk(VoxelWorld& world,
-                                              const BlockRegistry& blocks,
-                                              const OverworldConfig& config,
-                                              Int3 chunkCoord);
-};
+// Generates one 16x16 column of terrain and vegetation. The result depends only
+// on the config and the column, and trees never cross into a neighbouring
+// column, so columns can be generated in any order.
+WorldGenerationStats generateColumn(VoxelWorld& world, const OverworldConfig& config, int chunkX, int chunkZ);
 
 }  // namespace Engine::Voxel
