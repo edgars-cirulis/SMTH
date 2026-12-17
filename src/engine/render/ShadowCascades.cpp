@@ -118,7 +118,7 @@ ShadowCascades fitShadowCascades(const CameraView& camera,
 
         float sliceNear = previousSplit;
         if (cascade > 0) {
-            const float previousStart = cascade == 1 ? cameraNear : result.splits[static_cast<int>(cascade) - 2];
+            const float previousStart = cascade == 1 ? cameraNear : result.splits[static_cast<int>(cascade) - 1];
             sliceNear = cascadeBlendStart(previousStart, previousSplit);
         }
         previousSplit = split;
