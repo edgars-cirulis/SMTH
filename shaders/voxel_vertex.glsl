@@ -19,7 +19,7 @@ VoxelVertex unpackVoxelVertex(uvec2 bits) {
     uint axis = (bits.x >> 15) & 3u;
     v.normal = vec3(0.0);
     v.normal[axis] = ((bits.x >> 17) & 1u) != 0u ? -1.0 : 1.0;
-    v.tile = (bits.x >> 18) & 63u;
+    v.tile = (bits.x >> 18) & 255u;
     // Tiles repeat every block, so any whole-number offset gives the same picture.
     // u runs along the tangent and v against the bitangent of mesh.vert, so that a tile looks upright
     // and unmirrored from outside, and a normal map made with green up lights correctly. The atlas rows

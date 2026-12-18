@@ -17,7 +17,7 @@ namespace Engine::Voxel {
 //                  10..14  z
 //                  15..16  axis of the normal (0 x, 1 y, 2 z)
 //                  17      1 if the normal points down its axis
-//                  18..23  texture tile
+//                  18..25  texture tile (8 bits; supports up to 256 atlas entries)
 //   shading:  bits  0..7   sky light      0 to 255
 //                   8..15  block light
 //                  16..23  corner occlusion, 255 is fully open
@@ -34,7 +34,7 @@ struct PackedVoxelVertex {
 static_assert(sizeof(PackedVoxelVertex) == 8, "Update Pipelines.cpp when the vertex layout changes.");
 
 inline constexpr int kPackedMaxCoordinate = 31;
-inline constexpr std::uint32_t kPackedMaxTile = 63;
+inline constexpr std::uint32_t kPackedMaxTile = 255;
 
 // Throws std::logic_error for a vertex that does not fit (off the block grid, a
 // slanted normal, a tile that is too high). The mesher never makes one.
@@ -80,7 +80,7 @@ inline VoxelVertex unpackVertex(const PackedVoxelVertex& packed)
     const std::uint32_t axis = (packed.geometry >> 15) & 3u;
     const float sign = ((packed.geometry >> 17) & 1u) ? -1.0f : 1.0f;
     vertex.normal = { axis == 0 ? sign : 0.0f, axis == 1 ? sign : 0.0f, axis == 2 ? sign : 0.0f };
-    vertex.textureTile = (packed.geometry >> 18) & 63u;
+    vertex.textureTile = (packed.geometry >> 18) & 255u;
     vertex.skyLight = static_cast<std::uint8_t>(packed.shading & 255u);
     vertex.blockLight = static_cast<std::uint8_t>((packed.shading >> 8) & 255u);
     vertex.ambientOcclusion = float((packed.shading >> 16) & 255u) / 255.0f;

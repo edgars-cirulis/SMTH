@@ -47,7 +47,7 @@ int main()
             const int axis = int(random() % 3);
             const float sign = (random() & 1) ? 1.0f : -1.0f;
             vertex.normal = { axis == 0 ? sign : 0.0f, axis == 1 ? sign : 0.0f, axis == 2 ? sign : 0.0f };
-            vertex.textureTile = random() % 64;
+            vertex.textureTile = random() % 256;
             vertex.ambientOcclusion = float(random() % 256) / 255.0f;
             vertex.skyLight = static_cast<std::uint8_t>(random() % 256);
             vertex.blockLight = static_cast<std::uint8_t>(random() % 256);
@@ -60,6 +60,15 @@ int main()
             assert(back.skyLight == vertex.skyLight && back.blockLight == vertex.blockLight);
             assert(back.waterDepth == vertex.waterDepth);
         }
+    }
+
+    // All atlas entries (including the new ARKVION tiles above 63) survive packing.
+    for (std::uint32_t tile = 0; tile < 72; ++tile) {
+        VoxelVertex vertex;
+        vertex.normal = { 0.0f, 1.0f, 0.0f };
+        vertex.textureTile = tile;
+        const VoxelVertex back = unpackVertex(packVertex(vertex));
+        assert(back.textureTile == tile);
     }
 
     // What does not fit is refused instead of being stored wrongly.
@@ -82,7 +91,7 @@ int main()
         bad.normal = { 0.0f, 0.0f, 0.0f };
         assert(throwsLogicError([&] { packVertex(bad); }));
         bad = vertex;
-        bad.textureTile = 64;
+        bad.textureTile = 256;
         assert(throwsLogicError([&] { packVertex(bad); }));
         bad = vertex;
         bad.ambientOcclusion = 0.5004f;

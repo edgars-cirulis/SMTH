@@ -5,6 +5,7 @@
 
 #include "engine/gfx/TgaImage.hpp"
 #include "engine/voxel/Blocks.hpp"
+#include "engine/voxel/PackedVertex.hpp"
 
 #include <array>
 #include <cassert>
@@ -33,6 +34,10 @@ int main()
             assert(index < atlasTileCount);
             assert(index < populatedMaterialCount);
             used[index] = true;
+            Voxel::VoxelVertex vertex;
+            vertex.textureTile = index;
+            const Voxel::VoxelVertex decoded = Voxel::unpackVertex(Voxel::packVertex(vertex));
+            assert(decoded.textureTile == index);
         }
     }
 

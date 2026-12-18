@@ -136,18 +136,6 @@ void drawHotbar(OverlayCanvas& canvas, const HudState& hud, std::uint32_t width,
     }
 }
 
-void drawBrandMark(OverlayCanvas& canvas, float scale)
-{
-    const float x = 12.0f * scale;
-    const float y = 12.0f * scale;
-    const float width = 196.0f * scale;
-    const float height = 38.0f * scale;
-    canvas.rect(x, y, width, height, kPanel);
-    canvas.rect(x, y, 3.0f * scale, height, kPanelEdge);
-    canvas.text(x + 12.0f * scale, y + 5.0f * scale, "ARKVION", 2.0f * scale, kSelected);
-    canvas.text(x + 84.0f * scale, y + 9.0f * scale, "A UNIVERSE WITHOUT LIMITS", 0.72f * scale, kPanelEdge);
-}
-
 void drawInventory(OverlayCanvas& canvas, const HudState& hud, std::uint32_t width, std::uint32_t height)
 {
     const float scale = hudScale(height);
@@ -157,7 +145,7 @@ void drawInventory(OverlayCanvas& canvas, const HudState& hud, std::uint32_t wid
     const float edge = 2.0f * scale;
     canvas.rect(panel.x - edge, panel.y - edge, panel.width + 2.0f * edge, panel.height + 2.0f * edge, kPanelEdge);
     canvas.rect(panel.x, panel.y, panel.width, panel.height, kPanel);
-    canvas.text(panel.x + kInventoryPadding * scale, panel.y + 10.0f * scale, "ARKVION  /  CREATIVE INVENTORY", kTextScale * scale, kText);
+    canvas.text(panel.x + kInventoryPadding * scale, panel.y + 10.0f * scale, "INVENTORY", kTextScale * scale, kText);
 
     const std::optional<std::size_t> hovered = inventorySlotAt(hud.cursorX, hud.cursorY, width, height);
     for (std::size_t i = 0; i < Voxel::kCreativeBlocks.size(); ++i) {
@@ -242,7 +230,6 @@ void drawHud(OverlayCanvas& canvas, const HudState& hud, std::uint32_t width, st
 {
     const float scale = hudScale(height);
     const float centerX = std::floor(static_cast<float>(width) * 0.5f);
-    drawBrandMark(canvas, scale);
     if (hud.inventoryOpen)
         drawInventory(canvas, hud, width, height);
     else
