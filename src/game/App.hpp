@@ -38,7 +38,7 @@ class App {
     Engine::Render::RenderScene buildScene(const Pose& pose, float timeSeconds) const;
 
     // Construction order matters; destruction runs in reverse.
-    Engine::Platform::Window window{ 1280, 720, "CSOS — Voxel Engine" };
+    Engine::Platform::Window window{ 1280, 720, "NULL" };
     Engine::Platform::Input input{ window.handle() };
     Engine::Gfx::VulkanContext vulkan{ window };
     Engine::Voxel::ChunkManager world;

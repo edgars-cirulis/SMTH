@@ -15,7 +15,7 @@ namespace Engine::Gfx {
 
 namespace {
 
-constexpr const char* kApplicationName = "CSOS";
+constexpr const char* kApplicationName = "NULL";
 constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
 
 #if defined(NDEBUG)

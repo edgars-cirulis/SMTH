@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project("CSOS Voxel Engine" LANGUAGES C CXX)
+project("NULL" LANGUAGES C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -12,7 +12,7 @@ if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
   set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS Debug Release RelWithDebInfo MinSizeRel)
 endif()
 
-option(CSOS_BUILD_GAME "Build the Vulkan client and compile its shaders" ON)
+option(NULL_BUILD_GAME "Build the Vulkan client and compile its shaders" ON)
 option(LTO "Enable LTO for the Vulkan client in Release/RelWithDebInfo (Clang)" ON)
 option(ASAN "Enable AddressSanitizer for the Vulkan client in Debug (Clang)" OFF)
 
@@ -29,7 +29,7 @@ function(csos_configure_target target)
   target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wno-missing-field-initializers>)
   target_compile_definitions(${target} PRIVATE
     NOMINMAX WIN32_LEAN_AND_MEAN
-    $<$<CONFIG:Debug,RelWithDebInfo>:CSOS_DIAGNOSTICS>
+    $<$<CONFIG:Debug,RelWithDebInfo>:NULL_DIAGNOSTICS>
   )
   target_include_directories(${target} PUBLIC src)
   target_compile_features(${target} PUBLIC cxx_std_23)
@@ -70,7 +70,7 @@ endif()
 
 # --- Vulkan client -----------------------------------------------------------
 
-if (CSOS_BUILD_GAME)
+if (NULL_BUILD_GAME)
   # Source archives carry the submodule declarations but not their contents.
   if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glfw/CMakeLists.txt")
     message(FATAL_ERROR
@@ -107,17 +107,17 @@ if (CSOS_BUILD_GAME)
   # Keeps GLFW from pulling in OpenGL headers.
   target_compile_definitions(engine PUBLIC GLFW_INCLUDE_NONE)
 
-  add_executable(CSOS
+  add_executable(NULL
     src/game/App.cpp
     src/game/main.cpp
   )
-  csos_configure_target(CSOS)
-  target_link_libraries(CSOS PRIVATE engine)
-  set_target_properties(CSOS PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:CSOS>")
+  csos_configure_target(NULL)
+  target_link_libraries(NULL PRIVATE engine)
+  set_target_properties(NULL PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:NULL>")
 
   if (MSVC)
     target_compile_options(engine PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:/Gy /Gw>)
-    target_link_options(CSOS PRIVATE
+    target_link_options(NULL PRIVATE
       $<$<CONFIG:Debug,RelWithDebInfo>:/DEBUG:FULL>
       $<$<CONFIG:Release,RelWithDebInfo>:/OPT:REF /OPT:ICF /INCREMENTAL:NO>
     )
@@ -128,13 +128,13 @@ if (CSOS_BUILD_GAME)
     if (LTO)
       target_compile_options(engine PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:-flto>)
       if (NOT MSVC)
-        target_link_options(CSOS PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:-flto>)
+        target_link_options(NULL PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:-flto>)
       endif()
     endif()
     if (ASAN)
       target_compile_options(engine PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
       if (NOT MSVC)
-        target_link_options(CSOS PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
+        target_link_options(NULL PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
       endif()
     endif()
   endif()
@@ -166,13 +166,13 @@ if (CSOS_BUILD_GAME)
     list(APPEND SPIRV_FILES ${output})
   endforeach()
 
-  add_custom_target(CSOSRuntimeFiles
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${SHADER_OUT} "$<TARGET_FILE_DIR:CSOS>/shaders"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets "$<TARGET_FILE_DIR:CSOS>/assets"
+  add_custom_target(NULLRuntimeFiles
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${SHADER_OUT} "$<TARGET_FILE_DIR:NULL>/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets "$<TARGET_FILE_DIR:NULL>/assets"
     DEPENDS ${SPIRV_FILES}
     VERBATIM
   )
-  add_dependencies(CSOS CSOSRuntimeFiles)
+  add_dependencies(NULL NULLRuntimeFiles)
 endif()
 
 # --- Tests -------------------------------------------------------------------
