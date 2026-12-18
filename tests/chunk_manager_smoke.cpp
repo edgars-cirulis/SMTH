@@ -13,7 +13,6 @@
 #include <iostream>
 #include <limits>
 #include <thread>
-#include <vector>
 
 using namespace Engine::Voxel;
 
@@ -110,6 +109,8 @@ int main()
     assert(liveDebugStats.inFlightMeshJobs > 0);
     assert(liveDebugStats.queuedMeshJobs + liveDebugStats.runningMeshJobs + liveDebugStats.completedMeshJobs <=
            liveDebugStats.inFlightMeshJobs);
+    assert(manager.outstandingMeshJobs() ==
+           liveDebugStats.queuedMeshJobs + liveDebugStats.runningMeshJobs + liveDebugStats.completedMeshJobs);
     manager.waitForMeshingIdle();
     auto initial = manager.takeCompletedMeshResults();
     std::size_t uploaded = 0;
@@ -195,14 +196,8 @@ int main()
     assert(resetManager.initializeStarterWorld(0xC05F05u).blocks > 0);
     assert(resetManager.scheduleDirtyMeshes(8) > 0);
     resetManager.waitForMeshingIdle();
-    const auto firstMeshBatch = resetManager.takeCompletedMeshResults(1);
-    const auto remainingMeshBatch = resetManager.takeCompletedMeshResults();
-    assert(firstMeshBatch.size() == 1);
-    assert(!remainingMeshBatch.empty());
-    std::vector<ChunkMeshBuildResult> oldWorldMeshes;
-    oldWorldMeshes.reserve(firstMeshBatch.size() + remainingMeshBatch.size());
-    oldWorldMeshes.insert(oldWorldMeshes.end(), firstMeshBatch.begin(), firstMeshBatch.end());
-    oldWorldMeshes.insert(oldWorldMeshes.end(), remainingMeshBatch.begin(), remainingMeshBatch.end());
+    const auto oldWorldMeshes = resetManager.takeCompletedMeshResults();
+    assert(!oldWorldMeshes.empty());
     for (const auto& result : oldWorldMeshes)
         assert(resetManager.isResultCurrent(result));
 

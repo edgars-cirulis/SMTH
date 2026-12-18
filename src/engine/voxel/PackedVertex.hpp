@@ -9,15 +9,17 @@
 namespace Engine::Voxel {
 
 // What the GPU reads: 8 bytes instead of the 44 of VoxelVertex. Mesh vertices
-// sit on whole block corners of a 16 block chunk and their normals follow an
-// axis, so almost everything fits in a few bits.
+// sit on whole block corners of a 16 block chunk, but for the surface of water,
+// which is lowered in sixteenths of a block, and their normals follow an axis, so
+// almost everything fits in a few bits.
 //
 //   geometry: bits  0..4   x   chunk-local, 0 to 16
-//                   5..9   y
+//                   5..9   y   whole blocks
 //                  10..14  z
 //                  15..16  axis of the normal (0 x, 1 y, 2 z)
 //                  17      1 if the normal points down its axis
 //                  18..25  texture tile (8 bits; supports up to 256 atlas entries)
+//                  26..29  y, sixteenths of a block more (the surface of water is lower than its block)
 //   shading:  bits  0..7   sky light      0 to 255
 //                   8..15  block light
 //                  16..23  corner occlusion, 255 is fully open
@@ -37,7 +39,7 @@ inline constexpr int kPackedMaxCoordinate = 31;
 inline constexpr std::uint32_t kPackedMaxTile = 255;
 
 // Throws std::logic_error for a vertex that does not fit (off the block grid, a
-// slanted normal, a tile that is too high). The mesher never makes one.
+// slanted normal, a tile that is too high). The mesher never makes one. Heights go in sixteenths of a block.
 inline PackedVoxelVertex packVertex(const VoxelVertex& vertex)
 {
     const auto coordinate = [](float value) {
@@ -63,9 +65,17 @@ inline PackedVoxelVertex packVertex(const VoxelVertex& vertex)
     if (occlusion < 0.0f || occlusion > 255.0f || std::abs(occlusion / 255.0f - vertex.ambientOcclusion) > 1.0e-4f)
         throw std::logic_error("Corner occlusion is not a multiple of 1/255");
 
+    // Whole blocks and sixteenths of a block for the height.
+    const float sixteenths = vertex.position.y * 16.0f;
+    const float roundedHeight = std::round(sixteenths);
+    if (roundedHeight != sixteenths || roundedHeight < 0.0f || roundedHeight > float(kPackedMaxCoordinate * 16 + 15))
+        throw std::logic_error("Mesh vertex is off the chunk grid");
+    const auto height = static_cast<std::uint32_t>(roundedHeight);
+
     PackedVoxelVertex packed;
-    packed.geometry = coordinate(vertex.position.x) | (coordinate(vertex.position.y) << 5) | (coordinate(vertex.position.z) << 10) |
-                      (static_cast<std::uint32_t>(axis) << 15) | ((normal[axis] < 0.0f ? 1u : 0u) << 17) | (vertex.textureTile << 18);
+    packed.geometry = coordinate(vertex.position.x) | ((height >> 4) << 5) | (coordinate(vertex.position.z) << 10) |
+                      (static_cast<std::uint32_t>(axis) << 15) | ((normal[axis] < 0.0f ? 1u : 0u) << 17) | (vertex.textureTile << 18) |
+                      ((height & 15u) << 26);
     packed.shading = std::uint32_t(vertex.skyLight) | (std::uint32_t(vertex.blockLight) << 8) |
                      (static_cast<std::uint32_t>(occlusion) << 16) | (std::uint32_t(vertex.waterDepth) << 24);
     return packed;
@@ -76,7 +86,8 @@ inline PackedVoxelVertex packVertex(const VoxelVertex& vertex)
 inline VoxelVertex unpackVertex(const PackedVoxelVertex& packed)
 {
     VoxelVertex vertex;
-    vertex.position = { float(packed.geometry & 31u), float((packed.geometry >> 5) & 31u), float((packed.geometry >> 10) & 31u) };
+    vertex.position = { float(packed.geometry & 31u), float((packed.geometry >> 5) & 31u) + float((packed.geometry >> 26) & 15u) / 16.0f,
+                        float((packed.geometry >> 10) & 31u) };
     const std::uint32_t axis = (packed.geometry >> 15) & 3u;
     const float sign = ((packed.geometry >> 17) & 1u) ? -1.0f : 1.0f;
     vertex.normal = { axis == 0 ? sign : 0.0f, axis == 1 ? sign : 0.0f, axis == 2 ? sign : 0.0f };

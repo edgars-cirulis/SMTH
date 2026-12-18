@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/platform/KeyPress.hpp"
+#include "engine/voxel/Fluids.hpp"
 #include "engine/voxel/VoxelTypes.hpp"
 
 #include <cmath>
@@ -41,7 +42,7 @@ struct MoveInput {
     bool sprint = false;  // The sprint key is held.
 };
 
-// Walking, jumping, sneaking, sprinting, swimming and flying with the numbers of
+// Walking, jumping, sneaking, sprinting, swimming, being carried by a current and flying with the numbers of
 // Minecraft's Java Edition. The simulation runs in ticks of 1/20 s, like the game
 // itself, and the renderer interpolates between them; the view direction is the
 // exception and follows the mouse on every frame.
@@ -50,6 +51,21 @@ struct MoveInput {
 class Player {
    public:
     using SolidQuery = std::function<bool(int x, int y, int z)>;
+    // How high the water stands in a block, in blocks from its bottom: 0 if there is none, 1 if it is full.
+    using WaterHeightQuery = std::function<double(int x, int y, int z)>;
+    // Which way the water in a block runs, as a vector of length 1 (or 0 if it stands still).
+    using WaterFlowQuery = std::function<Engine::Voxel::WaterFlow(int x, int y, int z)>;
+    // How slippery the block at a position is: 0.6 for most, close to 1 for ice.
+    using FrictionQuery = std::function<float(int x, int y, int z)>;
+
+    // What the body touches. Only isSolid is needed; without the others there is no water and the ground
+    // is ordinary.
+    struct Surroundings {
+        SolidQuery isSolid;
+        WaterHeightQuery waterHeight;
+        WaterFlowQuery waterFlow;
+        FrictionQuery friction;
+    };
 
     static constexpr float kTickSeconds = 1.0f / 20.0f;
 
@@ -60,7 +76,9 @@ class Player {
     void unstick(const SolidQuery& isSolid);
     // Turns the view by a mouse movement in screen units.
     void look(double dx, double dy);
-    // One game tick. isWater is optional: without it nothing is water.
+    // One game tick.
+    void tick(const MoveInput& input, const Surroundings& around);
+    // The same, with water that fills its blocks and does not flow. isWater is optional.
     void tick(const MoveInput& input, const SolidQuery& isSolid, const SolidQuery& isWater = {});
 
     // The eyes as of the last tick, looking where the mouse points now.
@@ -69,7 +87,12 @@ class Player {
     Pose poseAt(float t) const;
 
     bool grounded() const noexcept { return onGround; }
+    // The body is in water: it swims, is slowed and is pushed by the current.
     bool inWater() const noexcept { return swimming; }
+    // The eyes are under the surface.
+    bool eyesInWater() const noexcept { return eyesUnderwater; }
+    // Sprinting under water: the body goes the way the view points, up and down too.
+    bool swimSprinting() const noexcept { return swimSprint; }
     bool flying() const noexcept { return isFlying; }
     bool sneaking() const noexcept { return isSneaking; }
     bool sprinting() const noexcept { return isSprinting; }
@@ -91,6 +114,12 @@ class Player {
     // Sneaking on an edge: shortens a move so that the body stays on the ground.
     glm::dvec3 keepOnEdge(glm::dvec3 wanted, const SolidQuery& isSolid) const;
     void accelerate(float speed, float strafe, float ahead);
+    // How high the water reaches above the feet within the body, and the push of the current on it.
+    struct WaterContact {
+        double height = 0.0;  // Above the feet; 0 if the body is not in water.
+        glm::dvec3 push{ 0.0 };
+    };
+    WaterContact touchWater(const Surroundings& around) const;
     void clampToWorld();
     void updateEyes();
 
@@ -102,6 +131,9 @@ class Player {
     double eyeHeight = 1.62;
     bool onGround = false;
     bool swimming = false;  // The body is in water.
+    bool eyesUnderwater = false;
+    bool swimSprint = false;
+    double waterDepth = 0.0;  // How far up the body the water reaches, in blocks.
     bool isFlying = false;
     bool isSneaking = false;
     bool isSprinting = false;

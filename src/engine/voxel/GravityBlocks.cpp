@@ -32,7 +32,7 @@ std::size_t GravityBlocks::step(ChunkManager& world, const std::function<bool(In
         if (below.y < WorldMinY)
             continue;
         const BlockId under = world.getBlock(below.x, below.y, below.z);
-        if (under != Air && under != Blocks::Water)
+        if (under != Air && !isWater(under))
             continue;  // It rests.
         if (blocked && blocked(below)) {
             pending.push_back(at);

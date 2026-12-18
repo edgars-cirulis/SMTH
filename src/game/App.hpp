@@ -10,6 +10,7 @@
 #include "engine/render/FrameStats.hpp"
 #include "engine/render/RenderScene.hpp"
 #include "engine/voxel/ChunkManager.hpp"
+#include "engine/voxel/FluidSimulation.hpp"
 #include "engine/voxel/GravityBlocks.hpp"
 #include "engine/voxel/Raycast.hpp"
 
@@ -75,6 +76,7 @@ class App {
 
     Engine::Render::HudState hud;
     Engine::Voxel::GravityBlocks gravity;
+    Engine::Voxel::FluidSimulation fluids;
     bool inventoryOpen = false;
     float breakCooldown = 0.0f;  // While a mouse button is held, edits repeat.
     float placeCooldown = 0.0f;

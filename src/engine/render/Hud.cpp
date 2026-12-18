@@ -145,7 +145,7 @@ void drawInventory(OverlayCanvas& canvas, const HudState& hud, std::uint32_t wid
     const float edge = 2.0f * scale;
     canvas.rect(panel.x - edge, panel.y - edge, panel.width + 2.0f * edge, panel.height + 2.0f * edge, kPanelEdge);
     canvas.rect(panel.x, panel.y, panel.width, panel.height, kPanel);
-    canvas.text(panel.x + kInventoryPadding * scale, panel.y + 10.0f * scale, "INVENTORY", kTextScale * scale, kText);
+    canvas.text(panel.x + kInventoryPadding * scale, panel.y + 10.0f * scale, "CREATIVE INVENTORY", kTextScale * scale, kText);
 
     const std::optional<std::size_t> hovered = inventorySlotAt(hud.cursorX, hud.cursorY, width, height);
     for (std::size_t i = 0; i < Voxel::kCreativeBlocks.size(); ++i) {

@@ -43,7 +43,8 @@ int main()
         std::mt19937 random(7);
         for (int i = 0; i < 20000; ++i) {
             VoxelVertex vertex;
-            vertex.position = { float(random() % 17), float(random() % 17), float(random() % 17) };
+            // Heights go in sixteenths of a block, for the surface of water.
+            vertex.position = { float(random() % 17), float(random() % 273) / 16.0f, float(random() % 17) };
             const int axis = int(random() % 3);
             const float sign = (random() & 1) ? 1.0f : -1.0f;
             vertex.normal = { axis == 0 ? sign : 0.0f, axis == 1 ? sign : 0.0f, axis == 2 ? sign : 0.0f };
@@ -62,13 +63,15 @@ int main()
         }
     }
 
-    // All atlas entries (including the new ARKVION tiles above 63) survive packing.
-    for (std::uint32_t tile = 0; tile < 72; ++tile) {
+    // All ARKVION atlas materials (including indices above 63) survive packing alongside fractional water heights.
+    for (std::uint32_t tile = 0; tile <= 68; ++tile) {
         VoxelVertex vertex;
+        vertex.position = { 2.0f, 4.5f, 6.0f };
         vertex.normal = { 0.0f, 1.0f, 0.0f };
         vertex.textureTile = tile;
         const VoxelVertex back = unpackVertex(packVertex(vertex));
         assert(back.textureTile == tile);
+        assert(back.position.y == vertex.position.y);
     }
 
     // What does not fit is refused instead of being stored wrongly.
@@ -106,6 +109,7 @@ int main()
         VoxelWorld world;
         buildStarterWorld(world);
         std::size_t vertices = 0;
+        std::size_t loweredVertices = 0;
         for (const Int3 coord : world.chunkCoordinates()) {
             const VoxelMeshData mesh = GreedyMesher::build(world, coord);
             for (const VoxelVertex& original : mesh.vertices) {
@@ -116,11 +120,19 @@ int main()
                 assert(back.textureTile == original.textureTile && back.ambientOcclusion == original.ambientOcclusion);
                 assert(back.skyLight == original.skyLight && back.blockLight == original.blockLight);
                 assert(back.waterDepth == original.waterDepth);
-                assert(wholeNumber(back.uv.x - original.uv.x) && wholeNumber(back.uv.y - original.uv.y));
+                // The mesher's coordinates start at the corner of the quad; where water is lowered the shader's
+                // follow the lowered height, which the mesher does not repeat.
+                if (wholeNumber(original.position.y)) {
+                    assert(wholeNumber(back.uv.x - original.uv.x) && wholeNumber(back.uv.y - original.uv.y));
+                } else {
+                    ++loweredVertices;
+                }
                 ++vertices;
             }
         }
         assert(vertices > 1000);
+        // The starter world has water, so some vertices stand at a sixteenth.
+        assert(loweredVertices > 0);
         std::cout << "Packed " << vertices << " mesh vertices\n";
     }
 

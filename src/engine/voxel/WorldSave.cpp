@@ -11,13 +11,6 @@
 #include <string>
 #include <vector>
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <Windows.h>
-#endif
-
 namespace Engine::Voxel {
 
 namespace {
@@ -25,7 +18,6 @@ namespace {
 // Layout, all little-endian: magic, u32 version, u32 seed, u32 count, then
 // count records of i32 x, i32 y, i32 z, u16 block. The version is the generator's
 // (kGeneratorVersion): the edits only make sense in the terrain they were made in.
-// Keep the original save signature so existing CSOS world edits remain readable after the ARKVION rebrand.
 constexpr std::array<char, 8> kMagic{ 'C', 'S', 'O', 'S', 'W', 'R', 'L', 'D' };
 constexpr std::uint32_t kVersion = kGeneratorVersion;
 constexpr std::size_t kHeaderBytes = kMagic.size() + 3 * 4;
@@ -96,17 +88,7 @@ void writeWorldFile(const std::filesystem::path& path, std::string_view data)
         if (!file)
             throw std::runtime_error("Unable to write " + temporary.string());
     }
-#ifdef _WIN32
-    // std::filesystem::rename does not replace an existing destination on Windows. Autosaves
-    // repeatedly replace world.sav, so use the native replace-existing operation atomically.
-    if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        const DWORD error = GetLastError();
-        throw std::runtime_error("Unable to replace " + path.string() + " (Windows error " + std::to_string(error) + ")");
-    }
-#else
-    // POSIX rename atomically replaces an existing destination on the same filesystem.
     std::filesystem::rename(temporary, path);
-#endif
 }
 
 void saveWorld(const std::filesystem::path& path, std::uint32_t seed, const WorldEdits& edits)

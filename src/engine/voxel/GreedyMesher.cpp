@@ -1,6 +1,7 @@
 #include "GreedyMesher.hpp"
 
 #include "Blocks.hpp"
+#include "Fluids.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -18,6 +19,10 @@ using CornerLight = std::array<std::uint8_t, 4>;
 // Water depth per corner in blocks, in the same corner order.
 using CornerDepth = std::array<std::uint8_t, 4>;
 
+// How far each corner of a water face lies below the top of its block, in sixteenths of a block, in the same
+// corner order. Only the corners at the top of the block can be lowered: the surface of the water.
+using CornerDrop = std::array<std::uint8_t, 4>;
+
 // One cell of the 2D face mask for a slice.
 struct Face {
     BlockId block = Air;  // Air means no face.
@@ -26,12 +31,13 @@ struct Face {
     CornerLight sky{};
     CornerLight block_light{};
     CornerDepth depth{};
+    CornerDrop drop{};
 
     // Merged quads share one set of corner values, so only flat faces merge.
     bool uniform() const
     {
         const auto same = [](const auto& values) { return values[0] == values[1] && values[1] == values[2] && values[2] == values[3]; };
-        return same(ao) && same(sky) && same(block_light) && same(depth);
+        return same(ao) && same(sky) && same(block_light) && same(depth) && same(drop);
     }
     friend bool operator==(const Face&, const Face&) = default;
 };
@@ -141,7 +147,7 @@ FaceLight cornerLight(const VoxelChunkSnapshot& snapshot, const std::array<int, 
 // carry no AO and merge into large rectangles.
 CornerAo faceAmbientOcclusion(const VoxelChunkSnapshot& snapshot, const std::array<int, 3>& block, BlockId id, int axis, int sign)
 {
-    if (id == Blocks::Water)
+    if (isWater(id))
         return { kAoLevels[0], kAoLevels[0], kAoLevels[0], kAoLevels[0] };
     return cornerAmbientOcclusion(snapshot, block, axis, sign);
 }
@@ -151,13 +157,13 @@ CornerAo faceAmbientOcclusion(const VoxelChunkSnapshot& snapshot, const std::arr
 // runs below the snapshot is as deep as the cap.
 int columnWaterDepth(const VoxelChunkSnapshot& snapshot, int x, int y, int z)
 {
-    if (snapshot.get(x, y, z) != Blocks::Water)
+    if (!isWater(snapshot.get(x, y, z)))
         return 0;
     int depth = 0;
     for (int level = y; depth < kWaterDepthCap; --level, ++depth) {
         if (level < -1)
             return kWaterDepthCap;
-        if (snapshot.get(x, level, z) != Blocks::Water)
+        if (!isWater(snapshot.get(x, level, z)))
             break;
     }
     return depth;
@@ -169,7 +175,7 @@ int columnWaterDepth(const VoxelChunkSnapshot& snapshot, int x, int y, int z)
 CornerDepth cornerWaterDepth(const VoxelChunkSnapshot& snapshot, const std::array<int, 3>& block, BlockId id, int axis, int sign)
 {
     constexpr auto cap = static_cast<std::uint8_t>(kWaterDepthCap);
-    if (id != Blocks::Water)
+    if (!isWater(id))
         return {};
     if (axis != 1 || sign < 0)
         return { cap, cap, cap, cap };
@@ -189,11 +195,47 @@ CornerDepth cornerWaterDepth(const VoxelChunkSnapshot& snapshot, const std::arra
     return result;
 }
 
+// The drop of the corners of a water face (see CornerDrop): the water surface at each top corner of the block,
+// which slopes between blocks of different levels. Faces that are not at the top of the block are not lowered.
+CornerDrop cornerWaterDrop(const VoxelChunkSnapshot& snapshot, const std::array<int, 3>& block, BlockId id, int axis, int sign)
+{
+    CornerDrop drops{};
+    if (!isWater(id) || (axis == 1 && sign < 0))
+        return drops;
+    const auto blockAt = [&](int x, int y, int z) { return snapshot.get(x, y, z); };
+    const auto drop = [&](int dx, int dz) {
+        return static_cast<std::uint8_t>(kFullWaterHeight - waterCornerHeight(blockAt, block[0], block[1], block[2], dx, dz));
+    };
+    if (axis == 1) {
+        // u runs along z and v along x (see emitQuad).
+        constexpr std::array<int, 4> uDirection{ -1, 1, 1, -1 };
+        constexpr std::array<int, 4> vDirection{ -1, -1, 1, 1 };
+        for (std::size_t corner = 0; corner < drops.size(); ++corner)
+            drops[corner] = drop(vDirection[corner], uDirection[corner]);
+    } else if (axis == 0) {
+        // u is vertical and v runs along z: the corners at the top are the second and the third.
+        drops[1] = drop(sign, -1);
+        drops[2] = drop(sign, 1);
+    } else {
+        // u runs along x and v is vertical: the corners at the top are the third and the fourth.
+        drops[2] = drop(1, sign);
+        drops[3] = drop(-1, sign);
+    }
+    return drops;
+}
+
 Face makeFace(const VoxelChunkSnapshot& snapshot, const std::array<int, 3>& block, BlockId id, int axis, int sign)
 {
     const FaceLight light = cornerLight(snapshot, block, axis, sign);
-    return { id,        sign,        faceAmbientOcclusion(snapshot, block, id, axis, sign),
-             light.sky, light.block, cornerWaterDepth(snapshot, block, id, axis, sign) };
+    // All kinds of water look the same and merge: how high it stands is in the drop.
+    const BlockId kind = isWater(id) ? Blocks::Water : id;
+    return { kind,
+             sign,
+             faceAmbientOcclusion(snapshot, block, id, axis, sign),
+             light.sky,
+             light.block,
+             cornerWaterDepth(snapshot, block, id, axis, sign),
+             cornerWaterDrop(snapshot, block, id, axis, sign) };
 }
 
 // The face, if any, between cell (slice) and cell (slice + 1) along `axis`.
@@ -203,7 +245,8 @@ Face faceBetween(const VoxelChunkSnapshot& snapshot, int axis, std::array<int, 3
     upper[axis] = slice + 1;
     const BlockId a = snapshot.get(lower[0], lower[1], lower[2]);
     const BlockId b = snapshot.get(upper[0], upper[1], upper[2]);
-    if (a == b)
+    // No face between two blocks of water, whatever their levels: the surfaces meet at the corners.
+    if (a == b || (isWater(a) && isWater(b)))
         return {};
 
     if (a != Air && !blockDefinition(b).occludesFaces) {
@@ -255,9 +298,13 @@ void emitQuad(VoxelMeshData& mesh, const Face& face, const Quad& quad)
         uvs = { { { 0, 0 }, { facing * w, 0 }, { facing * w, -h }, { 0, -h } } };
 
     const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
-    for (std::size_t i = 0; i < 4; ++i)
-        mesh.vertices.push_back({ positions[i], normal, uvs[i], static_cast<std::uint32_t>(tile), float(face.ao[i]) / 255.0f, face.sky[i],
+    for (std::size_t i = 0; i < 4; ++i) {
+        // The surface of water is lowered at the corners: whole sixteenths, which a vertex can hold.
+        Float3 where = positions[i];
+        where.y -= float(face.drop[i]) / float(kFullWaterHeight);
+        mesh.vertices.push_back({ where, normal, uvs[i], static_cast<std::uint32_t>(tile), float(face.ao[i]) / 255.0f, face.sky[i],
                                   face.block_light[i], face.depth[i], 0 });
+    }
 
     // Split along the diagonal whose corners are most alike to hide shading seams.
     const auto brightness = [&](std::size_t corner) {
@@ -271,7 +318,7 @@ void emitQuad(VoxelMeshData& mesh, const Face& face, const Quad& quad)
         std::swap(order[1], order[2]);
         std::swap(order[4], order[5]);
     }
-    std::vector<std::uint32_t>& indices = face.block == Blocks::Water ? mesh.waterIndices : mesh.indices;
+    std::vector<std::uint32_t>& indices = isWater(face.block) ? mesh.waterIndices : mesh.indices;
     for (const std::uint32_t corner : order)
         indices.push_back(base + corner);
 }

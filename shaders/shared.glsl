@@ -57,7 +57,7 @@ vec2 voxelAtlasUv(vec2 repeatingUv, uint tileIndex) {
     return texel / ATLAS_SIZE;
 }
 
-// Glowstone gives off its own light and is drawn without shading.
+// Glowstone and ARKVION Aether Crystal Ore glow and are drawn without ordinary shading.
 bool isEmissiveTile(uint tileIndex) {
     return tileIndex == 20u || tileIndex == 68u;
 }

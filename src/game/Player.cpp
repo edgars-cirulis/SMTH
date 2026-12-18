@@ -48,6 +48,16 @@ constexpr double kWaterGravity = kGravity / 16.0;
 constexpr double kSwimUp = 0.04;
 constexpr double kClimbOutSpeed = 0.3;
 constexpr double kClimbOutHeight = 0.6;
+// The current pushes by this much per tick at most, and by at least a little when the body is nearly still.
+constexpr double kCurrentPush = 0.014;
+constexpr double kCurrentMinimumPush = 0.0045;
+// In water up to this deep (above the feet) a player on the ground still jumps instead of swimming up.
+constexpr double kJumpOutOfWaterDepth = 0.4;
+// Sprint-swimming turns the body towards the view: this much of the difference each tick.
+constexpr double kSwimSteerLevel = 0.06;
+constexpr double kSwimSteerDown = 0.085;
+// How far under the surface the eyes can be before they count as in the water, in blocks.
+constexpr double kEyeSurfaceMargin = 1.0 / 9.0;
 // Flying.
 constexpr double kFlySpeed = 0.05;
 constexpr double kFlyVerticalPush = 3.0 * kFlySpeed;
@@ -283,6 +293,64 @@ void Player::accelerate(float speed, float strafe, float ahead)
 
 void Player::tick(const MoveInput& input, const SolidQuery& isSolid, const SolidQuery& isWater)
 {
+    Surroundings around;
+    around.isSolid = isSolid;
+    if (isWater)
+        around.waterHeight = [&isWater](int x, int y, int z) { return isWater(x, y, z) ? 1.0 : 0.0; };
+    tick(input, around);
+}
+
+Player::WaterContact Player::touchWater(const Surroundings& around) const
+{
+    WaterContact contact;
+    if (!around.waterHeight)
+        return contact;
+    // The body, a little smaller, so that water that only touches it does not count.
+    constexpr double shrink = 0.001;
+    const int minX = blockAt(feet.x - kHalfWidth + shrink);
+    const int maxX = blockAt(feet.x + kHalfWidth - shrink);
+    const int minY = blockAt(feet.y + shrink);
+    const int maxY = blockAt(feet.y + bodyHeight() - shrink);
+    const int minZ = blockAt(feet.z - kHalfWidth + shrink);
+    const int maxZ = blockAt(feet.z + kHalfWidth - shrink);
+
+    glm::dvec3 push{ 0.0 };
+    int pushes = 0;
+    for (int y = minY; y <= maxY; ++y) {
+        for (int z = minZ; z <= maxZ; ++z) {
+            for (int x = minX; x <= maxX; ++x) {
+                const double height = around.waterHeight(x, y, z);
+                if (height <= 0.0)
+                    continue;
+                const double surface = static_cast<double>(y) + height;
+                if (surface < feet.y + shrink)
+                    continue;
+                contact.height = std::max(contact.height, surface - feet.y);
+                if (around.waterFlow) {
+                    const Engine::Voxel::WaterFlow flow = around.waterFlow(x, y, z);
+                    glm::dvec3 vector{ flow.x, flow.y, flow.z };
+                    // Shallow water pushes less.
+                    if (contact.height < kJumpOutOfWaterDepth)
+                        vector *= contact.height;
+                    push += vector;
+                    ++pushes;
+                }
+            }
+        }
+    }
+    if (pushes > 0 && glm::length(push) > 0.0) {
+        glm::dvec3 drift = push / static_cast<double>(pushes) * kCurrentPush;
+        // A body that is nearly still is moved at least a little, so that it does not stay on a slope of water.
+        if (std::abs(velocity.x) < kStopBelow && std::abs(velocity.z) < kStopBelow && glm::length(drift) < kCurrentMinimumPush)
+            drift = glm::normalize(drift) * kCurrentMinimumPush;
+        contact.push = drift;
+    }
+    return contact;
+}
+
+void Player::tick(const MoveInput& input, const Surroundings& around)
+{
+    const SolidQuery& isSolid = around.isSolid;
     previousEye = current.position;
 
     // Creative flight ends on the ground.
@@ -304,8 +372,19 @@ void Player::tick(const MoveInput& input, const SolidQuery& isSolid, const Solid
         if (std::abs(velocity[axis]) < kStopBelow)
             velocity[axis] = 0.0;
 
-    // The body is in water when its feet are.
-    swimming = !isFlying && isWater && isWater(blockAt(feet.x), blockAt(feet.y + kEpsilon), blockAt(feet.z));
+    // The body is in water when any of it is below the surface, and the current carries it.
+    const WaterContact contact = touchWater(around);
+    swimming = !isFlying && contact.height > 0.0;
+    waterDepth = swimming ? contact.height : 0.0;
+    if (swimming)
+        velocity += contact.push;
+    // The eyes are under the surface of the water, or just below it.
+    eyesUnderwater = false;
+    if (swimming && around.waterHeight) {
+        const double eyeLevel = feet.y + eyeHeight - kEyeSurfaceMargin;
+        const int eyeBlock = blockAt(eyeLevel);
+        eyesUnderwater = static_cast<double>(eyeBlock) + around.waterHeight(blockAt(feet.x), eyeBlock, blockAt(feet.z)) > eyeLevel;
+    }
 
     // Sneaking shrinks the body; standing up needs room.
     const bool wantsSneak = input.sneak && !isFlying;
@@ -315,11 +394,16 @@ void Player::tick(const MoveInput& input, const SolidQuery& isSolid, const Solid
         isSneaking = false;
     }
 
+    // Wading is too slow to run in: sprinting needs dry land or the eyes under water.
+    const bool wading = swimming && !eyesUnderwater;
     const bool movingForward = input.forward && !input.back;
-    if (!isSprinting && input.sprint && movingForward && !isSneaking)
+    if (!isSprinting && input.sprint && movingForward && !isSneaking && !wading)
         isSprinting = true;
-    if (isSprinting && (!movingForward || isSneaking || horizontalCollision))
+    if (isSprinting && (!movingForward || isSneaking || horizontalCollision || wading))
         isSprinting = false;
+    // Sprinting under water is swimming, which goes where the view points; it needs the eyes under to
+    // start, and goes on while the body is in water.
+    swimSprint = swimming && isSprinting && (swimSprint || eyesUnderwater);
 
     double strafe = (input.right ? 1.0 : 0.0) - (input.left ? 1.0 : 0.0);
     double ahead = (input.forward ? 1.0 : 0.0) - (input.back ? 1.0 : 0.0);
@@ -339,15 +423,19 @@ void Player::tick(const MoveInput& input, const SolidQuery& isSolid, const Solid
         if (input.jump)
             velocity.y += kFlyVerticalPush;
     } else if (input.jump) {
-        if (swimming) {
-            velocity.y += kSwimUp;
-        } else if (onGround && jumpDelay == 0) {
-            velocity.y = std::max(kJumpPower, velocity.y);
-            if (isSprinting) {
-                velocity.x += std::cos(static_cast<double>(current.yaw)) * kSprintJumpBoost;
-                velocity.z += std::sin(static_cast<double>(current.yaw)) * kSprintJumpBoost;
+        // In water deeper than a short wade, jumping swims up; on the ground in shallow water it still jumps.
+        const bool shallow = waterDepth <= kJumpOutOfWaterDepth;
+        if (!swimming || (onGround && shallow)) {
+            if ((onGround || (swimming && shallow)) && jumpDelay == 0) {
+                velocity.y = std::max(kJumpPower, velocity.y);
+                if (isSprinting) {
+                    velocity.x += std::cos(static_cast<double>(current.yaw)) * kSprintJumpBoost;
+                    velocity.z += std::sin(static_cast<double>(current.yaw)) * kSprintJumpBoost;
+                }
+                jumpDelay = kJumpDelayTicks;
             }
-            jumpDelay = kJumpDelayTicks;
+        } else {
+            velocity.y += kSwimUp;
         }
     } else {
         jumpDelay = 0;
@@ -364,22 +452,35 @@ void Player::tick(const MoveInput& input, const SolidQuery& isSolid, const Solid
         velocity.z *= kAirFriction;
         velocity.y = pushedY * kFlyVerticalDrag;
     } else if (swimming) {
+        if (swimSprint) {
+            // Swimming turns the body towards where the view points, up and down.
+            const double lookY = std::sin(static_cast<double>(current.pitch));
+            const bool waterAbove = around.waterHeight && around.waterHeight(blockAt(feet.x), blockAt(feet.y + 0.9), blockAt(feet.z)) > 0.0;
+            if (lookY <= 0.0 || input.jump || waterAbove)
+                velocity.y += (lookY - velocity.y) * (lookY < -0.2 ? kSwimSteerDown : kSwimSteerLevel);
+        }
         accelerate(static_cast<float>(kWaterAcceleration), static_cast<float>(strafe), static_cast<float>(ahead));
         const double startY = feet.y;
         moveBody(velocity, isSolid, blockedHorizontally, blockedBelow);
         const double drag = isSprinting ? kWaterSprintDrag : kWaterDrag;
         velocity.x *= drag;
         velocity.z *= drag;
-        velocity.y = velocity.y * kWaterVerticalDrag - kWaterGravity;
+        // Gravity pulls a little in water, not on a swimmer.
+        velocity.y = velocity.y * kWaterVerticalDrag - (isSprinting ? 0.0 : kWaterGravity);
         // Pushing against the bank with room above it lifts the player out.
         if (blockedHorizontally &&
             !collides({ feet.x + velocity.x, feet.y + velocity.y + kClimbOutHeight - (feet.y - startY), feet.z + velocity.z }, bodyHeight(),
                       isSolid))
             velocity.y = kClimbOutSpeed;
     } else {
-        const double friction = (onGround ? kBlockFriction : 1.0) * kAirFriction;
-        // The numbers are for a block friction of 0.6; on those the factor is 1.
-        const double groundSpeed = kWalkSpeed * (isSprinting ? kSprintFactor : 1.0);
+        // The block under the feet decides how slippery the ground is: the slower the speed dies, the
+        // slower it also builds up (the factor is 1 for the usual 0.6).
+        double slipperiness = kBlockFriction;
+        if (onGround && around.friction)
+            slipperiness = static_cast<double>(around.friction(blockAt(feet.x), blockAt(feet.y - 0.500001), blockAt(feet.z)));
+        const double friction = (onGround ? slipperiness : 1.0) * kAirFriction;
+        const double groundSpeed =
+            kWalkSpeed * (isSprinting ? kSprintFactor : 1.0) * (0.21600002 / (slipperiness * slipperiness * slipperiness));
         const double airSpeed = isSprinting ? kSprintAirAcceleration : kAirAcceleration;
         accelerate(static_cast<float>(onGround ? groundSpeed : airSpeed), static_cast<float>(strafe), static_cast<float>(ahead));
 

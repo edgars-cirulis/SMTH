@@ -7,7 +7,7 @@
 
 namespace Engine::Voxel {
 
-// Tiles of the 8-column voxel texture atlas, row by row. See assets/textures/atlas_layout.txt.
+// Tiles of the 8-column ARKVION voxel texture atlas, row by row. See assets/textures/atlas_layout.txt.
 enum class BlockTile : std::uint8_t {
     GrassTop,
     GrassSide,
@@ -156,13 +156,50 @@ inline constexpr BlockId DeepRedstoneOre = 55;
 inline constexpr BlockId DarkOakLeaves = 56;
 inline constexpr BlockId DarkOakLog = 57;
 inline constexpr BlockId Calcite = 58;
-inline constexpr BlockId CoarseDirt = 59;
-inline constexpr BlockId OakPlanks = 60;
-inline constexpr BlockId DarkOakPlanks = 61;
-inline constexpr BlockId SnowyGrass = 62;
-inline constexpr BlockId AetherCrystalOre = 63;
+// Water that has run out of a source. The number is how much of the block it fills, 1 to 7: each block
+// the water flows sideways takes one off. Water that falls and water under other water is FallingWater.
+inline constexpr BlockId FlowingWater1 = 59;
+inline constexpr BlockId FlowingWater2 = 60;
+inline constexpr BlockId FlowingWater3 = 61;
+inline constexpr BlockId FlowingWater4 = 62;
+inline constexpr BlockId FlowingWater5 = 63;
+inline constexpr BlockId FlowingWater6 = 64;
+inline constexpr BlockId FlowingWater7 = 65;
+inline constexpr BlockId FallingWater = 66;
+// ARKVION starter materials are appended after fluid-state IDs to preserve existing save-file block IDs.
+inline constexpr BlockId CoarseDirt = 67;
+inline constexpr BlockId OakPlanks = 68;
+inline constexpr BlockId DarkOakPlanks = 69;
+inline constexpr BlockId SnowyGrass = 70;
+inline constexpr BlockId AetherCrystalOre = 71;
 inline constexpr BlockId LastBlock = AetherCrystalOre;
 }  // namespace Blocks
+
+// Water comes in nine kinds of block: Water, which is a source and never runs out, and the eight that flow.
+// All of them are water to everything but the flow itself.
+constexpr bool isWater(BlockId id) noexcept
+{
+    return id == Blocks::Water || (id >= Blocks::FlowingWater1 && id <= Blocks::FallingWater);
+}
+constexpr bool isWaterSource(BlockId id) noexcept
+{
+    return id == Blocks::Water;
+}
+// How much of its block the water fills, 0 for anything but water: 8 for a source and for falling water,
+// 1 to 7 for water that flows.
+constexpr int waterAmount(BlockId id) noexcept
+{
+    if (id == Blocks::Water || id == Blocks::FallingWater)
+        return 8;
+    return isWater(id) ? static_cast<int>(id - Blocks::FlowingWater1) + 1 : 0;
+}
+// The water block for an amount from 1 to 7. falling gives FallingWater whatever the amount.
+constexpr BlockId flowingWater(int amount, bool falling = false) noexcept
+{
+    if (falling)
+        return Blocks::FallingWater;
+    return static_cast<BlockId>(Blocks::FlowingWater1 + (amount < 1 ? 0 : (amount > 7 ? 6 : amount - 1)));
+}
 
 struct BlockDefinition {
     std::string_view name;
@@ -178,6 +215,8 @@ struct BlockDefinition {
     std::uint8_t lightEmission = 0;
     // Falls when there is nothing but air or water under it, like sand and gravel.
     bool affectedByGravity = false;
+    // How slippery the top of the block is for someone standing on it: 0.6 for most, close to 1 for ice.
+    float friction = 0.6f;
 
     constexpr bool castsAmbientOcclusion() const { return solid && occludesFaces; }
 };
@@ -198,6 +237,14 @@ constexpr BlockDefinition emitter(std::string_view name, BlockTile tile, std::ui
 constexpr BlockDefinition looseCube(std::string_view name, BlockTile tile)
 {
     return { name, true, true, tile, tile, tile, 15, 0, true };
+}
+constexpr BlockDefinition slippery(std::string_view name, BlockTile tile, float friction)
+{
+    return { name, true, true, tile, tile, tile, 15, 0, false, friction };
+}
+constexpr BlockDefinition flowingWaterBlock(std::string_view name)
+{
+    return { name, false, false, BlockTile::Water, BlockTile::Water, BlockTile::Water, 1 };
 }
 constexpr BlockDefinition log(std::string_view name, BlockTile bark)
 {
@@ -237,8 +284,8 @@ inline constexpr std::array kBlockTable{
     cube("red_terracotta", BlockTile::TerracottaRed),
     cube("brown_terracotta", BlockTile::TerracottaBrown),
     // Light passes through ice, and the water under it stays lit.
-    BlockDefinition{ "ice", true, true, BlockTile::Ice, BlockTile::Ice, BlockTile::Ice, 2 },
-    cube("packed_ice", BlockTile::PackedIce),
+    BlockDefinition{ "ice", true, true, BlockTile::Ice, BlockTile::Ice, BlockTile::Ice, 2, 0, false, 0.98f },
+    slippery("packed_ice", BlockTile::PackedIce, 0.98f),
     BlockDefinition{ "podzol", true, true, BlockTile::PodzolTop, BlockTile::PodzolSide, BlockTile::Dirt },
     cube("mud", BlockTile::Mud),
     BlockDefinition{ "cactus", true, true, BlockTile::CactusTop, BlockTile::CactusSide, BlockTile::CactusTop },
@@ -267,6 +314,14 @@ inline constexpr std::array kBlockTable{
     foliage("dark_oak_leaves", BlockTile::DarkOakLeaves),
     log("dark_oak_log", BlockTile::DarkOakBark),
     cube("calcite", BlockTile::Calcite),
+    flowingWaterBlock("water_1"),
+    flowingWaterBlock("water_2"),
+    flowingWaterBlock("water_3"),
+    flowingWaterBlock("water_4"),
+    flowingWaterBlock("water_5"),
+    flowingWaterBlock("water_6"),
+    flowingWaterBlock("water_7"),
+    flowingWaterBlock("falling_water"),
     cube("coarse_dirt", BlockTile::CoarseDirt),
     cube("oak_planks", BlockTile::OakPlanks),
     cube("dark_oak_planks", BlockTile::DarkOakPlanks),
@@ -293,15 +348,19 @@ constexpr bool isRegisteredBlock(BlockId id)
     return id < detail::kBlockTable.size();
 }
 
-// The blocks of the creative inventory, in the order of the block table: everything but air and water,
-// which does not flow and so would only hang in the air.
-inline constexpr std::size_t kCreativeBlockCount = Blocks::LastBlock - 1;
+// The blocks of the creative inventory, in the order of the block table: everything but air and the water
+// that flows, which a source makes by itself. The water source is in it.
+inline constexpr std::size_t kCreativeBlockCount = Blocks::Calcite + 5;
 inline constexpr std::array<BlockId, kCreativeBlockCount> kCreativeBlocks = [] {
     std::array<BlockId, kCreativeBlockCount> blocks{};
-    std::size_t count = 0;
-    for (BlockId id = 1; id <= Blocks::LastBlock; ++id)
-        if (id != Blocks::Water)
-            blocks[count++] = id;
+    std::size_t index = 0;
+    for (BlockId id = 1; id <= Blocks::Calcite; ++id)
+        blocks[index++] = id;
+    blocks[index++] = Blocks::CoarseDirt;
+    blocks[index++] = Blocks::OakPlanks;
+    blocks[index++] = Blocks::DarkOakPlanks;
+    blocks[index++] = Blocks::SnowyGrass;
+    blocks[index++] = Blocks::AetherCrystalOre;
     return blocks;
 }();
 

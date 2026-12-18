@@ -5,6 +5,7 @@
 #include "engine/render/Atmosphere.hpp"
 #include "engine/render/Hud.hpp"
 #include "engine/voxel/Blocks.hpp"
+#include "engine/voxel/Fluids.hpp"
 #include "engine/voxel/WorldSave.hpp"
 
 #include <GLFW/glfw3.h>
@@ -16,7 +17,6 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
-#include <string>
 
 namespace Game {
 
@@ -75,10 +75,7 @@ App::App()
         saved = Engine::Voxel::loadWorld(kSaveFile, Engine::Voxel::kDefaultWorldSeed);
     } catch (const Engine::Voxel::OutdatedWorldSave&) {
         // The terrain changed since that world was saved, so its edits no longer fit. Keep the file.
-        std::filesystem::path backup = std::string(kSaveFile) + ".old";
-        // Never overwrite an earlier recovery copy (and keep Windows rename semantics happy).
-        for (std::size_t suffix = 1; std::filesystem::exists(backup); ++suffix)
-            backup = std::string(kSaveFile) + ".old." + std::to_string(suffix);
+        const std::filesystem::path backup = std::string(kSaveFile) + ".old";
         std::filesystem::rename(kSaveFile, backup);
         std::fprintf(stderr, "%s was made for older terrain; it is kept as %s and a new world is started.\n", kSaveFile,
                      backup.string().c_str());
@@ -156,8 +153,9 @@ std::optional<Engine::Voxel::RayHit> App::findTarget(const Pose& pose) const
     const glm::dvec3 direction{ pose.forward() };
     return Engine::Voxel::raycast({ pose.position.x, pose.position.y, pose.position.z }, { direction.x, direction.y, direction.z }, kReach,
                                   [this](int x, int y, int z) {
+                                      // Water is not aimed at: the block under it is.
                                       const Engine::Voxel::BlockId id = world.getBlock(x, y, z);
-                                      return id != Engine::Voxel::Air && id != Blocks::Water;
+                                      return id != Engine::Voxel::Air && !Engine::Voxel::isWater(id);
                                   });
 }
 
@@ -171,19 +169,16 @@ bool App::editBlocks(const Engine::Voxel::RayHit& target, float frameSeconds)
     if (breakNow) {
         breakCooldown = input.primaryClicked() ? kRepeatDelaySeconds : kRepeatIntervalSeconds;
         // The bottom layer stays, so that nobody falls out of the world.
-        if (target.block.y > WorldMinY && world.setBlock(target.block.x, target.block.y, target.block.z, Air)) {
-            gravity.notify(target.block);
+        if (target.block.y > WorldMinY && world.setBlock(target.block.x, target.block.y, target.block.z, Air))
             return true;
-        }
     } else if (placeNow && target.normal != Int3{}) {
         placeCooldown = input.secondaryClicked() ? kRepeatDelaySeconds : kRepeatIntervalSeconds;
         const Int3 cell{ target.block.x + target.normal.x, target.block.y + target.normal.y, target.block.z + target.normal.z };
         const BlockId current = world.getBlock(cell.x, cell.y, cell.z);
-        if ((current == Air || current == Blocks::Water) && !player.occupies(cell) &&
-            world.setBlock(cell.x, cell.y, cell.z, hud.hotbar[hud.selected])) {
-            gravity.notify(cell);
+        // Water gives way to what is placed in it.
+        if ((current == Air || isWater(current)) && !player.occupies(cell) &&
+            world.setBlock(cell.x, cell.y, cell.z, hud.hotbar[hud.selected]))
             return true;
-        }
     }
     return false;
 }
@@ -269,8 +264,12 @@ void App::saveEdits(bool finish)
 void App::run()
 {
     using Clock = std::chrono::steady_clock;
-    const Player::SolidQuery isSolid = [this](int x, int y, int z) { return world.isSolidBlock(x, y, z); };
-    const Player::SolidQuery isWater = [this](int x, int y, int z) { return world.getBlock(x, y, z) == Blocks::Water; };
+    const auto blockAt = [this](int x, int y, int z) { return world.getBlock(x, y, z); };
+    Player::Surroundings around;
+    around.isSolid = [this](int x, int y, int z) { return world.isSolidBlock(x, y, z); };
+    around.waterHeight = [blockAt](int x, int y, int z) { return Engine::Voxel::waterHeight(blockAt, x, y, z); };
+    around.waterFlow = [blockAt](int x, int y, int z) { return Engine::Voxel::waterFlow(blockAt, x, y, z); };
+    around.friction = [blockAt](int x, int y, int z) { return Engine::Voxel::blockDefinition(blockAt(x, y, z)).friction; };
     // Falling blocks wait for the player to move out of the way instead of landing inside them.
     const std::function<bool(Engine::Voxel::Int3)> playerIsThere = [this](Engine::Voxel::Int3 cell) { return player.occupies(cell); };
 
@@ -316,8 +315,15 @@ void App::run()
         const MoveInput move = readMoveInput();
         while (accumulator >= kTickSeconds) {
             if (hasGround)
-                player.tick(move, isSolid, isWater);
+                player.tick(move, around);
+            // What changed since the last tick, by the player or by the simulations themselves, may need to fall
+            // or flow.
+            for (const Engine::Voxel::Int3 changed : world.takeChanges()) {
+                gravity.notify(changed);
+                fluids.notify(changed);
+            }
             gravity.step(world, playerIsThere);
+            fluids.step(world);
             accumulator -= kTickSeconds;
         }
 
@@ -369,11 +375,15 @@ Engine::Render::RenderScene App::buildScene(const Pose& pose, float timeSeconds,
     const Engine::Render::SkyState sky = Engine::Render::skyAtHour(timeOfDayHours);
     scene.sun = sky.light;
     scene.atmosphere = sky.atmosphere;
-    // The eye is inside a water block.
-    scene.atmosphere.underwater = world.getBlock(int(std::floor(pose.position.x)), int(std::floor(pose.position.y)),
-                                                 int(std::floor(pose.position.z))) == Blocks::Water
-                                      ? 1.0f
-                                      : 0.0f;
+    // The eye is under the surface of the water, or just below it.
+    {
+        const auto blockAt = [this](int x, int y, int z) { return world.getBlock(x, y, z); };
+        const double eyeLevel = pose.position.y - 1.0 / 9.0;
+        const int eyeBlock = int(std::floor(eyeLevel));
+        const double surface = double(eyeBlock) + Engine::Voxel::waterHeight(blockAt, int(std::floor(pose.position.x)), eyeBlock,
+                                                                             int(std::floor(pose.position.z)));
+        scene.atmosphere.underwater = surface > eyeLevel ? 1.0f : 0.0f;
+    }
     scene.exposure = kExposure;
     scene.timeSeconds = timeSeconds;
     scene.debugView = debugView;

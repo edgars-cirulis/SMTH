@@ -41,20 +41,22 @@ void ChunkRenderer::update(Int3 centerChunk)
 {
     arena.collect();
     const Voxel::ChunkStreamingStats streaming = world.updateStreaming(centerChunk, viewDistanceChunks, kColumnsPerFrame);
-    if (streaming.failedColumns != 0)
-        logInfo("{} terrain column(s) failed to generate; retry is delayed", streaming.failedColumns);
     for (const Int3 coord : streaming.unloadedChunks) {
         remove(coord);
     }
-    uploadCompletedMeshes();
-    world.scheduleDirtyMeshes(32);
+    if (streaming.failedColumns != 0)
+        logInfo("{} terrain column(s) failed; retry is delayed", streaming.failedColumns);
+    uploadCompletedMeshes(8);
+    constexpr std::size_t kMaxOutstandingMeshJobs = 32;
+    const std::size_t outstanding = world.outstandingMeshJobs();
+    if (outstanding < kMaxOutstandingMeshJobs)
+        world.scheduleDirtyMeshes(kMaxOutstandingMeshJobs - outstanding);
     uploader.submit();
 }
 
 std::size_t ChunkRenderer::uploadCompletedMeshes(std::size_t maxResults)
 {
     std::size_t failures = 0;
-    // Limit per-frame GPU mesh uploads; a fast worker burst must not turn into one long render-thread upload.
     for (const Voxel::ChunkMeshBuildResult& result : world.takeCompletedMeshResults(maxResults)) {
         // A failed chunk stays dirty, so it is meshed again later.
         if (!result.buildSucceeded) {

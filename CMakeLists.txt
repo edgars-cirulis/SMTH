@@ -50,6 +50,7 @@ add_library(voxel_core STATIC
   src/engine/voxel/StarterWorld.cpp
   src/engine/voxel/ChunkManager.cpp
   src/engine/voxel/GravityBlocks.cpp
+  src/engine/voxel/FluidSimulation.cpp
   src/engine/voxel/WorldSave.cpp
 )
 arkvion_configure_target(voxel_core)
@@ -189,6 +190,15 @@ if (ARKVION_BUILD_GAME)
   add_dependencies(ARKVION ARKVIONRuntimeFiles)
 endif()
 
+# --- Tools -------------------------------------------------------------------
+
+option(ARKVION_BUILD_TOOLS "Build the terrain preview tool" ON)
+if (ARKVION_BUILD_TOOLS)
+  add_executable(terrain_preview tools/terrain_preview.cpp)
+  arkvion_configure_target(terrain_preview)
+  target_link_libraries(terrain_preview PRIVATE voxel_core)
+endif()
+
 # --- Tests -------------------------------------------------------------------
 
 include(CTest)
@@ -210,6 +220,7 @@ if (BUILD_TESTING)
   arkvion_add_test(block_editing_smoke voxel_core)
   arkvion_add_test(lighting_smoke voxel_core)
   arkvion_add_test(gravity_blocks_smoke voxel_core)
+  arkvion_add_test(fluid_simulation_smoke voxel_core)
   arkvion_add_test(texture_mip_streaming_smoke texture_core)
   arkvion_add_test(tga_image_smoke texture_core)
   arkvion_add_test(range_allocator_smoke engine_core)

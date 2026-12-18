@@ -15,7 +15,8 @@ struct VoxelVertex {
 
 VoxelVertex unpackVoxelVertex(uvec2 bits) {
     VoxelVertex v;
-    v.position = vec3(float(bits.x & 31u), float((bits.x >> 5) & 31u), float((bits.x >> 10) & 31u));
+    // The height has sixteenths of a block more in bits 26 to 29: water stands below the top of its block.
+    v.position = vec3(float(bits.x & 31u), float((bits.x >> 5) & 31u) + float((bits.x >> 26) & 15u) * (1.0 / 16.0), float((bits.x >> 10) & 31u));
     uint axis = (bits.x >> 15) & 3u;
     v.normal = vec3(0.0);
     v.normal[axis] = ((bits.x >> 17) & 1u) != 0u ? -1.0 : 1.0;

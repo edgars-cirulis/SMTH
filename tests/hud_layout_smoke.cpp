@@ -105,15 +105,15 @@ void inventoryListsEveryPlaceableBlock()
     using namespace Engine::Voxel;
     std::array<int, 256> seen{};
     for (const BlockId id : kCreativeBlocks) {
-        assert(id != Air && id != Blocks::Water);
+        // The source of water can be built; the flowing kinds are made by the simulation.
+        assert(id != Air && !(isWater(id) && id != Blocks::Water));
         assert(isRegisteredBlock(id));
         assert(id < seen.size());
         ++seen[id];
     }
     for (BlockId id = 1; id <= Blocks::LastBlock; ++id) {
-        if (id == Blocks::Water)
-            continue;
-        assert(seen[id] == 1);
+        const bool flowing = isWater(id) && id != Blocks::Water;
+        assert(seen[id] == (flowing ? 0 : 1));
     }
 }
 

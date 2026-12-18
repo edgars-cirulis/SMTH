@@ -89,19 +89,48 @@ int main()
     assert(cuboid.vertices.size() == 24);
     assert(cuboid.indices.size() == 36);
 
-    // Identical transparent blocks also suppress their shared internal face.
+    // Water cells beside each other draw no face between them, and a water surface stands lower than its block:
+    // a source reaches 14/16, and sinks further towards a corner that has air around it.
     VoxelWorld waterPair;
     waterPair.setBlock(0, 0, 0, Blocks::Water);
     waterPair.setBlock(1, 0, 0, Blocks::Water);
     const auto waterMesh = GreedyMesher::build(waterPair, { 0, 0, 0 });
-    assert(waterMesh.vertices.size() == 24);
     // Water is drawn separately, with blending.
     assert(waterMesh.indices.empty());
-    assert(waterMesh.waterIndices.size() == 36);
     assert(!waterMesh.empty());
+    float lowestSurface = 2.0f;
+    float highestSurface = 0.0f;
+    for (const std::uint32_t index : waterMesh.waterIndices) {
+        const VoxelVertex& vertex = waterMesh.vertices[index];
+        // Nothing is drawn where the two blocks touch.
+        assert(!(std::abs(vertex.normal.x) > 0.5f && vertex.position.x == 1.0f));
+        if (vertex.normal.y > 0.5f) {
+            lowestSurface = std::min(lowestSurface, vertex.position.y);
+            highestSurface = std::max(highestSurface, vertex.position.y);
+        }
+    }
+    assert(highestSurface < 14.0f / 16.0f);
+    assert(lowestSurface < highestSurface && lowestSurface > 0.5f);
 
-    // A pool: the surface and each of the four walls are one rectangle however
-    // large it is. Where water meets the sand floor, only the sand face is drawn.
+    // A full column of water is as high as the block, with water above it.
+    VoxelWorld waterColumn;
+    waterColumn.setBlock(0, 0, 0, Blocks::Water);
+    waterColumn.setBlock(0, 1, 0, Blocks::Water);
+    const auto columnMesh = GreedyMesher::build(waterColumn, { 0, 0, 0 });
+    bool sawTop = false;
+    for (const std::uint32_t index : columnMesh.waterIndices) {
+        const VoxelVertex& vertex = columnMesh.vertices[index];
+        if (vertex.normal.y > 0.5f) {
+            // The block below is full of water: the top stands in the upper block.
+            assert(vertex.position.y <= 2.0f && vertex.position.y > 1.0f);
+            sawTop = true;
+        }
+    }
+    assert(sawTop);
+
+    // A pool with air around it and sand under it. The surface sinks towards the open edge, so only the flat
+    // middle merges (one rectangle for 4 x 4 cells); every cell along the edge and every cell of the walls
+    // keeps its own slope. Where water meets the sand floor, only the sand face is drawn.
     VoxelWorld pool;
     for (int z = 0; z < 6; ++z) {
         for (int x = 0; x < 6; ++x) {
@@ -110,14 +139,74 @@ int main()
         }
     }
     const auto poolMesh = GreedyMesher::build(pool, { 0, 0, 0 });
-    // The four walls are one rectangle each. The surface keeps a unit quad along the shore, where the
-    // depth changes from corner to corner, and merges everywhere else: 4 x 4 in the middle and 20 around.
-    assert(poolMesh.waterIndices.size() == (4 + 1 + 20) * 6);
+    {
+        int surfaceQuads = 0;
+        int wallQuads = 0;
+        for (std::size_t i = 0; i < poolMesh.waterIndices.size(); i += 6) {
+            if (poolMesh.vertices[poolMesh.waterIndices[i]].normal.y > 0.5f)
+                ++surfaceQuads;
+            else
+                ++wallQuads;
+        }
+        assert(surfaceQuads == 1 + 20);
+        assert(wallQuads == 4 * 6);
+    }
     assert(!poolMesh.indices.empty() && poolMesh.indices.size() % 3 == 0);
     for (const std::uint32_t index : poolMesh.waterIndices)
         assert(poolMesh.vertices[index].textureTile == static_cast<std::uint32_t>(BlockTile::Water));
     for (const std::uint32_t index : poolMesh.indices)
         assert(poolMesh.vertices[index].textureTile != static_cast<std::uint32_t>(BlockTile::Water));
+
+    // A lake held in by solid ground has a flat surface: the corners next to a wall do not sink. The surface
+    // still has a unit quad along the shore, where the depth changes from corner to corner, and merges
+    // everywhere else: 4 x 4 in the middle and 20 around; no wall is open.
+    VoxelWorld lake;
+    for (int z = -1; z < 7; ++z) {
+        for (int x = -1; x < 7; ++x) {
+            lake.setBlock(x + 1, 0, z + 1, Blocks::Stone);
+            const bool rim = x < 0 || z < 0 || x > 5 || z > 5;
+            lake.setBlock(x + 1, 1, z + 1, rim ? Blocks::Stone : Blocks::Water);
+        }
+    }
+    const auto lakeMesh = GreedyMesher::build(lake, { 0, 0, 0 });
+    assert(lakeMesh.waterIndices.size() == (1 + 20) * 6);
+    for (const std::uint32_t index : lakeMesh.waterIndices)
+        assert(lakeMesh.vertices[index].position.y == 1.0f + 14.0f / 16.0f);
+
+    // Flowing water stands lower the less there is of it, and falling water fills its block.
+    {
+        VoxelWorld slope;
+        slope.setBlock(0, 0, 0, Blocks::Stone);
+        slope.setBlock(1, 0, 0, Blocks::Stone);
+        slope.setBlock(2, 0, 0, Blocks::Stone);
+        slope.setBlock(0, 1, 0, Blocks::Water);
+        slope.setBlock(1, 1, 0, flowingWater(4));
+        slope.setBlock(2, 1, 0, flowingWater(1));
+        const auto slopeMesh = GreedyMesher::build(slope, { 0, 0, 0 });
+        float tallest = 0.0f;
+        float shortest = 9.0f;
+        for (const std::uint32_t index : slopeMesh.waterIndices) {
+            const VoxelVertex& vertex = slopeMesh.vertices[index];
+            if (vertex.normal.y > 0.5f) {
+                tallest = std::max(tallest, vertex.position.y - 1.0f);
+                shortest = std::min(shortest, vertex.position.y - 1.0f);
+            }
+        }
+        assert(tallest > shortest);
+        assert(tallest <= 14.0f / 16.0f && shortest >= 1.0f / 16.0f);
+
+        VoxelWorld fall;
+        fall.setBlock(0, 0, 0, Blocks::Stone);
+        fall.setBlock(0, 1, 0, Blocks::Stone);
+        fall.setBlock(0, 2, 0, Blocks::FallingWater);
+        fall.setBlock(0, 3, 0, Blocks::FallingWater);
+        const auto fallMesh = GreedyMesher::build(fall, { 0, 0, 0 });
+        for (const std::uint32_t index : fallMesh.waterIndices) {
+            const VoxelVertex& vertex = fallMesh.vertices[index];
+            if (vertex.normal.y > 0.5f)
+                assert(vertex.position.y == 4.0f - 2.0f / 16.0f || vertex.position.y >= 3.0f);
+        }
+    }
 
     // The water surface knows how deep the water is below each corner: 0 where it touches the shore, the
     // full depth in the middle, and the cap on the walls so those still merge.
@@ -134,7 +223,8 @@ int main()
     for (const std::uint32_t index : basinMesh.waterIndices) {
         const VoxelVertex& vertex = basinMesh.vertices[index];
         if (vertex.normal.y > 0.5f) {
-            assert(vertex.position.y == 4.0f);
+            // The top block is a source with air above it: 14/16 high, a little lower towards open edges.
+            assert(vertex.position.y > 3.5f && vertex.position.y <= 3.0f + 14.0f / 16.0f);
             const bool shore =
                 vertex.position.x == 0.0f || vertex.position.x == 3.0f || vertex.position.z == 0.0f || vertex.position.z == 3.0f;
             assert(vertex.waterDepth == (shore ? 0 : 3));

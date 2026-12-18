@@ -3,6 +3,7 @@
 #undef NDEBUG
 #endif
 
+#include "engine/voxel/Fluids.hpp"
 #include "game/Player.hpp"
 
 #include <algorithm>
@@ -215,6 +216,134 @@ int main()
     dry.spawn({ 22.5, 3.9, 0.5 }, 0.0f, 0.0f);
     simulate(dry, {}, 40, pool);
     assert(!dry.inWater() && dry.grounded());
+
+    // --- The surroundings the player feels: slippery ground, deep and shallow water, currents. ---
+    const auto surroundings = [](double surface, Engine::Voxel::WaterFlow flow = {}, float slipperiness = 0.6f) {
+        Player::Surroundings around;
+        around.isSolid = [](int, int y, int) { return y < 0; };
+        // Water from the floor up to `surface` blocks (a fraction in the last block).
+        around.waterHeight = [surface](int, int y, int) { return std::clamp(surface - static_cast<double>(y), 0.0, 1.0); };
+        around.waterFlow = [flow](int, int y, int) { return y >= 0 ? flow : Engine::Voxel::WaterFlow{}; };
+        around.friction = [slipperiness](int, int, int) { return slipperiness; };
+        return around;
+    };
+    const auto run = [](Player& body, const MoveInput& input, int ticks, const Player::Surroundings& around) {
+        for (int i = 0; i < ticks; ++i)
+            body.tick(input, around);
+    };
+
+    // Ice: the player speeds up slowly, and slides a long way when the keys are let go.
+    {
+        const Player::Surroundings stone = surroundings(0.0);
+        const Player::Surroundings ice = surroundings(0.0, {}, 0.98f);
+        Player onStone;
+        Player onIce;
+        onStone.spawn({ 0.0, kEyes, 0.5 }, 0.0f, 0.0f);
+        onIce.spawn({ 0.0, kEyes, 0.5 }, 0.0f, 0.0f);
+        run(onStone, {}, 5, stone);
+        run(onIce, {}, 5, ice);
+        run(onStone, walk, 5, stone);
+        run(onIce, walk, 5, ice);
+        // Five ticks after the start: the ice is a lot slower than the stone.
+        assert(onIce.horizontalSpeed() < onStone.horizontalSpeed() * 0.5f);
+        run(onStone, walk, 60, stone);
+        run(onIce, walk, 60, ice);
+        // Both reach about the same top speed in the end: ice only takes longer.
+        assert(onStone.horizontalSpeed() > 4.0f);
+        assert(onIce.horizontalSpeed() > 4.0f);
+        run(onStone, {}, 12, stone);
+        run(onIce, {}, 12, ice);
+        assert(onStone.horizontalSpeed() < 0.05f);
+        assert(onIce.horizontalSpeed() > 0.8f);
+        // Slipperiness is read from the block under the feet only while on the ground.
+        assert(onIce.grounded());
+    }
+
+    // A current carries a player who does nothing, in the direction it runs, and still water does not.
+    {
+        const Player::Surroundings still = surroundings(2.0);
+        const Player::Surroundings river = surroundings(2.0, { 1.0, 0.0, 0.0 });
+        Player drifter;
+        Player resting;
+        drifter.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.0f);
+        resting.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.0f);
+        run(drifter, {}, 40, river);
+        run(resting, {}, 40, still);
+        assert(drifter.inWater() && resting.inWater());
+        assert(drifter.pose().position.x > 2.0);
+        assert(std::abs(resting.pose().position.x - 0.5) < 1.0e-6);
+        // Swimming against it is slower than swimming with it.
+        Player with;
+        Player against;
+        with.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.0f);
+        against.spawn({ 0.5, kEyes, 0.5 }, static_cast<float>(std::numbers::pi), 0.0f);
+        run(with, walk, 30, river);
+        run(against, walk, 30, river);
+        assert(std::abs(with.pose().position.x - 0.5) > std::abs(against.pose().position.x - 0.5) + 1.0);
+    }
+
+    // Shallow water: with the feet on the ground and the water no higher than 0.4, jumping still jumps; in
+    // deeper water it swims up instead.
+    {
+        const Player::Surroundings shallow = surroundings(0.3);
+        const Player::Surroundings deeper = surroundings(0.6);
+        MoveInput hop;
+        hop.jump = true;
+        Player waded;
+        Player swum;
+        waded.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.0f);
+        swum.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.0f);
+        run(waded, {}, 5, shallow);
+        run(swum, {}, 5, deeper);
+        assert(waded.inWater() && swum.inWater());
+        run(waded, hop, 2, shallow);
+        run(swum, hop, 2, deeper);
+        assert(waded.verticalSpeed() > 4.0f);
+        assert(swum.verticalSpeed() < 4.0f);
+    }
+
+    // Sprinting: not while wading, and under water it is swimming, which goes where the view points.
+    {
+        const Player::Surroundings wading = surroundings(0.5);
+        const Player::Surroundings deep = surroundings(6.0);
+        Player waderAhead;
+        waderAhead.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.0f);
+        run(waderAhead, sprint, 20, wading);
+        assert(waderAhead.inWater() && !waderAhead.eyesInWater());
+        assert(!waderAhead.sprinting());
+
+        Player diver;
+        diver.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.7f);
+        run(diver, {}, 2, deep);
+        assert(diver.inWater() && diver.eyesInWater());
+        run(diver, sprint, 30, deep);
+        assert(diver.sprinting() && diver.swimSprinting());
+        // It climbed where it looked (up), and quickly.
+        assert(diver.pose().position.y > 3.0);
+        // Swimming without sprinting does not follow the view.
+        Player paddler;
+        paddler.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.7f);
+        run(paddler, walk, 30, deep);
+        assert(!paddler.swimSprinting());
+        assert(paddler.pose().position.y < diver.pose().position.y - 1.5);
+        // Looking down it dives.
+        Player plunger;
+        plunger.spawn({ 0.5, 5.0, 0.5 }, 0.0f, -0.7f);
+        run(plunger, {}, 2, deep);
+        const double topY = plunger.pose().position.y;
+        run(plunger, sprint, 30, deep);
+        assert(plunger.pose().position.y < topY - 2.0);
+    }
+
+    // The eyes are under the surface only when the water reaches them.
+    {
+        Player floater;
+        floater.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.0f);
+        run(floater, {}, 3, surroundings(1.0));
+        assert(floater.inWater() && !floater.eyesInWater());
+        run(floater, {}, 3, surroundings(3.0));
+        assert(floater.eyesInWater());
+    }
 
     // The pose between two ticks is a blend; angles interpolate the short way around.
     Player glider;

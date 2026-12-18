@@ -24,7 +24,7 @@ constexpr int kUnloadMargin = 2;
 // copies its sections and lights it, which is the part of terrain loading that cannot run on a worker.
 constexpr std::chrono::milliseconds kIntegrationBudget{ 4 };
 constexpr std::chrono::seconds kGenerationRetryDelay{ 2 };
-// Cache complete columns (not individual sections) so restoration can never mix old and regenerated sections.
+// Cache complete columns (not individual sections) so restoration never mixes old and regenerated sections.
 constexpr std::size_t kMaxCachedColumns = 128;
 
 // The column offsets within the radius, nearest first, so that the ground under the player and what
@@ -108,6 +108,7 @@ StarterWorldStats ChunkManager::initializeStarterWorld(std::uint32_t seed, World
     editedChunks.clear();
     directlyEditedChunks.clear();
     unlitEdits.clear();
+    changeLog.clear();
     pendingColumns.clear();
     generationRetryAfter.clear();
     streamingSettled = false;
@@ -155,13 +156,13 @@ bool ChunkManager::restoreColumn(int x, int z, ChunkStreamingStats& stats)
 
 void ChunkManager::evictCachedColumns()
 {
-    // Remove oldest cached columns as whole units. Saved block edits are held separately in `changes`,
-    // so an evicted generated column can be deterministically regenerated and its edits replayed.
+    // Saved block edits are held separately in `changes`, so an evicted generated column can be
+    // regenerated deterministically and its edits (including fluid states) replayed.
     while (cachedColumns.size() > kMaxCachedColumns && !cachedColumnOrder.empty()) {
         const std::uint64_t oldest = cachedColumnOrder.front();
         cachedColumnOrder.pop_front();
         if (cachedColumns.erase(oldest) == 0)
-            continue;  // It was restored after it was queued for eviction.
+            continue;
         std::erase_if(cachedChunks, [oldest](const auto& entry) { return columnKey(entry.first.x, entry.first.z) == oldest; });
     }
 }
@@ -173,6 +174,9 @@ void ChunkManager::applyEdits(int x, int z)
             if (id != Air)
                 fillColumnUpTo(world, position.x, position.y, position.z);
             world.setBlock(position.x, position.y, position.z, id);
+            // Water that was still running and sand that was still falling when the world was saved go on.
+            if (isWater(id) || blockDefinition(id).affectedByGravity)
+                changeLog.push_back(position);
         }
     }
 }
@@ -258,12 +262,14 @@ ChunkStreamingStats ChunkManager::updateStreaming(Int3 centerChunk, int radius, 
                 if (stillNeeded) {
                     generationRetryAfter.insert_or_assign(key, std::chrono::steady_clock::now() + kGenerationRetryDelay);
                     ++stats.failedColumns;
+                    logInfo("Terrain generation failed for column ({}, {}); retry delayed", column.x, column.z);
                 }
             }
             continue;
         }
         if (integrateColumn(column)) {
             ++stats.generatedColumns;
+            generationRetryAfter.erase(columnKey(column.x, column.z));
             streamingSettled = false;
         }
         if (std::chrono::steady_clock::now() - started >= kIntegrationBudget)
@@ -288,11 +294,10 @@ ChunkStreamingStats ChunkManager::updateStreaming(Int3 centerChunk, int radius, 
             const std::uint64_t key = columnKey(x, z);
             if (cachedColumns.contains(key)) {
                 generationRetryAfter.erase(key);
-                // Restoring and relighting a column can be expensive. Process at most one cached column
-                // per update and share the 4 ms integration budget with generated-column integration.
+                // Restoring and relighting a column is main-thread work; limit it and share the 4 ms budget.
                 if (restoredColumnThisCall || std::chrono::steady_clock::now() - started >= kIntegrationBudget) {
                     complete = false;
-                    continue;  // Do not queue generation for data that is still in the cache.
+                    continue;  // Keep the cached data; do not generate a replacement.
                 }
                 if (restoreColumn(x, z, stats)) {
                     Lighting::lightColumn(world, x, z);
@@ -302,15 +307,15 @@ ChunkStreamingStats ChunkManager::updateStreaming(Int3 centerChunk, int radius, 
             if (hasTerrain(x, z))
                 continue;
             complete = false;
+            if (maxGeneratedColumns == 0 || pendingColumns.size() >= maxPending || pendingColumns.contains(key))
+                continue;
             const auto retry = generationRetryAfter.find(key);
             if (retry != generationRetryAfter.end()) {
                 if (std::chrono::steady_clock::now() < retry->second)
                     continue;
                 generationRetryAfter.erase(retry);
             }
-            if (maxGeneratedColumns == 0 || pendingColumns.size() >= maxPending || pendingColumns.contains(key))
-                continue;
-            pendingColumns.insert(columnKey(x, z));
+            pendingColumns.insert(key);
             queued.push_back({ x, z, worldConfig, worldGeneration });
         }
         if (!queued.empty()) {
@@ -326,7 +331,7 @@ ChunkStreamingStats ChunkManager::updateStreaming(Int3 centerChunk, int radius, 
 
     if (areaChanged) {
         areaChanged = false;
-        // Keep a bounded cache of whole columns so recent backtracking is cheap without unbounded memory growth.
+        // The cache is never evicted, so returning to an area does not regenerate it.
         const int keepRadius = renderRadius + kUnloadMargin;
         for (const auto& [coord, chunk] : world.allChunks())
             if (std::abs(coord.x - streamCenter.x) > keepRadius || std::abs(coord.z - streamCenter.z) > keepRadius)
@@ -383,7 +388,6 @@ std::size_t ChunkManager::scheduleDirtyMeshes(std::size_t maxJobs)
         normalJobs.reserve(candidateCapacity);
         std::unordered_map<Int3, InFlightMesh, Int3Hash> activeFlights;
         {
-            // Take a small snapshot of in-flight revisions, then let workers run while we copy chunk snapshots.
             std::lock_guard jobsLock(jobsMutex);
             activeFlights = inFlight;
         }
@@ -391,6 +395,9 @@ std::size_t ChunkManager::scheduleDirtyMeshes(std::size_t maxJobs)
         std::vector<Candidate> direct;
         std::vector<Candidate> edited;
         std::vector<Candidate> dirty;
+        direct.reserve(candidateCapacity);
+        edited.reserve(candidateCapacity);
+        dirty.reserve(candidateCapacity);
         for (const auto& [coord, chunk] : world.allChunks()) {
             if (!chunk.dirtyMesh())
                 continue;
@@ -406,8 +413,7 @@ std::size_t ChunkManager::scheduleDirtyMeshes(std::size_t maxJobs)
                 dirty.push_back({ coord, revision });
         }
         const auto order = [](const Candidate& a, const Candidate& b) { return chunkOrder(a.coordinate, b.coordinate); };
-        // Only the nearest maxJobs candidates in each priority class can be selected. Partial sorting
-        // avoids sorting the entire dirty-chunk population every frame when the queue is large.
+        // Only the nearest maxJobs candidates in each priority class can be selected.
         const auto sortBest = [&](std::vector<Candidate>& candidates) {
             const std::size_t count = std::min(maxJobs, candidates.size());
             if (count != 0)
@@ -417,7 +423,6 @@ std::size_t ChunkManager::scheduleDirtyMeshes(std::size_t maxJobs)
         sortBest(edited);
         sortBest(dirty);
 
-        // The directly edited chunk wins first, even with maxJobs=1; this keeps interaction responsive.
         std::vector<Candidate> selected;
         selected.reserve(std::min(maxJobs, direct.size() + edited.size() + dirty.size()));
         const auto append = [&](const std::vector<Candidate>& source) {
@@ -441,13 +446,10 @@ std::size_t ChunkManager::scheduleDirtyMeshes(std::size_t maxJobs)
 
         if (!urgentJobs.empty() || !normalJobs.empty()) {
             std::lock_guard jobsLock(jobsMutex);
-            // Revalidate the revision before reserving it. Only this method schedules meshes, but completed
-            // results may have been collected while the snapshots were copied.
             for (const MeshJob& job : urgentJobs)
                 inFlight.insert_or_assign(job.snapshot.coordinate, InFlightMesh{ job.worldGeneration, job.snapshot.revisionToken });
             for (const MeshJob& job : normalJobs)
                 inFlight.insert_or_assign(job.snapshot.coordinate, InFlightMesh{ job.worldGeneration, job.snapshot.revisionToken });
-            // Preserve deterministic priority order: push urgent jobs in reverse because push_front reverses it.
             for (auto it = urgentJobs.rbegin(); it != urgentJobs.rend(); ++it)
                 jobs.push_front(std::move(*it));
             for (MeshJob& job : normalJobs)
@@ -459,6 +461,12 @@ std::size_t ChunkManager::scheduleDirtyMeshes(std::size_t maxJobs)
     if (scheduled != 0)
         jobsCv.notify_all();
     return scheduled;
+}
+
+std::size_t ChunkManager::outstandingMeshJobs() const
+{
+    std::lock_guard lock(jobsMutex);
+    return jobs.size() + activeWorkers + completed.size();
 }
 
 void ChunkManager::waitForMeshingIdle()
@@ -516,6 +524,7 @@ bool ChunkManager::setBlock(int x, int y, int z, BlockId id, LightUpdate lightUp
         return false;
     changes.set({ x, y, z }, id);
     ++changeCount;
+    changeLog.push_back({ x, y, z });
 
     const Int3 editedChunk{ floorDiv(x, ChunkSize), floorDiv(y, ChunkSize), floorDiv(z, ChunkSize) };
     directlyEditedChunks.insert(editedChunk);
@@ -627,6 +636,22 @@ BlockId ChunkManager::getBlock(int x, int y, int z) const
     return world.getBlock(x, y, z);
 }
 
+BlockId ChunkManager::getBlockOr(int x, int y, int z, BlockId missing) const
+{
+    std::lock_guard lock(worldMutex);
+    if (!hasTerrain(floorDiv(x, ChunkSize), floorDiv(z, ChunkSize)))
+        return missing;
+    return world.getBlock(x, y, z);
+}
+
+std::vector<Int3> ChunkManager::takeChanges()
+{
+    std::lock_guard lock(worldMutex);
+    std::vector<Int3> taken;
+    taken.swap(changeLog);
+    return taken;
+}
+
 std::uint8_t ChunkManager::getLight(int x, int y, int z) const
 {
     std::lock_guard lock(worldMutex);
@@ -671,24 +696,22 @@ ChunkManagerDebugStats ChunkManager::debugStats() const
 
 void ChunkManager::generate(const GenerationJob& job)
 {
-    GeneratedColumn column{ job.x, job.z, job.worldGeneration, {} };
+    GeneratedColumn column{ job.x, job.z, job.worldGeneration, {}, true };
     try {
-        // Made apart from the world, which is in use by the main thread, and moved in afterwards.
+        // Build in an isolated scratch world; only completed chunks are moved to the active world.
         VoxelWorld scratch;
         generateColumn(scratch, job.config, job.x, job.z);
         for (const Int3& coord : scratch.chunkCoordinates())
             if (auto chunk = scratch.extractChunk(coord))
                 column.chunks.emplace_back(coord, std::move(*chunk));
+        column.buildSucceeded = !column.chunks.empty();
     } catch (const std::exception& error) {
-        // Keep the worker alive, report the failure, and let the main thread back off before retrying.
         column.buildSucceeded = false;
         logInfo("Terrain generation failed for column ({}, {}): {}", job.x, job.z, error.what());
     } catch (...) {
         column.buildSucceeded = false;
         logInfo("Terrain generation failed for column ({}, {}): unknown exception", job.x, job.z);
     }
-    if (column.chunks.empty())
-        column.buildSucceeded = false;
     {
         std::lock_guard lock(jobsMutex);
         generatedColumns.push_back(std::move(column));
@@ -707,23 +730,19 @@ void ChunkManager::workerLoop()
             jobsCv.wait(lock, [this] { return stopping || !generationJobs.empty() || !jobs.empty(); });
             if (stopping)
                 return;
-            // Prefer generation to reveal new terrain, but alternate when both queues are populated so
-            // continuous exploration cannot starve the meshes of chunks that are already loaded.
+            const bool bothQueuesReady = !generationJobs.empty() && !jobs.empty();
             if (!generationJobs.empty() && (jobs.empty() || preferGenerationJobs)) {
                 generation = std::move(generationJobs.front());
                 generationJobs.pop_front();
                 ++activeGenerations;
-                preferGenerationJobs = false;
-            } else if (!jobs.empty()) {
+                if (bothQueuesReady)
+                    preferGenerationJobs = false;
+            } else {
                 job = std::move(jobs.front());
                 jobs.pop_front();
                 ++activeWorkers;
-                preferGenerationJobs = true;
-            } else {
-                generation = std::move(generationJobs.front());
-                generationJobs.pop_front();
-                ++activeGenerations;
-                preferGenerationJobs = false;
+                if (bothQueuesReady)
+                    preferGenerationJobs = true;
             }
         }
         if (generation) {
