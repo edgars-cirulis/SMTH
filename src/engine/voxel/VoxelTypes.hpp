@@ -51,6 +51,13 @@ struct Int3Hash {
     }
 };
 
+// True if the block position is inside the world border and between the bottom and the top of the world.
+constexpr bool isInsideWorld(int x, int y, int z) noexcept
+{
+    return x >= -WorldBorderBlocks && x <= WorldBorderBlocks && z >= -WorldBorderBlocks && z <= WorldBorderBlocks && y >= WorldMinY &&
+           y <= WorldMaxY;
+}
+
 constexpr int floorDiv(int value, int divisor)
 {
     const int quotient = value / divisor;

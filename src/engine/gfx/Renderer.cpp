@@ -129,8 +129,8 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
 
     const Render::CameraView& camera = scene.camera;
     chunks.update(scene.originChunk);
-    chunks.prepareFrame(scene.originChunk, Render::Frustum(camera.proj * camera.view));
-    atlas.stream(chunks.nearestDistance(camera.position), scene.timeSeconds);
+    chunks.prepareFrame(scene.originChunk, Render::Frustum(camera.proj * camera.view), camera.position);
+    atlas.stream(chunks.nearestDistance(camera.position), static_cast<double>(scene.timeSeconds));
 
     const Render::ShadowCascades cascades = Render::fitShadowCascades(camera, scene.sun.direction, chunks.bounds(), shadowMap.resolution());
     chunks.buildDrawLists(frame->slot, cascades.viewProj);

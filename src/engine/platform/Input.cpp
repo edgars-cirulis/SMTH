@@ -42,12 +42,23 @@ void Input::setMouseCaptured(bool shouldCapture)
     haveLastPosition = false;
 }
 
+void Input::setMenuOpen(bool open)
+{
+    if (menu == open)
+        return;
+    menu = open;
+    setMouseCaptured(!open);
+}
+
 void Input::update()
 {
     dx = 0.0;
     dy = 0.0;
     leftClick = false;
     rightClick = false;
+    middleClick = false;
+    menuClick = false;
+    escapeEdge = false;
     leftHeld = false;
     rightHeld = false;
     scroll = 0.0;
@@ -60,20 +71,43 @@ void Input::update()
         escapePress = {};
         leftPress = {};
         rightPress = {};
+        middlePress = {};
         return;
     }
 
     const bool escapeDown = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
-    if (escapePress(escapeDown))
+    escapeEdge = escapePress(escapeDown);
+    if (escapeEdge && !menu)
         setMouseCaptured(false);
 
     const bool wasCaptured = captured;
     const bool left = leftPress(glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS);
     const bool right = rightPress(glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS);
+    const bool middle = middlePress(glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS);
+
+    if (menu) {
+        // The cursor is the menu's: clicks never capture the mouse, and the framebuffer may be larger than
+        // the window on high-density screens.
+        menuClick = left;
+        double x = 0.0;
+        double y = 0.0;
+        glfwGetCursorPos(window, &x, &y);
+        int windowWidth = 0;
+        int windowHeight = 0;
+        int framebufferWidth = 0;
+        int framebufferHeight = 0;
+        glfwGetWindowSize(window, &windowWidth, &windowHeight);
+        glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+        cursorXPixels = windowWidth > 0 ? x * framebufferWidth / windowWidth : x;
+        cursorYPixels = windowHeight > 0 ? y * framebufferHeight / windowHeight : y;
+        return;
+    }
+
     if (left && !escapeDown)
         setMouseCaptured(true);
     leftClick = left && wasCaptured && captured;
     rightClick = right && wasCaptured && captured;
+    middleClick = middle && wasCaptured && captured;
     leftHeld = captured && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
     rightHeld = captured && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
     if (captured)

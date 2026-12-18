@@ -24,7 +24,7 @@ layout(std140, set = 0, binding = 0) uniform FrameUniforms {
     vec4 worldOrigin;    // xyz block the render origin sits at
 } uFrame;
 
-layout(set = 0, binding = 1) uniform sampler2DArray tShadowMaps;  // One layer per cascade.
+layout(set = 0, binding = 1) uniform sampler2DArrayShadow tShadowMaps;  // One layer per cascade.
 
 layout(set = 1, binding = 0) uniform sampler2D tBaseColor;
 layout(set = 1, binding = 1) uniform sampler2D tNormal;

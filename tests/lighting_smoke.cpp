@@ -261,6 +261,92 @@ void breakingARoofLetsTheLightIn()
     assert(lightAt(x0 + 1, 102, z0 + 1) == 0);
 }
 
+// Many edits lit in one pass give the light that a full relight of the result gives.
+void batchedEditsMatchFullRelight()
+{
+    std::mt19937 random(2024);
+    for (int round = 0; round < 6; ++round) {
+        VoxelWorld world = makeFlatWorld();
+        Lighting::lightAll(world);
+        const BlockId palette[]{ Blocks::Stone, Blocks::Leaves, Blocks::Glowstone, Blocks::Water, Air, Air };
+        int minX = 1000;
+        int maxX = -1000;
+        int minZ = 1000;
+        int maxZ = -1000;
+        for (int i = 0; i < 40; ++i) {
+            const int x = static_cast<int>(random() % 25) - 12;
+            const int z = static_cast<int>(random() % 25) - 12;
+            const int y = 2 + static_cast<int>(random() % 12);
+            world.setBlock(x, y, z, palette[random() % std::size(palette)]);
+            minX = std::min(minX, x);
+            maxX = std::max(maxX, x);
+            minZ = std::min(minZ, z);
+            maxZ = std::max(maxZ, z);
+        }
+        Lighting::updateAfterEdits(world, minX, minZ, maxX, maxZ);
+
+        VoxelWorld reference = world;
+        Lighting::lightAll(reference);
+        assert(sameLight(world, reference));
+        assert(sameLight(reference, world));
+    }
+}
+
+// The chunk manager lights edits made with LightUpdate::Later when asked to, to the same result as
+// lighting each one at once, and marks the same chunks for meshing.
+void deferredLightingMatchesImmediate()
+{
+    ChunkManager immediate(1);
+    ChunkManager deferred(1);
+    immediate.initializeStarterWorld(0x4242u);
+    deferred.initializeStarterWorld(0x4242u);
+    immediate.loadAround({ 0, 0, 0 }, 3);
+    deferred.loadAround({ 0, 0, 0 }, 3);
+
+    std::mt19937 random(7);
+    const BlockId palette[]{ Blocks::Stone, Blocks::Glowstone, Blocks::Leaves, Air, Air };
+    for (int i = 0; i < 60; ++i) {
+        const int x = static_cast<int>(random() % 30) - 15;
+        const int z = static_cast<int>(random() % 30) - 15;
+        const int y = 90 + static_cast<int>(random() % 20);
+        const BlockId id = palette[random() % std::size(palette)];
+        immediate.setBlock(x, y, z, id);
+        deferred.setBlock(x, y, z, id, ChunkManager::LightUpdate::Later);
+    }
+    deferred.updateLight();
+    deferred.updateLight();  // Nothing left to do.
+
+    for (int y = 60; y <= 130; ++y)
+        for (int z = -24; z <= 24; ++z)
+            for (int x = -24; x <= 24; ++x) {
+                assert(immediate.getBlock(x, y, z) == deferred.getBlock(x, y, z));
+                assert(immediate.getLight(x, y, z) == deferred.getLight(x, y, z));
+            }
+    assert(immediate.editCount() == deferred.editCount());
+}
+
+// Edits outside the world and in columns that are not loaded are refused, and leave nothing behind.
+void editsOutsideTheLoadedWorldAreRefused()
+{
+    ChunkManager manager(1);
+    manager.initializeStarterWorld(0x99u);
+    manager.updateStreaming({ 0, 0, 0 }, 1, 0);
+    const std::size_t chunksBefore = manager.debugStats().activeChunks;
+    const std::uint64_t editsBefore = manager.editCount();
+
+    assert(!manager.setBlock(0, WorldMaxY + 1, 0, Blocks::Stone));
+    assert(!manager.setBlock(0, WorldMinY - 1, 0, Blocks::Stone));
+    assert(!manager.setBlock(WorldBorderBlocks + 1, 70, 0, Blocks::Stone));
+    // A column far from anything that is loaded.
+    assert(!manager.isColumnLoaded(500, 500));
+    assert(!manager.setBlock(500 * ChunkSize, 70, 500 * ChunkSize, Blocks::Stone));
+    assert(manager.getBlock(500 * ChunkSize, 70, 500 * ChunkSize) == Air);
+
+    assert(manager.debugStats().activeChunks == chunksBefore);
+    assert(manager.editCount() == editsBefore);
+    assert(manager.edits().size() == 0);
+}
+
 }  // namespace
 
 int main()
@@ -273,6 +359,9 @@ int main()
     columnsArrivingOneByOneMatchFullRelight();
     meshCarriesSmoothLight();
     breakingARoofLetsTheLightIn();
+    batchedEditsMatchFullRelight();
+    deferredLightingMatchesImmediate();
+    editsOutsideTheLoadedWorldAreRefused();
     std::cout << "Lighting smoke passed\n";
     return 0;
 }

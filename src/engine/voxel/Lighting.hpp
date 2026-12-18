@@ -29,6 +29,11 @@ class Lighting {
 
     // After the block at (x, y, z) changed.
     static std::vector<Int3> updateAfterEdit(VoxelWorld& world, int x, int y, int z);
+
+    // After blocks changed anywhere in the rectangle of columns from (minX, minZ) to (maxX, maxZ), both
+    // inclusive, in block coordinates. One pass lights the whole rectangle, which is far cheaper than a pass
+    // for each of many edits that lie close together.
+    static std::vector<Int3> updateAfterEdits(VoxelWorld& world, int minX, int minZ, int maxX, int maxZ);
 };
 
 }  // namespace Engine::Voxel

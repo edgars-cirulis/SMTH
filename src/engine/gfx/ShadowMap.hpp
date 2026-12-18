@@ -18,7 +18,8 @@ class ShadowMap {
     // Edge of each cascade, in texels.
     std::uint32_t resolution() const noexcept { return size; }
 
-    VkSampler sampler() const noexcept { return nearestSampler.get(); }
+    // Compares a reference depth with the map: 1 where the reference is in front of the stored depth.
+    VkSampler sampler() const noexcept { return comparisonSampler.get(); }
     // All layers, for sampling.
     VkImageView view() const noexcept { return image.view(); }
 
@@ -31,7 +32,7 @@ class ShadowMap {
     std::uint32_t size;
     Image image;
     std::array<UniqueImageView, Render::kShadowCascadeCount> layerViews;
-    UniqueSampler nearestSampler;
+    UniqueSampler comparisonSampler;
 };
 
 }  // namespace Engine::Gfx

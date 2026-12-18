@@ -30,7 +30,7 @@ std::optional<RayHit> raycast(const std::array<double, 3>& origin,
     std::array<double, 3> next{};   // Distance to the next boundary on each axis.
     std::array<double, 3> width{};  // Distance between two boundaries.
 
-    for (int axis = 0; axis < 3; ++axis) {
+    for (std::size_t axis = 0; axis < 3; ++axis) {
         cell[axis] = static_cast<int>(std::floor(origin[axis]));
         step[axis] = direction[axis] > 0.0 ? 1 : (direction[axis] < 0.0 ? -1 : 0);
         width[axis] = step[axis] != 0 ? std::abs(1.0 / direction[axis]) : never;
@@ -43,7 +43,7 @@ std::optional<RayHit> raycast(const std::array<double, 3>& origin,
         if (isTarget(cell[0], cell[1], cell[2]))
             return RayHit{ { cell[0], cell[1], cell[2] }, { normal[0], normal[1], normal[2] } };
 
-        const int axis = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : (next[1] < next[2] ? 1 : 2);
+        const std::size_t axis = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : (next[1] < next[2] ? 1 : 2);
         if (next[axis] > maxDistance)
             return std::nullopt;
         cell[axis] += step[axis];

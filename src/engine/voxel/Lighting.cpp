@@ -390,4 +390,9 @@ std::vector<Int3> Lighting::updateAfterEdit(VoxelWorld& world, int x, int y, int
     return relight(world, { x - kReach, z - kReach, x + kReach, z + kReach }, 1);
 }
 
+std::vector<Int3> Lighting::updateAfterEdits(VoxelWorld& world, int minX, int minZ, int maxX, int maxZ)
+{
+    return relight(world, { minX - kReach, minZ - kReach, maxX + kReach, maxZ + kReach }, 1);
+}
+
 }  // namespace Engine::Voxel

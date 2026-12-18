@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace Engine::Voxel {
@@ -33,7 +35,14 @@ class OutdatedWorldSave : public std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-// Replaces the file in one step, so an interrupted save keeps the previous one.
+// The bytes of a save file, for writeWorldFile. Cheap compared with the write itself, so a game can encode
+// while the world stands still and write from another thread.
+std::string encodeWorld(std::uint32_t seed, const WorldEdits& edits);
+
+// Replaces the file in one step, so an interrupted save keeps the previous one. Throws if it cannot write.
+void writeWorldFile(const std::filesystem::path& path, std::string_view data);
+
+// encodeWorld and writeWorldFile in one.
 void saveWorld(const std::filesystem::path& path, std::uint32_t seed, const WorldEdits& edits);
 
 // Empty if there is no file. Throws if the file is damaged or was saved for a

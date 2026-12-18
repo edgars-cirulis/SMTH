@@ -99,6 +99,7 @@ StarterWorldStats ChunkManager::initializeStarterWorld(std::uint32_t seed, World
     cachedChunks.clear();
     cachedColumns.clear();
     editedChunks.clear();
+    unlitEdits.clear();
     pendingColumns.clear();
     streamingSettled = false;
     areaChanged = true;
@@ -366,10 +367,14 @@ bool ChunkManager::markMeshUploaded(const ChunkMeshBuildResult& result)
     return true;
 }
 
-bool ChunkManager::setBlock(int x, int y, int z, BlockId id)
+bool ChunkManager::setBlock(int x, int y, int z, BlockId id, LightUpdate lightUpdate)
 {
     std::lock_guard lock(worldMutex);
-    if (!initialized || !isRegisteredBlock(id))
+    // Checked first: filling the column below a block above the world would leave empty sections behind.
+    if (!initialized || !isRegisteredBlock(id) || !isInsideWorld(x, y, z))
+        return false;
+    // A column that is not loaded has no terrain yet: a block set there would stop its terrain from ever being generated.
+    if (!hasTerrain(floorDiv(x, ChunkSize), floorDiv(z, ChunkSize)))
         return false;
     if (id != Air)
         fillColumnUpTo(world, x, y, z);
@@ -378,30 +383,100 @@ bool ChunkManager::setBlock(int x, int y, int z, BlockId id)
     changes.set({ x, y, z }, id);
     ++changeCount;
 
-    // Every loaded chunk within one block meshes this one.
-    const auto markEdited = [&](Int3 centre) {
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dz = -1; dz <= 1; ++dz) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    const Int3 coord{ centre.x + dx, centre.y + dy, centre.z + dz };
-                    if (world.findChunk(coord))
-                        editedChunks.insert(coord);
-                }
+    markEdited({ floorDiv(x, ChunkSize), floorDiv(y, ChunkSize), floorDiv(z, ChunkSize) });
+    if (lightUpdate == LightUpdate::Later)
+        unlitEdits.push_back({ x, y, z });
+    else
+        relightEdits({ { x, y, z } });
+    return true;
+}
+
+void ChunkManager::updateLight()
+{
+    std::lock_guard lock(worldMutex);
+    if (unlitEdits.empty())
+        return;
+    std::vector<Int3> edits;
+    edits.swap(unlitEdits);
+    relightEdits(edits);
+}
+
+// Every loaded chunk within one block of the chunk is meshed again.
+void ChunkManager::markEdited(Int3 centre)
+{
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const Int3 coord{ centre.x + dx, centre.y + dy, centre.z + dz };
+                if (world.findChunk(coord))
+                    editedChunks.insert(coord);
             }
         }
-    };
-    markEdited({ floorDiv(x, ChunkSize), floorDiv(y, ChunkSize), floorDiv(z, ChunkSize) });
-    // Breaking a roof or placing a lamp changes the light in sections that are
-    // further away. They are re-meshed at once too, so the light follows the edit.
-    for (const Int3& coord : Lighting::updateAfterEdit(world, x, y, z))
-        markEdited(coord);
-    return true;
+    }
+}
+
+// Breaking a roof or placing a lamp changes the light in sections that are further away. They are re-meshed at
+// once too, so the light follows the edit.
+void ChunkManager::relightEdits(const std::vector<Int3>& edits)
+{
+    // Edits that lie close together are lit in one pass over the rectangle around them; ones far apart, which a
+    // single rectangle would make huge, each get their own.
+    constexpr int kMaxBatchSpan = 64;
+    std::vector<std::vector<Int3>> groups;
+    for (const Int3& edit : edits) {
+        bool placed = false;
+        for (std::vector<Int3>& group : groups) {
+            int minX = edit.x;
+            int maxX = edit.x;
+            int minZ = edit.z;
+            int maxZ = edit.z;
+            for (const Int3& other : group) {
+                minX = std::min(minX, other.x);
+                maxX = std::max(maxX, other.x);
+                minZ = std::min(minZ, other.z);
+                maxZ = std::max(maxZ, other.z);
+            }
+            if (maxX - minX <= kMaxBatchSpan && maxZ - minZ <= kMaxBatchSpan) {
+                group.push_back(edit);
+                placed = true;
+                break;
+            }
+        }
+        if (!placed)
+            groups.push_back({ edit });
+    }
+    for (const std::vector<Int3>& group : groups) {
+        int minX = group.front().x;
+        int maxX = minX;
+        int minZ = group.front().z;
+        int maxZ = minZ;
+        for (const Int3& edit : group) {
+            minX = std::min(minX, edit.x);
+            maxX = std::max(maxX, edit.x);
+            minZ = std::min(minZ, edit.z);
+            maxZ = std::max(maxZ, edit.z);
+        }
+        for (const Int3& coord : Lighting::updateAfterEdits(world, minX, minZ, maxX, maxZ))
+            markEdited(coord);
+    }
+}
+
+bool ChunkManager::isColumnLoaded(int chunkX, int chunkZ) const
+{
+    std::lock_guard lock(worldMutex);
+    return hasTerrain(chunkX, chunkZ);
 }
 
 WorldEdits ChunkManager::edits() const
 {
     std::lock_guard lock(worldMutex);
     return changes;
+}
+
+ChunkManager::EncodedEdits ChunkManager::encodeEdits(std::uint32_t seed) const
+{
+    std::lock_guard lock(worldMutex);
+    return { changeCount, encodeWorld(seed, changes) };
 }
 
 std::uint64_t ChunkManager::editCount() const
@@ -458,7 +533,7 @@ ChunkManagerDebugStats ChunkManager::debugStats() const
     return stats;
 }
 
-void ChunkManager::generate(GenerationJob job)
+void ChunkManager::generate(const GenerationJob& job)
 {
     GeneratedColumn column{ job.x, job.z, job.worldGeneration, {} };
     try {
@@ -502,7 +577,7 @@ void ChunkManager::workerLoop()
             }
         }
         if (generation) {
-            generate(std::move(*generation));
+            generate(*generation);
             continue;
         }
 

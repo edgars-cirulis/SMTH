@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 
 using namespace Engine::Voxel;
@@ -182,6 +183,66 @@ void testDamagedSaves(const std::filesystem::path& file)
     assert(refuses(file, kDefaultWorldSeed));
 }
 
+// What the game's autosave does: encode under the world's lock, write from another thread later.
+void testEncodeThenWrite(const std::filesystem::path& file)
+{
+    ChunkManager manager(1);
+    manager.initializeStarterWorld(kDefaultWorldSeed);
+    manager.loadAround({ 0, 0, 0 }, 1);
+    assert(manager.setBlock(3, 100, 3, Blocks::Brick));
+    assert(manager.setBlock(4, 100, 3, Blocks::Glowstone));
+
+    const ChunkManager::EncodedEdits encoded = manager.encodeEdits(kDefaultWorldSeed);
+    assert(encoded.editCount == 2 && !encoded.data.empty());
+    // Edits made after encoding are not in it, and it does not change.
+    assert(manager.setBlock(5, 100, 3, Blocks::Stone));
+    assert(manager.editCount() == 3);
+
+    writeWorldFile(file, encoded.data);
+    const auto loaded = loadWorld(file, kDefaultWorldSeed);
+    assert(loaded && loaded->size() == 2);
+    assert(loaded->column(0, 0) && loaded->column(0, 0)->at({ 3, 100, 3 }) == Blocks::Brick);
+    assert(loaded->column(0, 0)->at({ 4, 100, 3 }) == Blocks::Glowstone);
+
+    // The file is the same as one that saveWorld writes for the same edits.
+    const std::filesystem::path other = file.string() + ".other";
+    WorldEdits edits;
+    edits.set({ 3, 100, 3 }, Blocks::Brick);
+    edits.set({ 4, 100, 3 }, Blocks::Glowstone);
+    saveWorld(other, kDefaultWorldSeed, edits);
+    std::ifstream a(file, std::ios::binary), b(other, std::ios::binary);
+    const std::string first{ std::istreambuf_iterator<char>(a), {} };
+    const std::string second{ std::istreambuf_iterator<char>(b), {} };
+    assert(first.size() == encoded.data.size());
+    assert(first == encoded.data);
+    assert(second.size() == first.size());
+    std::filesystem::remove(other);
+
+    // A write that cannot happen throws, and leaves the earlier file alone.
+    bool threw = false;
+    try {
+        writeWorldFile(std::filesystem::temp_directory_path() / "csos_no_such_folder" / "world.sav", encoded.data);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    assert(threw);
+    assert(loadWorld(file, kDefaultWorldSeed));
+}
+
+// An edit in a column that is not loaded, or outside the world, is refused and leaves nothing behind.
+void testRefusedEdits()
+{
+    ChunkManager manager(1);
+    manager.initializeStarterWorld(kDefaultWorldSeed);
+    manager.loadAround({ 0, 0, 0 }, 1);
+    assert(manager.isColumnLoaded(0, 0));
+    assert(!manager.isColumnLoaded(400, 400));
+    assert(!manager.setBlock(0, WorldMaxY + 1, 0, Blocks::Stone));
+    assert(!manager.setBlock(0, WorldMinY - 1, 0, Blocks::Stone));
+    assert(!manager.setBlock(400 * ChunkSize, 70, 400 * ChunkSize, Blocks::Stone));
+    assert(manager.editCount() == 0 && manager.edits().size() == 0);
+}
+
 }  // namespace
 
 int main()
@@ -193,6 +254,8 @@ int main()
     testPersistence(file);
     testDamagedSaves(file);
     testOutdatedSave(file);
+    testEncodeThenWrite(file);
+    testRefusedEdits();
     std::filesystem::remove(file);
     std::cout << "Block editing smoke passed\n";
     return 0;

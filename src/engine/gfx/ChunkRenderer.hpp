@@ -51,9 +51,10 @@ class ChunkRenderer {
     // Streams chunks around centerChunk, uploads finished meshes and queues
     // new mesh jobs.
     void update(Voxel::Int3 centerChunk);
-    // Places the resident chunks relative to originChunk and culls them against
-    // the camera. Call once per frame, before the lists are built.
-    void prepareFrame(Voxel::Int3 originChunk, const Render::Frustum& camera);
+    // Places the resident chunks relative to originChunk, culls them against the
+    // camera and orders them from the nearest to `eye`, a position relative to
+    // the same origin. Call once per frame, before the lists are built.
+    void prepareFrame(Voxel::Int3 originChunk, const Render::Frustum& camera, const glm::vec3& eye);
     // Fills the lists of frame slot `slot`. cascadeViewProj has one matrix per
     // shadow cascade; chunks that cannot shadow a cascade stay out of its list.
     void buildDrawLists(std::uint32_t slot, std::span<const glm::mat4> cascadeViewProj);
@@ -82,8 +83,9 @@ class ChunkRenderer {
     };
     struct Resident {
         const ChunkMesh* mesh;
-        glm::vec4 offset;  // Relative to the render origin.
-        Render::Aabb box;  // Same space.
+        glm::vec4 offset;       // Relative to the render origin.
+        Render::Aabb box;       // Same space.
+        float distanceSquared;  // From the eye to the middle of the box.
         bool visible;
     };
     // Consecutive draws of one list that read from the same page.
@@ -118,6 +120,10 @@ class ChunkRenderer {
     std::vector<Render::Aabb> residentBounds;
     std::vector<VkDrawIndexedIndirectCommand> commandScratch;
     std::vector<glm::vec4> instanceScratch;
+    // Kept between frames so that building the lists allocates nothing once they have grown.
+    std::vector<std::uint8_t> membershipScratch;
+    std::vector<std::uint32_t> countScratch;
+    std::vector<std::uint32_t> nextScratch;
     Render::GeometryStats geometry;
 };
 

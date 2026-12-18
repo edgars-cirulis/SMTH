@@ -166,6 +166,8 @@ struct BlockDefinition {
     std::uint8_t lightOpacity = 15;
     // Light the block gives off, 0 to 15.
     std::uint8_t lightEmission = 0;
+    // Falls when there is nothing but air or water under it, like sand and gravel.
+    bool affectedByGravity = false;
 
     constexpr bool castsAmbientOcclusion() const { return solid && occludesFaces; }
 };
@@ -183,6 +185,10 @@ constexpr BlockDefinition emitter(std::string_view name, BlockTile tile, std::ui
 {
     return { name, true, true, tile, tile, tile, 15, emission };
 }
+constexpr BlockDefinition looseCube(std::string_view name, BlockTile tile)
+{
+    return { name, true, true, tile, tile, tile, 15, 0, true };
+}
 constexpr BlockDefinition log(std::string_view name, BlockTile bark)
 {
     return { name, true, true, BlockTile::WoodEnd, bark, BlockTile::WoodEnd };
@@ -194,7 +200,7 @@ inline constexpr std::array kBlockTable{
     BlockDefinition{ "grass", true, true, BlockTile::GrassTop, BlockTile::GrassSide, BlockTile::Dirt },
     cube("dirt", BlockTile::Dirt),
     cube("stone", BlockTile::Stone),
-    cube("sand", BlockTile::Sand),
+    looseCube("sand", BlockTile::Sand),
     log("wood", BlockTile::WoodSide),
     foliage("leaves", BlockTile::Leaves),
     cube("brick", BlockTile::Brick),
@@ -211,9 +217,9 @@ inline constexpr std::array kBlockTable{
     emitter("glowstone", BlockTile::Glowstone, 15),
     cube("bedrock", BlockTile::Bedrock),
     cube("deepslate", BlockTile::Deepslate),
-    cube("gravel", BlockTile::Gravel),
+    looseCube("gravel", BlockTile::Gravel),
     cube("sandstone", BlockTile::Sandstone),
-    cube("red_sand", BlockTile::RedSand),
+    looseCube("red_sand", BlockTile::RedSand),
     cube("terracotta", BlockTile::Terracotta),
     cube("orange_terracotta", BlockTile::TerracottaOrange),
     cube("yellow_terracotta", BlockTile::TerracottaYellow),
@@ -259,6 +265,18 @@ constexpr bool isRegisteredBlock(BlockId id)
 {
     return id < detail::kBlockTable.size();
 }
+
+// The blocks of the creative inventory, in the order of the block table: everything but air and water,
+// which does not flow and so would only hang in the air.
+inline constexpr std::size_t kCreativeBlockCount = Blocks::LastBlock - 1;
+inline constexpr std::array<BlockId, kCreativeBlockCount> kCreativeBlocks = [] {
+    std::array<BlockId, kCreativeBlockCount> blocks{};
+    std::size_t count = 0;
+    for (BlockId id = 1; id <= Blocks::LastBlock; ++id)
+        if (id != Blocks::Water)
+            blocks[count++] = id;
+    return blocks;
+}();
 
 // Unknown IDs behave like air.
 constexpr const BlockDefinition& blockDefinition(BlockId id)

@@ -23,14 +23,26 @@ ShadowMap::ShadowMap(VulkanContext& context, std::uint32_t resolution) : context
             createImageView(context.device(), image.handle(), VK_IMAGE_VIEW_TYPE_2D, kDepthFormat,
                             { .aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT, .levelCount = 1, .baseArrayLayer = layer, .layerCount = 1 });
 
-    // The shaders only use texelFetch, so filtering and addressing do not matter.
+    // The shaders compare a reference depth against the map in the sampler itself. With linear filtering that
+    // gives four depth comparisons blended by the sampler, which is what the soft shadow edge is made of. A
+    // device that cannot filter depth this way still shadows, with harder edges.
+    VkFormatProperties depthProperties{};
+    vkGetPhysicalDeviceFormatProperties(context.physicalDevice(), kDepthFormat, &depthProperties);
+    const bool linearFilter = (depthProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+    const VkFilter filter = linearFilter ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     const VkSamplerCreateInfo samplerInfo{ .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                                           .magFilter = VK_FILTER_NEAREST,
-                                           .minFilter = VK_FILTER_NEAREST,
-                                           .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST };
+                                           .magFilter = filter,
+                                           .minFilter = filter,
+                                           .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+                                           .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                           .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                           .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                           .compareEnable = VK_TRUE,
+                                           .compareOp = VK_COMPARE_OP_LESS_OR_EQUAL,
+                                           .maxLod = 0.0f };
     VkSampler handle{};
     vkCheck(vkCreateSampler(context.device(), &samplerInfo, nullptr, &handle), "vkCreateSampler");
-    nearestSampler = { context.device(), handle };
+    comparisonSampler = { context.device(), handle };
 }
 
 void ShadowMap::render(VkCommandBuffer cmd, const std::function<void(std::uint32_t cascade)>& drawCasters)

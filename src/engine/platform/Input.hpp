@@ -25,12 +25,26 @@ class Input {
     // the mouse is not reported.
     bool primaryClicked() const noexcept { return leftClick; }
     bool secondaryClicked() const noexcept { return rightClick; }
+    // The middle button went down during the last update, while the mouse is captured.
+    bool middleClicked() const noexcept { return middleClick; }
     // The buttons are down while the mouse is captured.
     bool primaryHeld() const noexcept { return leftHeld; }
     bool secondaryHeld() const noexcept { return rightHeld; }
     // Mouse wheel notches between the last two updates while captured; positive
     // is away from the user.
     double scrollNotches() const noexcept { return scroll; }
+
+    // While a menu is open the cursor is free and visible, clicks go to the menu (and do not capture the
+    // mouse), and cursorX() and cursorY() follow it. Turning it off captures the mouse again.
+    void setMenuOpen(bool open);
+    bool menuOpen() const noexcept { return menu; }
+    // The left button went down during the last update, with a menu open.
+    bool menuClicked() const noexcept { return menuClick; }
+    // Position of the cursor in framebuffer pixels, from the top-left corner of the window.
+    double cursorX() const noexcept { return cursorXPixels; }
+    double cursorY() const noexcept { return cursorYPixels; }
+    // Escape went down during the last update.
+    bool escapePressed() const noexcept { return escapeEdge; }
 
    private:
     void setMouseCaptured(bool shouldCapture);
@@ -46,10 +60,17 @@ class Input {
     bool rightClick = false;
     bool leftHeld = false;
     bool rightHeld = false;
+    bool middleClick = false;
+    bool menu = false;
+    bool menuClick = false;
+    bool escapeEdge = false;
+    double cursorXPixels = 0.0;
+    double cursorYPixels = 0.0;
     double scroll = 0.0;
     KeyPress escapePress;
     KeyPress leftPress;
     KeyPress rightPress;
+    KeyPress middlePress;
 };
 
 }  // namespace Engine::Platform

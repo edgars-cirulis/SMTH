@@ -10,25 +10,10 @@ int cascadeForDepth(float viewDepth) {
     return cascade;
 }
 
-float compareShadowTexel(int cascade, ivec2 texel, ivec2 mapSize, float referenceDepth) {
-    // Taps outside the map count as lit.
-    if (any(lessThan(texel, ivec2(0))) || any(greaterThanEqual(texel, mapSize)))
-        return 1.0;
-    return referenceDepth <= texelFetch(tShadowMaps, ivec3(texel, cascade), 0).r ? 1.0 : 0.0;
-}
-
-// Interpolates four depth comparisons rather than four depths.
-float sampleBilinearShadow(int cascade, vec2 uv, float referenceDepth) {
-    ivec2 mapSize = textureSize(tShadowMaps, 0).xy;
-    vec2 texelPosition = uv * vec2(mapSize) - 0.5;
-    ivec2 base = ivec2(floor(texelPosition));
-    vec2 fraction = fract(texelPosition);
-
-    float c00 = compareShadowTexel(cascade, base, mapSize, referenceDepth);
-    float c10 = compareShadowTexel(cascade, base + ivec2(1, 0), mapSize, referenceDepth);
-    float c01 = compareShadowTexel(cascade, base + ivec2(0, 1), mapSize, referenceDepth);
-    float c11 = compareShadowTexel(cascade, base + ivec2(1, 1), mapSize, referenceDepth);
-    return mix(mix(c00, c10, fraction.x), mix(c01, c11, fraction.x), fraction.y);
+// One comparison of the reference depth with the map. The sampler blends the four nearest texels' comparisons,
+// not their depths. The caller keeps the whole footprint inside the map.
+float sampleShadowTap(int cascade, vec2 uv, float referenceDepth) {
+    return texture(tShadowMaps, vec4(uv, float(cascade), referenceDepth));
 }
 
 // valid is false if this cascade cannot cover the whole filter footprint.
@@ -58,7 +43,7 @@ float sampleCascade(vec3 position, vec3 normal, vec3 toSun, int cascade, out boo
     float referenceDepth = projected.z - depthBiasBlocks / max(uFrame.shadowDepthRange, 1.0);
 
     // A 3x3 tent of bilinear comparisons, about 2.5 texels wide, which keeps
-    // the silhouette of thin foliage.
+    // the silhouette of thin foliage. Nine samples, each a bilinear comparison.
     const float offsets[3] = float[3](-0.75, 0.0, 0.75);
     const float weights[3] = float[3](1.0, 2.0, 1.0);
     float visibility = 0.0;
@@ -67,7 +52,7 @@ float sampleCascade(vec3 position, vec3 normal, vec3 toSun, int cascade, out boo
         for (int x = 0; x < 3; ++x) {
             float weight = weights[x] * weights[y];
             vec2 offset = vec2(offsets[x], offsets[y]) * texelSize;
-            visibility += weight * sampleBilinearShadow(cascade, uv + offset, referenceDepth);
+            visibility += weight * sampleShadowTap(cascade, uv + offset, referenceDepth);
             weightSum += weight;
         }
     }

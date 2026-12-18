@@ -26,16 +26,26 @@ RgbaImage loadTga(const std::filesystem::path& path)
         throw fail("Unsupported TGA format (need uncompressed 32-bit)");
 
     RgbaImage image;
-    image.width = header[12] | (header[13] << 8u);
-    image.height = header[14] | (header[15] << 8u);
-    image.pixels.resize(std::size_t{ image.width } * image.height * 4);
+    image.width = static_cast<std::uint32_t>(header[12]) | (static_cast<std::uint32_t>(header[13]) << 8u);
+    image.height = static_cast<std::uint32_t>(header[14]) | (static_cast<std::uint32_t>(header[15]) << 8u);
+    const std::size_t pixelBytes = std::size_t{ image.width } * image.height * 4;
+    if (pixelBytes == 0)
+        throw fail("Empty texture");
 
+    // The header is not trusted: the file has to hold all the pixels it announces before memory is set aside for them.
     const std::streamoff idLength = header[0];
-    input.seekg(idLength, std::ios::cur);
-    std::vector<std::uint8_t> bgra(image.pixels.size());
+    const std::streamoff pixelsStart = static_cast<std::streamoff>(header.size()) + idLength;
+    input.seekg(0, std::ios::end);
+    const std::streamoff fileSize = input.tellg();
+    if (!input || fileSize < pixelsStart || static_cast<std::uintmax_t>(fileSize - pixelsStart) < pixelBytes)
+        throw fail("Truncated texture");
+    input.seekg(pixelsStart);
+
+    image.pixels.resize(pixelBytes);
+    std::vector<std::uint8_t> bgra(pixelBytes);
     input.read(reinterpret_cast<char*>(bgra.data()), static_cast<std::streamsize>(bgra.size()));
-    if (!input || image.pixels.empty())
-        throw fail("Truncated or empty texture");
+    if (!input)
+        throw fail("Truncated texture");
 
     const bool topOrigin = (header[17] & 0x20u) != 0;
     const bool rightOrigin = (header[17] & 0x10u) != 0;

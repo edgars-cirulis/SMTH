@@ -59,7 +59,7 @@ class VulkanContext {
     // Whether timestamps can be written on the graphics queue, and what one tick is.
     bool timestampsSupported() const noexcept { return timestampBits > 0; }
     std::uint64_t timestampMask() const noexcept { return timestampBits >= 64 ? ~0ull : (1ull << timestampBits) - 1; }
-    double timestampNanoseconds() const noexcept { return deviceLimits.timestampPeriod; }
+    double timestampNanoseconds() const noexcept { return static_cast<double>(deviceLimits.timestampPeriod); }
 
     VkFormat colorFormat() const noexcept { return swapchainFormat; }
     // False for UNORM swapchains, where shaders have to encode sRGB themselves.

@@ -58,9 +58,11 @@ std::size_t WorldEdits::size() const noexcept
     return count;
 }
 
-void saveWorld(const std::filesystem::path& path, std::uint32_t seed, const WorldEdits& edits)
+std::string encodeWorld(std::uint32_t seed, const WorldEdits& edits)
 {
-    std::string data(kMagic.begin(), kMagic.end());
+    std::string data;
+    data.reserve(kHeaderBytes + edits.size() * kRecordBytes);
+    data.append(kMagic.begin(), kMagic.end());
     put(data, kVersion, 4);
     put(data, seed, 4);
     put(data, static_cast<std::uint32_t>(edits.size()), 4);
@@ -72,7 +74,11 @@ void saveWorld(const std::filesystem::path& path, std::uint32_t seed, const Worl
             put(data, id, 2);
         }
     }
+    return data;
+}
 
+void writeWorldFile(const std::filesystem::path& path, std::string_view data)
+{
     std::filesystem::path temporary = path;
     temporary += ".tmp";
     {
@@ -83,6 +89,11 @@ void saveWorld(const std::filesystem::path& path, std::uint32_t seed, const Worl
             throw std::runtime_error("Unable to write " + temporary.string());
     }
     std::filesystem::rename(temporary, path);
+}
+
+void saveWorld(const std::filesystem::path& path, std::uint32_t seed, const WorldEdits& edits)
+{
+    writeWorldFile(path, encodeWorld(seed, edits));
 }
 
 std::optional<WorldEdits> loadWorld(const std::filesystem::path& path, std::uint32_t seed)

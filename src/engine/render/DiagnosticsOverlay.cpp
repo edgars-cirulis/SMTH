@@ -148,8 +148,8 @@ void drawDiagnosticsOverlay(OverlayCanvas& canvas, const DiagnosticsData& data)
     line(kMuted, std::format("MOVE {:.2f} M/S   VY {:.2f}   {}", player.horizontalSpeed, player.verticalSpeed,
                              player.flying ? "FLYING" : (player.sneaking ? "SNEAKING" : (player.sprinting ? "SPRINTING" : "WALKING"))));
     line(kMuted, "WASD MOVE  SPACE JUMP, TWICE: FLY  SHIFT SNEAK  CTRL SPRINT");
-    line(kMuted, "ESC RELEASE MOUSE");
-    line(kMuted, "LEFT CLICK BREAK  RIGHT CLICK PLACE  1-9 OR WHEEL BLOCK");
+    line(kMuted, "ESC RELEASE MOUSE  E INVENTORY  C ZOOM");
+    line(kMuted, "LEFT BREAK  RIGHT PLACE  MIDDLE PICK  1-9 OR WHEEL");
     const int minutesOfDay = static_cast<int>(player.timeOfDayHours * 60.0f) % (24 * 60);
     line(kMuted, std::format("TIME {:02d}:{:02d}   [ ] CHANGE TIME  P PAUSE", minutesOfDay / 60, minutesOfDay % 60));
 }

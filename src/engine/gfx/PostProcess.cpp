@@ -44,7 +44,7 @@ VkSampleCountFlagBits chooseSampleCount(const VulkanContext& context, int reques
 VkExtent2D scaled(VkExtent2D window, float scale)
 {
     const auto apply = [&](std::uint32_t size) {
-        return std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::lround(static_cast<double>(size) * scale)));
+        return std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::lround(static_cast<double>(size) * static_cast<double>(scale))));
     };
     return { apply(window.width), apply(window.height) };
 }
@@ -325,7 +325,8 @@ void PostProcess::recordBloom(VkCommandBuffer cmd)
 
     // The previous frame read every level in the composite or in a later level. The old
     // contents are not needed: the downsampling overwrites each level completely.
-    std::vector<VkImageMemoryBarrier2> toTargets;
+    std::vector<VkImageMemoryBarrier2>& toTargets = bloomBarriers;
+    toTargets.clear();
     for (const BloomLevel& level : bloomLevels)
         toTargets.push_back(imageBarrier(level.image.handle(), VK_IMAGE_ASPECT_COLOR_BIT, kColorStage | kFragmentStage, kColorWrite,
                                          kColorStage, kColorReadWrite, VK_IMAGE_LAYOUT_UNDEFINED,

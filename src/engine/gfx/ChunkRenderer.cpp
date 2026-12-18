@@ -124,7 +124,7 @@ void ChunkRenderer::remove(Int3 coord)
     meshes.erase(found);
 }
 
-void ChunkRenderer::prepareFrame(Int3 originChunk, const Render::Frustum& camera)
+void ChunkRenderer::prepareFrame(Int3 originChunk, const Render::Frustum& camera, const glm::vec3& eye)
 {
     residents.clear();
     residentBounds.clear();
@@ -139,7 +139,8 @@ void ChunkRenderer::prepareFrame(Int3 originChunk, const Render::Frustum& camera
             glm::vec3(float(coord.x - originChunk.x), float(coord.y), float(coord.z - originChunk.z)) * float(Voxel::ChunkSize);
         const Render::Aabb box{ mesh.boundsMin + offset, mesh.boundsMax + offset };
         const bool visible = area.contains(coord) && camera.intersects(box.min, box.max);
-        residents.push_back({ &mesh, glm::vec4(offset, 0.0f), box, visible });
+        const glm::vec3 toMiddle = (box.min + box.max) * 0.5f - eye;
+        residents.push_back({ &mesh, glm::vec4(offset, 0.0f), box, glm::dot(toMiddle, toMiddle), visible });
         residentBounds.push_back(box);
 
         const std::size_t triangles = (mesh.indexCount + mesh.waterIndexCount) / 3;
@@ -152,6 +153,11 @@ void ChunkRenderer::prepareFrame(Int3 originChunk, const Render::Frustum& camera
             geometry.visibleVertices += mesh.vertexCount;
         }
     }
+    // Nearest first, so that the depth test rejects most of what is hidden behind it before it is shaded.
+    // The map's order is arbitrary and changes whenever a chunk comes or goes, which is what the draws
+    // would otherwise follow.
+    std::sort(residents.begin(), residents.end(),
+              [](const Resident& a, const Resident& b) { return a.distanceSquared < b.distanceSquared; });
     geometry.residentBytes = static_cast<std::size_t>(arena.usedBytes());
     geometry.arenaBytes = static_cast<std::size_t>(arena.capacityBytes());
     geometry.arenaPages = arena.pageCount();
@@ -180,7 +186,8 @@ void ChunkRenderer::buildDrawLists(std::uint32_t slot, std::span<const glm::mat4
     FrameDraws& frame = frames[slot];
 
     // Which lists each chunk belongs to, one bit per list.
-    std::vector<std::uint8_t> membership(residents.size(), 0);
+    std::vector<std::uint8_t>& membership = membershipScratch;
+    membership.assign(residents.size(), 0);
     std::size_t entries = 0;
     for (std::size_t i = 0; i < residents.size(); ++i) {
         const Resident& resident = residents[i];
@@ -204,9 +211,10 @@ void ChunkRenderer::buildDrawLists(std::uint32_t slot, std::span<const glm::mat4
 
     // Lay the commands out by list, then by page, each in resident order: one pass counts how many
     // there are in every list and page, a second one puts each where it belongs.
-    const std::uint32_t pageSlots = arena.pageSlots();
+    const std::uint32_t pageSlots = static_cast<std::uint32_t>(arena.pageSlots());
     const auto bucket = [pageSlots](std::size_t list, std::uint32_t page) { return list * pageSlots + page; };
-    std::vector<std::uint32_t> counts(kListCount * pageSlots, 0);
+    std::vector<std::uint32_t>& counts = countScratch;
+    counts.assign(kListCount * pageSlots, 0);
     for (std::size_t i = 0; i < residents.size(); ++i)
         for (std::size_t list = 0; list < kListCount; ++list)
             if (membership[i] & (1u << list))
@@ -214,7 +222,8 @@ void ChunkRenderer::buildDrawLists(std::uint32_t slot, std::span<const glm::mat4
 
     commandScratch.resize(entries);
     instanceScratch.resize(entries);
-    std::vector<std::uint32_t> next(counts.size(), 0);
+    std::vector<std::uint32_t>& next = nextScratch;
+    next.assign(counts.size(), 0);
     geometry.visibleDraws = geometry.waterDraws = geometry.shadowDraws = 0;
     std::uint32_t running = 0;
     for (std::size_t list = 0; list < kListCount; ++list) {
@@ -224,7 +233,9 @@ void ChunkRenderer::buildDrawLists(std::uint32_t slot, std::span<const glm::mat4
         // One run per page, so that a page's buffers are bound once per list.
         for (std::uint32_t page = 0; page < pageSlots; ++page) {
             const std::uint32_t count = counts[bucket(list, page)];
-            next[bucket(list, page)] = running;
+            // Water blends over what is behind it, so its draws go from the farthest to the nearest: that
+            // bucket is filled from its end.
+            next[bucket(list, page)] = list == static_cast<std::size_t>(DrawList::Water) ? running + count : running;
             if (count > 0 && arena.hasPage(page)) {
                 runs.push_back({ page, running, count });
                 drawn += count;
@@ -247,7 +258,8 @@ void ChunkRenderer::buildDrawLists(std::uint32_t slot, std::span<const glm::mat4
             if (!(membership[i] & (1u << list)))
                 continue;
             const bool water = list == waterList;
-            const std::uint32_t slotIndex = next[bucket(list, mesh.block.page)]++;
+            std::uint32_t& position = next[bucket(list, mesh.block.page)];
+            const std::uint32_t slotIndex = water ? --position : position++;
             commandScratch[slotIndex] = { .indexCount = water ? mesh.waterIndexCount : mesh.indexCount,
                                           .instanceCount = 1,
                                           .firstIndex = water ? mesh.firstWaterIndex : mesh.firstIndex,

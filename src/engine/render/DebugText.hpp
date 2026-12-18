@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <string_view>
 #include <vector>
 
@@ -14,6 +15,11 @@ struct Color {
     float a = 1.0f;
 };
 
+struct Point {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
 // Position in pixels from the top-left corner.
 struct OverlayVertex {
     float x = 0.0f;
@@ -25,6 +31,8 @@ class OverlayCanvas {
    public:
     // Ignores empty rectangles.
     void rect(float x, float y, float width, float height, Color color);
+    // A filled convex polygon of four corners, given in order around it, in either direction.
+    void quad(const std::array<Point, 4>& corners, Color color);
     // Lower case is drawn as upper case. '\n' starts a new line.
     void text(float x, float y, std::string_view text, float scale, Color color);
 

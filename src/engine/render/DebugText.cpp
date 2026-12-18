@@ -100,6 +100,12 @@ void OverlayCanvas::rect(float x, float y, float width, float height, Color colo
     triangles.insert(triangles.end(), { topLeft, topRight, bottomRight, topLeft, bottomRight, bottomLeft });
 }
 
+void OverlayCanvas::quad(const std::array<Point, 4>& corners, Color color)
+{
+    const auto vertex = [&](std::size_t i) { return OverlayVertex{ corners[i].x, corners[i].y, color }; };
+    triangles.insert(triangles.end(), { vertex(0), vertex(1), vertex(2), vertex(0), vertex(2), vertex(3) });
+}
+
 void OverlayCanvas::text(float x, float y, std::string_view text, float scale, Color color)
 {
     float penX = x;

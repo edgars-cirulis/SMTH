@@ -25,12 +25,6 @@ constexpr bool affectsNeighbour(int local, int offset) noexcept
     return offset == 0 || (offset == -1 && local == 0) || (offset == 1 && local == ChunkSize - 1);
 }
 
-constexpr bool insideWorld(int x, int y, int z)
-{
-    return x >= -WorldBorderBlocks && x <= WorldBorderBlocks && z >= -WorldBorderBlocks && z <= WorldBorderBlocks && y >= WorldMinY &&
-           y <= WorldMaxY;
-}
-
 constexpr Int3 chunkOf(int x, int y, int z)
 {
     return { floorDiv(x, ChunkSize), floorDiv(y, ChunkSize), floorDiv(z, ChunkSize) };
@@ -172,7 +166,7 @@ bool VoxelWorld::markChunkMeshClean(Int3 coord, std::uint64_t revisionToken) noe
 
 BlockId VoxelWorld::getBlock(int x, int y, int z) const noexcept
 {
-    if (!insideWorld(x, y, z))
+    if (!isInsideWorld(x, y, z))
         return Air;
     const VoxelChunk* chunk = findChunk(chunkOf(x, y, z));
     return chunk ? chunk->get(floorMod(x, ChunkSize), floorMod(y, ChunkSize), floorMod(z, ChunkSize)) : Air;
@@ -180,7 +174,7 @@ BlockId VoxelWorld::getBlock(int x, int y, int z) const noexcept
 
 bool VoxelWorld::setBlock(int x, int y, int z, BlockId id)
 {
-    if (!insideWorld(x, y, z))
+    if (!isInsideWorld(x, y, z))
         return false;
     const Int3 coord = chunkOf(x, y, z);
     if (id == Air && !findChunk(coord))
@@ -211,7 +205,7 @@ bool VoxelWorld::setBlock(int x, int y, int z, BlockId id)
 
 std::uint8_t VoxelWorld::getLight(int x, int y, int z) const noexcept
 {
-    if (!insideWorld(x, y, z))
+    if (!isInsideWorld(x, y, z))
         return kUnknownLight;
     const VoxelChunk* chunk = findChunk(chunkOf(x, y, z));
     return chunk ? chunk->light(floorMod(x, ChunkSize), floorMod(y, ChunkSize), floorMod(z, ChunkSize)) : kUnknownLight;

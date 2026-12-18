@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -78,8 +79,18 @@ class ChunkManager {
     // Marks the chunk clean. Returns false, and leaves it dirty, for a stale result.
     bool markMeshUploaded(const ChunkMeshBuildResult& result);
 
-    // Changes a block and remembers it as an edit to be saved.
-    bool setBlock(int x, int y, int z, BlockId id);
+    // Changes a block and remembers it as an edit to be saved. False if nothing changed, which includes
+    // positions outside the world and columns that are not loaded.
+    //
+    // The light around the block is updated at once, which costs about as much as meshing a chunk. A caller
+    // that changes many blocks close together passes LightUpdate::Later for each and then calls updateLight()
+    // once, which lights all of them in a single pass.
+    enum class LightUpdate { Now, Later };
+    bool setBlock(int x, int y, int z, BlockId id, LightUpdate lightUpdate = LightUpdate::Now);
+    // Lights the blocks that were set with LightUpdate::Later. Until then their light is out of date.
+    void updateLight();
+    // True if the column (in chunk coordinates) is loaded, so that its blocks can be read and edited.
+    bool isColumnLoaded(int chunkX, int chunkZ) const;
     BlockId getBlock(int x, int y, int z) const;
     bool isSolidBlock(int x, int y, int z) const;
     // Packed sky and block light (see packLight), or kUnknownLight where nothing is loaded.
@@ -102,6 +113,13 @@ class ChunkManager {
 
     // Everything changed with setBlock, including what was loaded.
     WorldEdits edits() const;
+    // A save file with all the edits so far (see encodeWorld) and the editCount it belongs to, taken together so
+    // that no edit falls between them. Much cheaper than copying edits() when the world is large.
+    struct EncodedEdits {
+        std::uint64_t editCount = 0;
+        std::string data;
+    };
+    EncodedEdits encodeEdits(std::uint32_t seed) const;
     // Increases with every successful setBlock.
     std::uint64_t editCount() const;
 
@@ -132,7 +150,7 @@ class ChunkManager {
     };
 
     void workerLoop();
-    void generate(GenerationJob job);
+    void generate(const GenerationJob& job);
     // Adds one finished column to the world. Returns false if it was discarded.
     bool integrateColumn(GeneratedColumn& column);
     // Drops the queued columns that are out of range now.
@@ -141,6 +159,8 @@ class ChunkManager {
     bool restoreColumn(int x, int z, ChunkStreamingStats& stats);
     bool hasTerrain(int x, int z) const;
     void applyEdits(int x, int z);
+    void markEdited(Int3 centre);
+    void relightEdits(const std::vector<Int3>& edits);
 
     mutable std::mutex worldMutex;
     VoxelWorld world;
@@ -150,6 +170,7 @@ class ChunkManager {
     WorldEdits changes;
     std::uint64_t changeCount = 0;
     std::unordered_set<Int3, Int3Hash> editedChunks;   // Not yet re-meshed after an edit.
+    std::vector<Int3> unlitEdits;                      // Blocks set with LightUpdate::Later.
     std::unordered_set<std::uint64_t> pendingColumns;  // By column: queued, running or finished but not added yet.
     Int3 streamCenter{};
     int renderRadius = 2;

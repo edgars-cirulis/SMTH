@@ -251,9 +251,7 @@ void emitQuad(VoxelMeshData& mesh, const Face& face, const Quad& quad)
     std::array<Float2, 4> uvs;
     if (quad.axis == 0)
         uvs = { { { 0, 0 }, { 0, -w }, { -facing * h, -w }, { -facing * h, 0 } } };
-    else if (quad.axis == 2)
-        uvs = { { { 0, 0 }, { facing * w, 0 }, { facing * w, -h }, { 0, -h } } };
-    else
+    else  // Y and Z faces share their coordinates.
         uvs = { { { 0, 0 }, { facing * w, 0 }, { facing * w, -h }, { 0, -h } } };
 
     const auto base = static_cast<std::uint32_t>(mesh.vertices.size());

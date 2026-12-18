@@ -49,12 +49,13 @@ add_library(voxel_core STATIC
   src/engine/voxel/DungeonBuilder.cpp
   src/engine/voxel/StarterWorld.cpp
   src/engine/voxel/ChunkManager.cpp
+  src/engine/voxel/GravityBlocks.cpp
   src/engine/voxel/WorldSave.cpp
 )
 csos_configure_target(voxel_core)
 target_link_libraries(voxel_core PUBLIC Threads::Threads)
 
-add_library(texture_core STATIC src/engine/gfx/TextureMipChain.cpp)
+add_library(texture_core STATIC src/engine/gfx/TextureMipChain.cpp src/engine/gfx/TgaImage.cpp)
 csos_configure_target(texture_core)
 
 # Settings file and GPU memory bookkeeping: plain C++, no GPU needed.
@@ -110,7 +111,6 @@ if (CSOS_BUILD_GAME)
     src/engine/gfx/Renderer.cpp
     src/engine/gfx/Resources.cpp
     src/engine/gfx/ShadowMap.cpp
-    src/engine/gfx/TgaImage.cpp
     src/engine/gfx/Uploader.cpp
     src/engine/gfx/VulkanContext.cpp
     src/engine/platform/Input.cpp
@@ -209,7 +209,9 @@ if (BUILD_TESTING)
   csos_add_test(chunk_manager_smoke voxel_core)
   csos_add_test(block_editing_smoke voxel_core)
   csos_add_test(lighting_smoke voxel_core)
+  csos_add_test(gravity_blocks_smoke voxel_core)
   csos_add_test(texture_mip_streaming_smoke texture_core)
+  csos_add_test(tga_image_smoke texture_core)
   csos_add_test(range_allocator_smoke engine_core)
   csos_add_test(settings_smoke engine_core)
   csos_add_test(packed_vertex_smoke voxel_core)
@@ -218,5 +220,6 @@ if (BUILD_TESTING)
     csos_add_test(shadow_cascades_smoke game_core)
     csos_add_test(shadow_cull_smoke game_core)
     csos_add_test(player_smoke game_core)
+    csos_add_test(hud_layout_smoke game_core)
   endif()
 endif()

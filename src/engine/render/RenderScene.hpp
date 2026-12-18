@@ -78,6 +78,11 @@ struct HudState {
     std::array<Voxel::BlockId, kHotbarSlots> hotbar{};
     std::size_t selected = 0;  // Index into the hotbar.
     bool saveFailed = false;
+    bool loading = false;  // The player waits for the terrain under them.
+    // The creative inventory covers the screen. The cursor is in window pixels from the top-left corner.
+    bool inventoryOpen = false;
+    float cursorX = 0.0f;
+    float cursorY = 0.0f;
 };
 
 struct OverlayRequest {

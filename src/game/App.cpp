@@ -3,6 +3,7 @@
 #include "engine/core/Log.hpp"
 #include "engine/core/Settings.hpp"
 #include "engine/render/Atmosphere.hpp"
+#include "engine/render/Hud.hpp"
 #include "engine/voxel/Blocks.hpp"
 #include "engine/voxel/WorldSave.hpp"
 
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <functional>
 
 namespace Game {
 
@@ -27,6 +29,8 @@ constexpr float kMaxFrameSeconds = 0.25f;
 // Sprinting widens the view a little, and it eases in and out.
 constexpr float kSprintFovFactor = 1.10f;
 constexpr float kFovResponse = 10.0f;
+// Holding C narrows the view to this share, and slows the mouse to match.
+constexpr float kZoomFactor = 0.22f;
 
 // Look from the spawn towards the crypt.
 constexpr float kSpawnYaw = -0.65f;
@@ -94,8 +98,20 @@ App::App()
                     stats.overworld.treesCreated, stats.cryptBlocksPlaced, stats.cryptFloorY, world.workerCount());
 }
 
+App::~App()
+{
+    // Never leaves a write running behind the world it describes.
+    try {
+        saveEdits(true);
+    } catch (...) {
+    }
+}
+
 MoveInput App::readMoveInput() const
 {
+    // With the mouse released (Escape, or a menu) the keys belong to the desktop, not to the player.
+    if (!input.mouseCaptured())
+        return {};
     return { .forward = input.keyDown(GLFW_KEY_W),
              .back = input.keyDown(GLFW_KEY_S),
              .left = input.keyDown(GLFW_KEY_A),
@@ -122,6 +138,10 @@ void App::handleToggleKeys()
         timePaused = !timePaused;
     if (overlayKey(input.keyDown(GLFW_KEY_F3)))
         showOverlay = !showOverlay;
+    if (inventoryKey(input.keyDown(GLFW_KEY_E)))
+        setInventoryOpen(!inventoryOpen);
+    else if (inventoryOpen && input.escapePressed())
+        setInventoryOpen(false);
     // Normal, cascade colours, raw sun shadow.
     if (debugViewKey(input.keyDown(GLFW_KEY_F8)))
         debugView = static_cast<Engine::Render::DebugView>((static_cast<unsigned>(debugView) + 1u) % 3u);
@@ -137,7 +157,7 @@ std::optional<Engine::Voxel::RayHit> App::findTarget(const Pose& pose) const
                                   });
 }
 
-void App::editBlocks(const Engine::Voxel::RayHit& target, float frameSeconds)
+bool App::editBlocks(const Engine::Voxel::RayHit& target, float frameSeconds)
 {
     using namespace Engine::Voxel;
     breakCooldown -= frameSeconds;
@@ -147,30 +167,98 @@ void App::editBlocks(const Engine::Voxel::RayHit& target, float frameSeconds)
     if (breakNow) {
         breakCooldown = input.primaryClicked() ? kRepeatDelaySeconds : kRepeatIntervalSeconds;
         // The bottom layer stays, so that nobody falls out of the world.
-        if (target.block.y > WorldMinY)
-            world.setBlock(target.block.x, target.block.y, target.block.z, Air);
+        if (target.block.y > WorldMinY && world.setBlock(target.block.x, target.block.y, target.block.z, Air)) {
+            gravity.notify(target.block);
+            return true;
+        }
     } else if (placeNow && target.normal != Int3{}) {
         placeCooldown = input.secondaryClicked() ? kRepeatDelaySeconds : kRepeatIntervalSeconds;
         const Int3 cell{ target.block.x + target.normal.x, target.block.y + target.normal.y, target.block.z + target.normal.z };
         const BlockId current = world.getBlock(cell.x, cell.y, cell.z);
-        if ((current == Air || current == Blocks::Water) && !player.occupies(cell))
-            world.setBlock(cell.x, cell.y, cell.z, hud.hotbar[hud.selected]);
+        if ((current == Air || current == Blocks::Water) && !player.occupies(cell) &&
+            world.setBlock(cell.x, cell.y, cell.z, hud.hotbar[hud.selected])) {
+            gravity.notify(cell);
+            return true;
+        }
+    }
+    return false;
+}
+
+void App::pickBlock(const Engine::Voxel::RayHit& target)
+{
+    const Engine::Voxel::BlockId id = world.getBlock(target.block.x, target.block.y, target.block.z);
+    const auto& creative = Engine::Voxel::kCreativeBlocks;
+    if (std::find(creative.begin(), creative.end(), id) == creative.end())
+        return;
+    // The block is in the hotbar already: go to its slot. Otherwise it replaces the one in the selected slot.
+    if (const auto found = std::find(hud.hotbar.begin(), hud.hotbar.end(), id); found != hud.hotbar.end())
+        hud.selected = static_cast<std::size_t>(found - hud.hotbar.begin());
+    else
+        hud.hotbar[hud.selected] = id;
+}
+
+void App::setInventoryOpen(bool open)
+{
+    inventoryOpen = open;
+    hud.inventoryOpen = open;
+    input.setMenuOpen(open);
+}
+
+void App::handleInventoryClick()
+{
+    const VkExtent2D extent = vulkan.extent();
+    const float x = static_cast<float>(input.cursorX());
+    const float y = static_cast<float>(input.cursorY());
+    if (const auto slot = Engine::Render::hotbarSlotAt(x, y, extent.width, extent.height)) {
+        hud.selected = *slot;
+    } else if (const auto block = Engine::Render::inventorySlotAt(x, y, extent.width, extent.height)) {
+        hud.hotbar[hud.selected] = Engine::Voxel::kCreativeBlocks[*block];
     }
 }
 
-void App::saveEdits()
+bool App::playerHasGround() const
 {
-    const std::uint64_t editCount = world.editCount();
-    if (editCount == savedEditCount)
+    const glm::dvec3& eyes = player.pose().position;
+    return world.isColumnLoaded(Engine::Voxel::floorDiv(static_cast<int>(std::floor(eyes.x)), Engine::Voxel::ChunkSize),
+                                Engine::Voxel::floorDiv(static_cast<int>(std::floor(eyes.z)), Engine::Voxel::ChunkSize));
+}
+
+void App::saveEdits(bool finish)
+{
+    using Clock = std::chrono::steady_clock;
+    // The write that is running: wait for it when leaving, otherwise look again next frame.
+    if (pendingSave.valid()) {
+        if (!finish && pendingSave.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        try {
+            pendingSave.get();
+            savedEditCount = pendingSaveCount;
+            hud.saveFailed = false;
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "Could not save the world: %s\n", error.what());
+            hud.saveFailed = true;
+        }
+    }
+
+    if (world.editCount() == savedEditCount)
         return;
-    lastSaveAttempt = std::chrono::steady_clock::now();
-    try {
-        Engine::Voxel::saveWorld(kSaveFile, Engine::Voxel::kDefaultWorldSeed, world.edits());
-        savedEditCount = editCount;
-        hud.saveFailed = false;
-    } catch (const std::exception& error) {
-        std::fprintf(stderr, "Could not save the world: %s\n", error.what());
-        hud.saveFailed = true;
+    if (!finish && Clock::now() - lastSaveAttempt < kAutosaveInterval)
+        return;
+    lastSaveAttempt = Clock::now();
+
+    // Encoding is quick and happens here, with the world standing still; the slow part is the disk.
+    Engine::Voxel::ChunkManager::EncodedEdits encoded = world.encodeEdits(Engine::Voxel::kDefaultWorldSeed);
+    pendingSaveCount = encoded.editCount;
+    pendingSave = std::async(std::launch::async, [data = std::move(encoded.data)] { Engine::Voxel::writeWorldFile(kSaveFile, data); });
+    if (finish) {
+        try {
+            pendingSave.get();
+            savedEditCount = pendingSaveCount;
+            hud.saveFailed = false;
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "Could not save the world: %s\n", error.what());
+            hud.saveFailed = true;
+        }
     }
 }
 
@@ -179,6 +267,8 @@ void App::run()
     using Clock = std::chrono::steady_clock;
     const Player::SolidQuery isSolid = [this](int x, int y, int z) { return world.isSolidBlock(x, y, z); };
     const Player::SolidQuery isWater = [this](int x, int y, int z) { return world.getBlock(x, y, z) == Blocks::Water; };
+    // Falling blocks wait for the player to move out of the way instead of landing inside them.
+    const std::function<bool(Engine::Voxel::Int3)> playerIsThere = [this](Engine::Voxel::Int3 cell) { return player.occupies(cell); };
 
     float accumulator = 0.0f;
     const Clock::time_point start = Clock::now();
@@ -203,32 +293,55 @@ void App::run()
             const int slots = static_cast<int>(Engine::Render::kHotbarSlots);
             hud.selected = static_cast<std::size_t>(((static_cast<int>(hud.selected) - notches) % slots + slots) % slots);
         }
-        // The view follows the mouse on every frame; only the body is simulated in ticks.
-        player.look(input.mouseDx(), input.mouseDy());
+        if (inventoryOpen) {
+            hud.cursorX = static_cast<float>(input.cursorX());
+            hud.cursorY = static_cast<float>(input.cursorY());
+            if (input.menuClicked())
+                handleInventoryClick();
+        }
 
+        // The view follows the mouse on every frame; only the body is simulated in ticks. Zoomed in, the mouse
+        // moves the view less.
+        const float lookScale = std::clamp(fovScale, kZoomFactor, 1.0f);
+        player.look(input.mouseDx() * static_cast<double>(lookScale), input.mouseDy() * static_cast<double>(lookScale));
+
+        // Without ground under it, in a chunk that has not arrived yet, the player would fall through the world.
+        const bool hasGround = playerHasGround();
+        hud.loading = !hasGround;
         accumulator = std::min(accumulator + std::min(frameSeconds, kMaxFrameSeconds), kTickSeconds * kMaxTicksPerFrame);
         const MoveInput move = readMoveInput();
         while (accumulator >= kTickSeconds) {
-            player.tick(move, isSolid, isWater);
+            if (hasGround)
+                player.tick(move, isSolid, isWater);
+            gravity.step(world, playerIsThere);
             accumulator -= kTickSeconds;
         }
 
         vulkan.updateSwapchain();
         const Pose pose = player.poseAt(accumulator / kTickSeconds);
-        const float fovTarget = player.sprinting() ? kSprintFovFactor : 1.0f;
+        const bool zooming = input.mouseCaptured() && input.keyDown(GLFW_KEY_C);
+        const float fovTarget = (player.sprinting() ? kSprintFovFactor : 1.0f) * (zooming ? kZoomFactor : 1.0f);
         fovScale += (fovTarget - fovScale) * std::min(1.0f, kFovResponse * frameSeconds);
-        // Aim with the pose on screen; a click changes what is under the crosshair.
-        if (const auto target = findTarget(pose))
-            editBlocks(*target, frameSeconds);
-        renderer->drawFrame(buildScene(pose, std::chrono::duration<float>(now - start).count()));
 
-        if (now - lastSaveAttempt >= kAutosaveInterval)
-            saveEdits();
+        // Aim with the pose on screen; a click changes what is under the crosshair.
+        std::optional<Engine::Voxel::RayHit> target;
+        if (!inventoryOpen && hasGround) {
+            target = findTarget(pose);
+            if (target) {
+                if (input.middleClicked())
+                    pickBlock(*target);
+                if (editBlocks(*target, frameSeconds))
+                    target = findTarget(pose);  // The block that was aimed at may be gone.
+            }
+        }
+        renderer->drawFrame(buildScene(pose, std::chrono::duration<float>(now - start).count(), target));
+
+        saveEdits();
     }
-    saveEdits();
+    saveEdits(true);
 }
 
-Engine::Render::RenderScene App::buildScene(const Pose& pose, float timeSeconds) const
+Engine::Render::RenderScene App::buildScene(const Pose& pose, float timeSeconds, const std::optional<Engine::Voxel::RayHit>& target) const
 {
     using namespace Engine::Voxel;
     const VkExtent2D extent = vulkan.extent();
@@ -261,7 +374,7 @@ Engine::Render::RenderScene App::buildScene(const Pose& pose, float timeSeconds)
     scene.timeSeconds = timeSeconds;
     scene.debugView = debugView;
     scene.hud = hud;
-    if (const auto target = findTarget(pose))
+    if (target)
         scene.targetBlock = target->block;
 
     if (showOverlay) {

@@ -78,6 +78,7 @@ class PostProcess {
     Image msaaColor;  // Empty without multisampling.
     Image resolved;   // What the scene pass leaves, with one sample per pixel.
     std::vector<BloomLevel> bloomLevels;
+    std::vector<VkImageMemoryBarrier2> bloomBarriers;  // Reused every frame.
 
     UniqueSampler sampler;
     UniqueDescriptorSetLayout setLayout;

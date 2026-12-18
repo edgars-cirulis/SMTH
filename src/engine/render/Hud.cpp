@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <optional>
 #include <string>
 
 namespace Engine::Render {
@@ -15,14 +17,26 @@ constexpr Color kSlot{ 0.018f, 0.025f, 0.040f, 0.80f };
 constexpr Color kSelected{ 1.0f, 1.0f, 1.0f, 1.0f };
 constexpr Color kText{ 0.92f, 0.95f, 1.0f, 1.0f };
 constexpr Color kAlert{ 1.0f, 0.39f, 0.36f, 1.0f };
+constexpr Color kDim{ 0.0f, 0.0f, 0.0f, 0.55f };
+constexpr Color kPanel{ 0.030f, 0.036f, 0.052f, 0.94f };
+constexpr Color kPanelEdge{ 0.20f, 0.23f, 0.30f, 1.0f };
+constexpr Color kHover{ 1.0f, 1.0f, 1.0f, 0.22f };
 
+// Sizes at scale 1, in pixels.
 constexpr float kSlotSize = 48.0f;
 constexpr float kSlotGap = 4.0f;
-constexpr float kSwatchInset = 10.0f;
+constexpr float kIconInset = 6.0f;
 constexpr float kBorder = 3.0f;
 constexpr float kBottomMargin = 14.0f;
-constexpr float kTextScale = 1.6f;
+constexpr float kTextScale = 2.0f;
+constexpr float kSmallTextScale = 1.0f;
 constexpr float kGlyphAdvance = 6.0f;
+
+constexpr std::size_t kInventoryColumns = 10;
+constexpr float kInventorySlotSize = 44.0f;
+constexpr float kInventoryPadding = 16.0f;
+constexpr float kInventoryHeader = 30.0f;
+constexpr float kInventoryFooter = 30.0f;
 
 // Average colour of each atlas tile, in the order of Voxel::BlockTile.
 constexpr Color kTileColors[]{
@@ -42,57 +56,194 @@ constexpr Color kTileColors[]{
 };
 static_assert(std::size(kTileColors) == Voxel::kAtlasColumns * Voxel::kAtlasRows);
 
-Color swatch(Voxel::BlockId id)
+constexpr std::size_t inventoryRows()
+{
+    return (Voxel::kCreativeBlocks.size() + kInventoryColumns - 1) / kInventoryColumns;
+}
+
+Color tileColor(Voxel::BlockTile tile)
+{
+    return kTileColors[static_cast<std::size_t>(tile)];
+}
+
+// The overlay writes linear colour, which an sRGB swapchain encodes; the table holds sRGB.
+Color linear(Color srgb, float shade)
+{
+    return { std::pow(srgb.r * shade, 2.2f), std::pow(srgb.g * shade, 2.2f), std::pow(srgb.b * shade, 2.2f), 1.0f };
+}
+
+// A block seen from a corner: its top and the two sides in view, the sides darker the way the game shades faces.
+void drawBlockIcon(OverlayCanvas& canvas, const HudRect& area, Voxel::BlockId id)
 {
     const Voxel::BlockDefinition& block = Voxel::blockDefinition(id);
-    const Color srgb = kTileColors[static_cast<std::size_t>(id == Voxel::Blocks::Grass ? block.top : block.side)];
-    // The overlay writes linear colour, which an sRGB swapchain encodes.
-    return { std::pow(srgb.r, 2.2f), std::pow(srgb.g, 2.2f), std::pow(srgb.b, 2.2f), 1.0f };
+    const float size = std::min(area.width, area.height);
+    const float centerX = area.x + area.width * 0.5f;
+    const float top = area.y + (area.height - size) * 0.5f + size * 0.03f;
+    const float halfWidth = size * 0.46f;
+    const float quarter = size * 0.23f;  // Half the height of the top face.
+    const float wall = size * 0.46f;     // Height of the sides.
+    const float rim = top + quarter;     // Where the top face meets the sides at left and right.
+    const float front = top + 2.0f * quarter;
+
+    canvas.quad({ { { centerX, top }, { centerX + halfWidth, rim }, { centerX, front }, { centerX - halfWidth, rim } } },
+                linear(tileColor(block.top), 1.0f));
+    canvas.quad({ { { centerX - halfWidth, rim }, { centerX, front }, { centerX, front + wall }, { centerX - halfWidth, rim + wall } } },
+                linear(tileColor(block.side), 0.78f));
+    canvas.quad({ { { centerX, front }, { centerX + halfWidth, rim }, { centerX + halfWidth, rim + wall }, { centerX, front + wall } } },
+                linear(tileColor(block.side), 0.58f));
 }
 
-void centeredText(OverlayCanvas& canvas, float centerX, float y, const std::string& text, Color color)
+void centeredText(OverlayCanvas& canvas, float scale, float centerX, float y, const std::string& text, Color color)
 {
-    const float width = (static_cast<float>(text.size()) * kGlyphAdvance - 1.0f) * kTextScale;
+    const float textScale = kTextScale * scale;
+    const float width = (static_cast<float>(text.size()) * kGlyphAdvance - 1.0f) * textScale;
     const float x = std::floor(centerX - width * 0.5f);
-    canvas.text(x + kTextScale, y + kTextScale, text, kTextScale, kShade);
-    canvas.text(x, y, text, kTextScale, color);
+    canvas.text(x + textScale * 0.5f, y + textScale * 0.5f, text, textScale, kShade);
+    canvas.text(x, y, text, textScale, color);
 }
 
-void drawCrosshair(OverlayCanvas& canvas, float x, float y)
+std::string displayName(Voxel::BlockId id)
 {
-    canvas.rect(x - 10.0f, y - 2.0f, 20.0f, 4.0f, kShade);
-    canvas.rect(x - 2.0f, y - 10.0f, 4.0f, 20.0f, kShade);
-    canvas.rect(x - 9.0f, y - 1.0f, 18.0f, 2.0f, kSelected);
-    canvas.rect(x - 1.0f, y - 9.0f, 2.0f, 18.0f, kSelected);
+    std::string name{ Voxel::blockDefinition(id).name };
+    std::replace(name.begin(), name.end(), '_', ' ');
+    return name;
+}
+
+void drawCrosshair(OverlayCanvas& canvas, float scale, float x, float y)
+{
+    const float arm = 10.0f * scale;
+    const float thick = 2.0f * scale;
+    canvas.rect(x - arm, y - thick, 2.0f * arm, 2.0f * thick, kShade);
+    canvas.rect(x - thick, y - arm, 2.0f * thick, 2.0f * arm, kShade);
+    canvas.rect(x - arm + scale, y - scale, 2.0f * (arm - scale), 2.0f * scale, kSelected);
+    canvas.rect(x - scale, y - arm + scale, 2.0f * scale, 2.0f * (arm - scale), kSelected);
+}
+
+void drawHotbar(OverlayCanvas& canvas, const HudState& hud, std::uint32_t width, std::uint32_t height)
+{
+    const float scale = hudScale(height);
+    for (std::size_t i = 0; i < kHotbarSlots; ++i) {
+        const HudRect slot = hotbarSlotRect(i, width, height);
+        if (i == hud.selected)
+            canvas.rect(slot.x - kBorder * scale, slot.y - kBorder * scale, slot.width + 2.0f * kBorder * scale,
+                        slot.height + 2.0f * kBorder * scale, kSelected);
+        canvas.rect(slot.x, slot.y, slot.width, slot.height, kSlot);
+        const float inset = kIconInset * scale;
+        drawBlockIcon(canvas, { slot.x + inset, slot.y + inset, slot.width - 2.0f * inset, slot.height - 2.0f * inset }, hud.hotbar[i]);
+        canvas.text(slot.x + 3.0f * scale, slot.y + 3.0f * scale, std::to_string(i + 1), kSmallTextScale * scale, kText);
+    }
+}
+
+void drawInventory(OverlayCanvas& canvas, const HudState& hud, std::uint32_t width, std::uint32_t height)
+{
+    const float scale = hudScale(height);
+    canvas.rect(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), kDim);
+
+    const HudRect panel = inventoryPanelRect(width, height);
+    const float edge = 2.0f * scale;
+    canvas.rect(panel.x - edge, panel.y - edge, panel.width + 2.0f * edge, panel.height + 2.0f * edge, kPanelEdge);
+    canvas.rect(panel.x, panel.y, panel.width, panel.height, kPanel);
+    canvas.text(panel.x + kInventoryPadding * scale, panel.y + 10.0f * scale, "CREATIVE INVENTORY", kTextScale * scale, kText);
+
+    const std::optional<std::size_t> hovered = inventorySlotAt(hud.cursorX, hud.cursorY, width, height);
+    for (std::size_t i = 0; i < Voxel::kCreativeBlocks.size(); ++i) {
+        const HudRect slot = inventorySlotRect(i, width, height);
+        canvas.rect(slot.x, slot.y, slot.width, slot.height, kSlot);
+        const float inset = 4.0f * scale;
+        drawBlockIcon(canvas, { slot.x + inset, slot.y + inset, slot.width - 2.0f * inset, slot.height - 2.0f * inset },
+                      Voxel::kCreativeBlocks[i]);
+        if (Voxel::kCreativeBlocks[i] == hud.hotbar[hud.selected])
+            canvas.rect(slot.x, slot.y, slot.width, scale, kSelected);  // Marks the block in the selected slot.
+        if (hovered == i)
+            canvas.rect(slot.x, slot.y, slot.width, slot.height, kHover);
+    }
+
+    const float footerY = panel.y + panel.height - (kInventoryFooter - 8.0f) * scale;
+    const std::string hint = hovered ? displayName(Voxel::kCreativeBlocks[*hovered]) : "CLICK A BLOCK TO PUT IT IN THE SELECTED SLOT";
+    canvas.text(panel.x + kInventoryPadding * scale, footerY - 4.0f * scale, hint, kTextScale * scale * (hovered ? 1.0f : 0.75f), kText);
 }
 
 }  // namespace
 
+float hudScale(std::uint32_t height) noexcept
+{
+    return std::max(1.0f, std::floor(static_cast<float>(height) / 540.0f));
+}
+
+HudRect hotbarSlotRect(std::size_t index, std::uint32_t width, std::uint32_t height)
+{
+    const float scale = hudScale(height);
+    const float size = kSlotSize * scale;
+    const float gap = kSlotGap * scale;
+    const float barWidth = static_cast<float>(kHotbarSlots) * size + static_cast<float>(kHotbarSlots - 1) * gap;
+    const float left = std::floor(static_cast<float>(width) * 0.5f - barWidth * 0.5f);
+    return { left + static_cast<float>(index) * (size + gap), static_cast<float>(height) - size - kBottomMargin * scale, size, size };
+}
+
+HudRect inventoryPanelRect(std::uint32_t width, std::uint32_t height)
+{
+    const float scale = hudScale(height);
+    const float slots = kInventorySlotSize * scale;
+    const float gap = kSlotGap * scale;
+    const float columns = static_cast<float>(kInventoryColumns);
+    const float rows = static_cast<float>(inventoryRows());
+    const float panelWidth = columns * slots + (columns - 1.0f) * gap + 2.0f * kInventoryPadding * scale;
+    const float panelHeight = rows * slots + (rows - 1.0f) * gap + (kInventoryHeader + kInventoryFooter + kInventoryPadding) * scale;
+    // Above the hotbar, centred on the screen.
+    const HudRect hotbar = hotbarSlotRect(0, width, height);
+    const float availableHeight = hotbar.y - 2.0f * kBorder * scale;
+    return { std::floor((static_cast<float>(width) - panelWidth) * 0.5f),
+             std::max(0.0f, std::floor((availableHeight - panelHeight) * 0.5f)), panelWidth, panelHeight };
+}
+
+HudRect inventorySlotRect(std::size_t index, std::uint32_t width, std::uint32_t height)
+{
+    const float scale = hudScale(height);
+    const float slots = kInventorySlotSize * scale;
+    const float gap = kSlotGap * scale;
+    const HudRect panel = inventoryPanelRect(width, height);
+    const float column = static_cast<float>(index % kInventoryColumns);
+    const float row = static_cast<float>(index / kInventoryColumns);
+    return { panel.x + kInventoryPadding * scale + column * (slots + gap), panel.y + kInventoryHeader * scale + row * (slots + gap), slots,
+             slots };
+}
+
+std::optional<std::size_t> hotbarSlotAt(float x, float y, std::uint32_t width, std::uint32_t height)
+{
+    for (std::size_t i = 0; i < kHotbarSlots; ++i)
+        if (hotbarSlotRect(i, width, height).contains(x, y))
+            return i;
+    return std::nullopt;
+}
+
+std::optional<std::size_t> inventorySlotAt(float x, float y, std::uint32_t width, std::uint32_t height)
+{
+    for (std::size_t i = 0; i < Voxel::kCreativeBlocks.size(); ++i)
+        if (inventorySlotRect(i, width, height).contains(x, y))
+            return i;
+    return std::nullopt;
+}
+
 void drawHud(OverlayCanvas& canvas, const HudState& hud, std::uint32_t width, std::uint32_t height)
 {
+    const float scale = hudScale(height);
     const float centerX = std::floor(static_cast<float>(width) * 0.5f);
-    drawCrosshair(canvas, centerX, std::floor(static_cast<float>(height) * 0.5f));
+    if (hud.inventoryOpen)
+        drawInventory(canvas, hud, width, height);
+    else
+        drawCrosshair(canvas, scale, centerX, std::floor(static_cast<float>(height) * 0.5f));
 
-    constexpr float barWidth = kHotbarSlots * kSlotSize + (kHotbarSlots - 1) * kSlotGap;
-    const float left = std::floor(centerX - barWidth * 0.5f);
-    const float top = static_cast<float>(height) - kSlotSize - kBottomMargin;
-
-    for (std::size_t i = 0; i < kHotbarSlots; ++i) {
-        const float x = left + static_cast<float>(i) * (kSlotSize + kSlotGap);
-        if (i == hud.selected)
-            canvas.rect(x - kBorder, top - kBorder, kSlotSize + 2.0f * kBorder, kSlotSize + 2.0f * kBorder, kSelected);
-        canvas.rect(x, top, kSlotSize, kSlotSize, kSlot);
-        canvas.rect(x + kSwatchInset, top + kSwatchInset, kSlotSize - 2.0f * kSwatchInset, kSlotSize - 2.0f * kSwatchInset,
-                    swatch(hud.hotbar[i]));
-        canvas.text(x + 3.0f, top + 3.0f, std::to_string(i + 1), 1.0f, kText);
+    drawHotbar(canvas, hud, width, height);
+    if (hud.loading)
+        centeredText(canvas, scale, centerX, std::floor(static_cast<float>(height) * 0.3f), "LOADING TERRAIN", kText);
+    if (!hud.inventoryOpen) {
+        const HudRect first = hotbarSlotRect(0, width, height);
+        centeredText(canvas, scale, centerX, first.y - 22.0f * scale, displayName(hud.hotbar[hud.selected]), kText);
+        if (hud.saveFailed)
+            centeredText(canvas, scale, centerX, first.y - 44.0f * scale, "COULD NOT SAVE THE WORLD", kAlert);
+    } else if (hud.saveFailed) {
+        centeredText(canvas, scale, centerX, 12.0f * scale, "COULD NOT SAVE THE WORLD", kAlert);
     }
-
-    std::string name{ Voxel::blockDefinition(hud.hotbar[hud.selected]).name };
-    std::replace(name.begin(), name.end(), '_', ' ');
-    centeredText(canvas, centerX, top - 22.0f, name, kText);
-
-    if (hud.saveFailed)
-        centeredText(canvas, centerX, top - 44.0f, "COULD NOT SAVE THE WORLD", kAlert);
 }
 
 }  // namespace Engine::Render
