@@ -5,6 +5,9 @@
 #include "shared.glsl"
 #include "atlas_sampling.glsl"
 #include "shadow_sampling.glsl"
+#include "block_variation.glsl"
+#include "fog.glsl"
+#include "light.glsl"
 
 layout(location = 0) in vec3 vNormal;
 layout(location = 1) in vec2 vUv;
@@ -12,13 +15,11 @@ layout(location = 2) in vec3 vPosition;
 layout(location = 3) in vec3 vTangent;
 layout(location = 4) flat in uint vTextureTile;
 layout(location = 5) in float vVoxelAo;
+layout(location = 6) in vec2 vLight;
 
 layout(location = 0) out vec4 outColor;
 
 const float PI = 3.14159265359;
-const vec3 FOG_COLOR = vec3(0.39, 0.53, 0.67);
-const float FOG_START = 58.0;
-const float FOG_END = 190.0;
 
 float distributionGGX(vec3 N, vec3 H, float roughness) {
     float a = roughness * roughness;
@@ -50,12 +51,14 @@ vec3 cascadeColor(float viewDepth) {
 void main() {
     vec4 baseTexel = sampleVoxelAtlas(tBaseColor, vUv, vTextureTile);
     bool foliage = isCutoutTile(vTextureTile);
-    // The same test as shadow.frag, so that light falls through leaf holes.
-    if (foliage && baseTexel.a < 0.5)
+    // The pipeline turns this alpha into multisample coverage, which smooths the
+    // edges of the leaves. Fully empty texels are dropped early; shadow.frag
+    // uses a hard 0.5 test, so light falls through the holes.
+    if (foliage && baseTexel.a < 0.02)
         discard;
-    vec3 albedo = baseTexel.rgb;
-
     vec3 faceNormal = normalize(vNormal);
+    vec3 albedo = baseTexel.rgb * blockColorVariation(vPosition + uFrame.worldOrigin.xyz, faceNormal, vTextureTile);
+
     vec3 tangent = normalize(vTangent - faceNormal * dot(faceNormal, vTangent));
     mat3 tangentFrame = mat3(tangent, cross(faceNormal, tangent), faceNormal);
     vec3 N = normalize(tangentFrame * (sampleVoxelAtlas(tNormal, vUv, vTextureTile).xyz * 2.0 - 1.0));
@@ -85,7 +88,14 @@ void main() {
         return;
     }
 
-    vec3 radiance = uFrame.sunColor.rgb * uFrame.sunDirection.w;
+    // Light levels of the voxel. Sky light follows the time of day through the
+    // ambient colours; block light does not.
+    float skyLevel = clamp(vLight.x, 0.0, 1.0);
+    float skyBrightness = lightCurve(skyLevel);
+    float blockBrightness = lightCurve(clamp(vLight.y, 0.0, 1.0));
+    float exposure = sunExposure(skyLevel);
+
+    vec3 radiance = uFrame.sunColor.rgb * uFrame.sunDirection.w * exposure;
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
     vec3 F = fresnelSchlick(VoH, F0);
     vec3 specular = distributionGGX(N, H, roughness) * geometrySmith(NoV, NoL, roughness) * F /
@@ -95,7 +105,8 @@ void main() {
 
     // Hemisphere fill: warm-grey bounce from below, cool sky from above.
     float upness = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 irradiance = mix(vec3(0.52, 0.60, 0.70), vec3(1.10, 1.26, 1.48), pow(upness, 0.90));
+    vec3 irradiance = mix(uFrame.ambientGround.rgb, uFrame.ambientSky.rgb, pow(upness, 0.90)) * skyBrightness;
+    irradiance += BLOCK_LIGHT_COLOR * (BLOCK_LIGHT_INTENSITY * blockBrightness) + CAVE_AMBIENT;
     if (foliage) {
         float backlight = pow(max(dot(-N, L), 0.0), 2.0);
         irradiance = irradiance * 1.22 + radiance * (0.035 * backlight);
@@ -105,11 +116,17 @@ void main() {
     float occlusion = sampleVoxelAtlas(tOcclusion, vUv, vTextureTile).r;
     float voxelAo = clamp(vVoxelAo, 0.839, 1.0);
     color += (albedo / PI) * irradiance * (occlusion * voxelAo);
-    color += F0 * 0.022 * (occlusion * mix(1.0, voxelAo, 0.20));
+    color += F0 * 0.022 * (occlusion * mix(1.0, voxelAo, 0.20)) * max(skyBrightness, blockBrightness);
 
-    // Fog is applied to linear HDR colour, before exposure and tone mapping.
-    float fog = smoothstep(FOG_START, FOG_END, length(vPosition - uFrame.cameraPosition.xyz));
-    color = mix(color, FOG_COLOR, fog) * max(uFrame.sunColor.w, 0.0001);
+    // Glowstone is its own light source.
+    if (isEmissiveTile(vTextureTile))
+        color = albedo * (2.4 + 0.5 * occlusion);
 
-    outColor = vec4(toSwapchain(color, uFrame.manualSrgb != 0u), 1.0);
+    // Fog is applied to linear HDR colour, before exposure and tone mapping. Under
+    // a roof the air is not lit by the sky, so the fog hardly shows.
+    vec3 fogged = applyFog(color, length(vPosition - uFrame.cameraPosition.xyz));
+    color = mix(color, fogged, mix(0.12, 1.0, skyBrightness));
+    color *= max(uFrame.sunColor.w, 0.0001);
+
+    outColor = vec4(toSwapchain(color, uFrame.manualSrgb != 0u), foliage ? baseTexel.a : 1.0);
 }

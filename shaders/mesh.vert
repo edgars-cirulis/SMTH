@@ -9,6 +9,7 @@ layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inUv;
 layout(location = 3) in uint inTextureTile;
 layout(location = 4) in float inVoxelAo;
+layout(location = 5) in vec2 inLight;  // Sky and block light.
 
 layout(location = 0) out vec3 vNormal;
 layout(location = 1) out vec2 vUv;
@@ -16,6 +17,7 @@ layout(location = 2) out vec3 vPosition;
 layout(location = 3) out vec3 vTangent;
 layout(location = 4) flat out uint vTextureTile;
 layout(location = 5) out float vVoxelAo;
+layout(location = 6) out vec2 vLight;
 
 void main() {
     vPosition = inPosition + pc.chunkOffset.xyz;
@@ -26,5 +28,6 @@ void main() {
     vUv = inUv;
     vTextureTile = inTextureTile;
     vVoxelAo = inVoxelAo;
+    vLight = inLight;
     gl_Position = uFrame.proj * uFrame.view * vec4(vPosition, 1.0);
 }

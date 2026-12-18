@@ -2,7 +2,9 @@
 
 #include "VulkanCheck.hpp"
 #include "engine/core/Log.hpp"
+#include "engine/render/Atmosphere.hpp"
 #include "engine/render/DiagnosticsOverlay.hpp"
+#include "engine/render/Hud.hpp"
 #include "engine/render/ShaderInterface.hpp"
 
 #include <algorithm>
@@ -14,6 +16,9 @@ namespace {
 // The overlay needs roughly 90k vertices.
 constexpr std::size_t kOverlayVertexCapacity = 128 * 1024;
 constexpr float kWorldStatsInterval = 0.25f;
+// Distance fog, in blocks. Underwater the shaders use their own, shorter range.
+constexpr float kFogStart = 58.0f;
+constexpr float kFogEnd = 190.0f;
 constexpr VkClearColorValue kClearColor{ { 0.05f, 0.06f, 0.08f, 1.0f } };
 }  // namespace
 
@@ -22,8 +27,9 @@ Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world)
 {
     createFrameResources();
     layouts = createPipelineLayouts(context.device(), frameSetLayout.get(), atlas.setLayout());
-    pipelines = createPipelines(context.device(), layouts, context.colorFormat());
+    pipelines = createPipelines(context.device(), layouts, context.colorFormat(), context.sampleCount());
     pipelineColorFormat = context.colorFormat();
+    pipelineSamples = context.sampleCount();
     chunks.uploadAll();
     logInfo("Renderer ready on {}", context.deviceName());
 }
@@ -86,10 +92,11 @@ void Renderer::createFrameResources()
 void Renderer::drawFrame(const Render::RenderScene& scene)
 {
     // Pipelines only depend on the swapchain format, which rarely changes.
-    if (context.colorFormat() != pipelineColorFormat) {
+    if (context.colorFormat() != pipelineColorFormat || context.sampleCount() != pipelineSamples) {
         context.waitIdle();
-        pipelines = createPipelines(context.device(), layouts, context.colorFormat());
+        pipelines = createPipelines(context.device(), layouts, context.colorFormat(), context.sampleCount());
         pipelineColorFormat = context.colorFormat();
+        pipelineSamples = context.sampleCount();
     }
 
     const std::optional<Frame> frame = context.beginFrame();
@@ -128,36 +135,45 @@ void Renderer::writeUniforms(const FrameResources& resources,
     uniforms.shadowDepthRange = cascades.depthRange;
     uniforms.debugView = static_cast<std::uint32_t>(scene.debugView);
     uniforms.manualSrgb = context.colorFormatIsSrgb() ? 0u : 1u;
+    const Render::Atmosphere& sky = scene.atmosphere;
+    uniforms.skyZenith = glm::vec4(sky.zenith, sky.starVisibility);
+    uniforms.skyHorizon = glm::vec4(sky.horizon, sky.twilight);
+    uniforms.fogColor = glm::vec4(sky.fog, sky.underwater);
+    uniforms.fogRange = glm::vec4(kFogStart, kFogEnd, sky.dayAmount, scene.timeSeconds);
+    uniforms.ambientSky = glm::vec4(sky.ambientSky, 0.0f);
+    uniforms.ambientGround = glm::vec4(sky.ambientGround, 0.0f);
+    uniforms.worldOrigin =
+        glm::vec4(float(scene.originChunk.x * Voxel::ChunkSize), 0.0f, float(scene.originChunk.z * Voxel::ChunkSize), 0.0f);
     resources.uniforms.write(&uniforms, sizeof(uniforms));
 }
 
 std::uint32_t Renderer::writeOverlay(const FrameResources& resources, const Render::RenderScene& scene)
 {
-    if (!scene.overlay)
-        return 0;
-
-    if (worldStatsTime < 0.0f || scene.timeSeconds - worldStatsTime >= kWorldStatsInterval) {
-        worldStats = world.debugStats();
-        worldStatsTime = scene.timeSeconds;
+    Render::OverlayCanvas canvas;
+    if (scene.overlay) {
+        if (worldStatsTime < 0.0f || scene.timeSeconds - worldStatsTime >= kWorldStatsInterval) {
+            worldStats = world.debugStats();
+            worldStatsTime = scene.timeSeconds;
+        }
+        Render::drawDiagnosticsOverlay(canvas, {
+                                                   .request = *scene.overlay,
+                                                   .geometry = chunks.stats(),
+                                                   .world = worldStats,
+                                                   .width = context.extent().width,
+                                                   .height = context.extent().height,
+                                                   .fovRadians = scene.camera.fovRadians,
+                                                   .debugView = scene.debugView,
+                                                   .gpuName = context.deviceName(),
+                                                   .residentMip = atlas.residentMip(),
+                                               });
     }
-
-    const Render::OverlayCanvas canvas = Render::buildDiagnosticsOverlay({
-        .request = *scene.overlay,
-        .geometry = chunks.stats(),
-        .world = worldStats,
-        .width = context.extent().width,
-        .height = context.extent().height,
-        .fovRadians = scene.camera.fovRadians,
-        .debugView = scene.debugView,
-        .gpuName = context.deviceName(),
-        .residentMip = atlas.residentMip(),
-    });
+    Render::drawHud(canvas, scene.hud, context.extent().width, context.extent().height);
 
     std::size_t count = canvas.vertices().size();
     if (count > kOverlayVertexCapacity) {
         count = kOverlayVertexCapacity - kOverlayVertexCapacity % 3;  // Whole triangles.
         if (!overlayOverflowLogged)
-            logInfo("Diagnostics overlay is larger than its vertex buffer and was clipped");
+            logInfo("The overlay is larger than its vertex buffer and was clipped");
         overlayOverflowLogged = true;
     }
     resources.overlayVertices.write(canvas.vertices().data(), count * sizeof(Render::OverlayVertex));
@@ -188,6 +204,7 @@ void Renderer::recordMainPass(const Frame& frame, const Render::RenderScene& sce
     const VkCommandBuffer cmd = frame.cmd;
     const VkExtent2D extent = context.extent();
     const Image& depth = context.depthBuffer();
+    const bool multisampled = context.sampleCount() != VK_SAMPLE_COUNT_1_BIT;
 
     // Both attachments are cleared, so their old contents are discarded. The
     // colour stage chains with the acquire semaphore; the depth stages wait for
@@ -216,15 +233,28 @@ void Renderer::recordMainPass(const Frame& frame, const Render::RenderScene& sce
                                               .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                                               .image = depth.handle(),
                                               .subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 } };
-    const std::array<VkImageMemoryBarrier2, 2> toAttachments{ color, depthBarrier };
-    context.barrier(cmd, toAttachments);
+    // The multisampled target is shared by the frames in flight, like the depth buffer.
+    VkImageMemoryBarrier2 multisampledBarrier = color;
+    multisampledBarrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    multisampledBarrier.image = context.multisampledColor().handle();
+    std::array<VkImageMemoryBarrier2, 3> toAttachments{ color, depthBarrier, multisampledBarrier };
+    context.barrier(cmd, std::span(toAttachments).first(multisampled ? 3 : 2));
 
-    const VkRenderingAttachmentInfo colorAttachment{ .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                                                     .imageView = frame.colorView,
-                                                     .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                                     .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-                                                     .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-                                                     .clearValue = { .color = kClearColor } };
+    // With multisampling the scene is drawn into the shared target and averaged
+    // into the swapchain image at the end of the pass; the samples are then not needed.
+    VkRenderingAttachmentInfo colorAttachment{ .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                               .imageView = frame.colorView,
+                                               .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                               .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                               .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+                                               .clearValue = { .color = kClearColor } };
+    if (multisampled) {
+        colorAttachment.imageView = context.multisampledColor().view();
+        colorAttachment.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+        colorAttachment.resolveImageView = frame.colorView;
+        colorAttachment.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    }
     const VkRenderingAttachmentInfo depthAttachment{ .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
                                                      .imageView = depth.view(),
                                                      .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
@@ -252,8 +282,16 @@ void Renderer::recordMainPass(const Frame& frame, const Render::RenderScene& sce
                                .aspect = camera.aspect,
                                .up = camera.up,
                                .time = scene.timeSeconds,
-                               .sunDirection = scene.sun.direction,
-                               .manualSrgb = context.colorFormatIsSrgb() ? 0.0f : 1.0f };
+                               .sunDirection = scene.atmosphere.sunDirection,
+                               .manualSrgb = context.colorFormatIsSrgb() ? 0.0f : 1.0f,
+                               .moonDirection = scene.atmosphere.moonDirection,
+                               .starVisibility = scene.atmosphere.starVisibility,
+                               .zenith = scene.atmosphere.zenith,
+                               .twilight = scene.atmosphere.twilight,
+                               .horizon = scene.atmosphere.horizon,
+                               .dayAmount = scene.atmosphere.dayAmount,
+                               .underwaterColor = Render::underwaterFogColor(scene.atmosphere.dayAmount),
+                               .underwater = scene.atmosphere.underwater };
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.sky.get());
     vkCmdPushConstants(cmd, layouts.sky.get(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(sky), &sky);
     vkCmdDraw(cmd, 3, 1, 0, 0);
@@ -266,8 +304,27 @@ void Renderer::recordMainPass(const Frame& frame, const Render::RenderScene& sce
     chunks.drawVisible(cmd, layouts.voxel.get());
     context.endLabel(cmd);
 
+    // Water last: it blends with everything that is already drawn.
+    context.beginLabel(cmd, "water");
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.water.get());
+    chunks.drawVisibleWater(cmd, layouts.voxel.get());
+    context.endLabel(cmd);
+
+    if (scene.targetBlock) {
+        context.beginLabel(cmd, "block outline");
+        const Voxel::Int3 block = *scene.targetBlock;
+        const Voxel::Int3 origin = scene.originChunk;
+        const Render::OutlinePush outline{ .viewProj = camera.proj * camera.view,
+                                           .block = { float(block.x - origin.x * Voxel::ChunkSize), float(block.y),
+                                                      float(block.z - origin.z * Voxel::ChunkSize), 0.0f } };
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.outline.get());
+        vkCmdPushConstants(cmd, layouts.outline.get(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(outline), &outline);
+        vkCmdDraw(cmd, Render::kOutlineVertexCount, 1, 0, 0);
+        context.endLabel(cmd);
+    }
+
     if (overlayVertexCount > 0) {
-        context.beginLabel(cmd, "diagnostics overlay");
+        context.beginLabel(cmd, "overlay");
         const Render::OverlayPush push{ .viewportSize = { float(extent.width), float(extent.height) } };
         const VkBuffer vertices = frames[frame.slot].overlayVertices.handle();
         const VkDeviceSize offset = 0;

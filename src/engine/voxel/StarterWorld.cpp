@@ -28,7 +28,7 @@ int groundHeight(const VoxelWorld& world, int x, int z, int startY = WorldMaxY)
 {
     for (int y = startY; y >= WorldMinY; --y) {
         const BlockId id = world.getBlock(x, y, z);
-        if (id != Air && !isTreeBlock(id))
+        if (id != Air && id != Blocks::Water && !isTreeBlock(id))
             return y;
     }
     return WorldMinY - 1;

@@ -1,12 +1,14 @@
 #pragma once
 
 #include "StarterWorld.hpp"
+#include "WorldSave.hpp"
 
 #include <condition_variable>
 #include <deque>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Engine::Voxel {
@@ -51,10 +53,13 @@ class ChunkManager {
     ChunkManager& operator=(const ChunkManager&) = delete;
 
     // Replaces the whole world. Meshes built for the previous one are rejected.
-    StarterWorldStats initializeStarterWorld(std::uint32_t seed = kDefaultWorldSeed);
+    // Saved edits are applied on top of each column as it is generated.
+    StarterWorldStats initializeStarterWorld(std::uint32_t seed = kDefaultWorldSeed, WorldEdits savedEdits = {});
 
     ChunkStreamingStats updateStreaming(Int3 centerChunk, int renderRadius, std::size_t maxGeneratedColumns = 2);
 
+    // Chunks changed by setBlock go to the front of the queue and are not held
+    // back by maxJobs, so an edit shows up even while terrain is still loading.
     std::size_t scheduleDirtyMeshes(std::size_t maxJobs = 8);
     void waitForMeshingIdle();
     std::vector<ChunkMeshBuildResult> takeCompletedMeshResults();
@@ -63,11 +68,19 @@ class ChunkManager {
     // Marks the chunk clean. Returns false, and leaves it dirty, for a stale result.
     bool markMeshUploaded(const ChunkMeshBuildResult& result);
 
+    // Changes a block and remembers it as an edit to be saved.
     bool setBlock(int x, int y, int z, BlockId id);
     BlockId getBlock(int x, int y, int z) const;
     bool isSolidBlock(int x, int y, int z) const;
+    // Packed sky and block light (see packLight), or kUnknownLight where nothing is loaded.
+    std::uint8_t getLight(int x, int y, int z) const;
     // True if the chunk is within the render radius of the last streaming update.
     bool isChunkRenderable(Int3 coord) const;
+
+    // Everything changed with setBlock, including what was loaded.
+    WorldEdits edits() const;
+    // Increases with every successful setBlock.
+    std::uint64_t editCount() const;
 
     ChunkManagerDebugStats debugStats() const;
     std::size_t workerCount() const noexcept { return workers.size(); }
@@ -84,13 +97,18 @@ class ChunkManager {
     };
 
     void workerLoop();
-    void restoreColumn(int x, int z, ChunkStreamingStats& stats);
+    // Returns true if the column got sections back from the cache.
+    bool restoreColumn(int x, int z, ChunkStreamingStats& stats);
     bool hasTerrain(int x, int z) const;
+    void applyEdits(int x, int z);
 
     mutable std::mutex worldMutex;
     VoxelWorld world;
     std::unordered_map<Int3, VoxelChunk, Int3Hash> cachedChunks;
     OverworldConfig worldConfig{};
+    WorldEdits changes;
+    std::uint64_t changeCount = 0;
+    std::unordered_set<Int3, Int3Hash> editedChunks;  // Not yet re-meshed after an edit.
     Int3 streamCenter{};
     int renderRadius = 2;
     bool initialized = false;

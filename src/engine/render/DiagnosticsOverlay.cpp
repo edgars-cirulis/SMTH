@@ -26,7 +26,7 @@ constexpr Color kBad{ 1.0f, 0.39f, 0.36f, 1.0f };
 constexpr float kPanelX = 12.0f;
 constexpr float kPanelY = 12.0f;
 constexpr float kPanelWidth = 560.0f;
-constexpr float kPanelHeight = 474.0f;
+constexpr float kPanelHeight = 522.0f;
 constexpr float kPadding = 12.0f;
 constexpr float kTextScale = 1.42f;
 constexpr float kRowHeight = 16.0f;
@@ -80,14 +80,13 @@ double thousands(std::size_t count)
 
 }  // namespace
 
-OverlayCanvas buildDiagnosticsOverlay(const DiagnosticsData& data)
+void drawDiagnosticsOverlay(OverlayCanvas& canvas, const DiagnosticsData& data)
 {
     const FrameStats& frames = data.request.frames;
     const PlayerDiagnostics& player = data.request.player;
     const GeometryStats& geometry = data.geometry;
     const Voxel::ChunkManagerDebugStats& world = data.world;
 
-    OverlayCanvas canvas;
     canvas.rect(kPanelX, kPanelY, kPanelWidth, kPanelHeight, kPanel);
     canvas.rect(kPanelX, kPanelY, kPanelWidth, 28.0f, kHeader);
     canvas.text(kPanelX + kPadding, kPanelY + 8.0f, "CSOS VOXEL ENGINE | LIVE DIAGNOSTICS", kTextScale, kSection);
@@ -133,11 +132,15 @@ OverlayCanvas buildDiagnosticsOverlay(const DiagnosticsData& data)
     line(kSection, "INPUT");
     line(player.inputFocused ? kGood : kWarning, std::format("FOCUS {}   MOUSE {}   GROUND {}", player.inputFocused ? "YES" : "NO",
                                                              player.mouseCaptured ? "LOCKED" : "FREE", player.grounded ? "YES" : "NO"));
-    line(kBody, std::format("KEYS W{:d} A{:d} S{:d} D{:d} SPACE{:d} SHIFT{:d}", player.keyForward, player.keyLeft, player.keyBack,
-                            player.keyRight, player.keyJump, player.keySprint));
-    line(kMuted, std::format("MOVE {:.2f} M/S   VY {:.2f}", player.horizontalSpeed, player.verticalSpeed));
-    line(kMuted, "WASD MOVE  SPACE JUMP  SHIFT SPRINT  ESC RELEASE MOUSE");
-    return canvas;
+    line(kBody, std::format("KEYS W{:d} A{:d} S{:d} D{:d} SPACE{:d} SHIFT{:d} CTRL{:d}", player.keyForward, player.keyLeft, player.keyBack,
+                            player.keyRight, player.keyJump, player.keySneak, player.keySprint));
+    line(kMuted, std::format("MOVE {:.2f} M/S   VY {:.2f}   {}", player.horizontalSpeed, player.verticalSpeed,
+                             player.flying ? "FLYING" : (player.sneaking ? "SNEAKING" : (player.sprinting ? "SPRINTING" : "WALKING"))));
+    line(kMuted, "WASD MOVE  SPACE JUMP, TWICE: FLY  SHIFT SNEAK  CTRL SPRINT");
+    line(kMuted, "ESC RELEASE MOUSE");
+    line(kMuted, "LEFT CLICK BREAK  RIGHT CLICK PLACE  1-9 OR WHEEL BLOCK");
+    const int minutesOfDay = static_cast<int>(player.timeOfDayHours * 60.0f) % (24 * 60);
+    line(kMuted, std::format("TIME {:02d}:{:02d}   [ ] CHANGE TIME  P PAUSE", minutesOfDay / 60, minutesOfDay % 60));
 }
 
 }  // namespace Engine::Render

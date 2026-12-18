@@ -16,6 +16,13 @@ layout(std140, set = 0, binding = 0) uniform FrameUniforms {
     float shadowDepthRange;
     uint debugView;
     uint manualSrgb;
+    vec4 skyZenith;      // rgb, w star visibility
+    vec4 skyHorizon;     // rgb, w twilight
+    vec4 fogColor;       // rgb, w 1 while the camera is underwater
+    vec4 fogRange;       // x start, y end, z day amount, w time in seconds
+    vec4 ambientSky;     // rgb irradiance from above
+    vec4 ambientGround;  // rgb irradiance from below
+    vec4 worldOrigin;    // xyz block the render origin sits at
 } uFrame;
 
 layout(set = 0, binding = 1) uniform sampler2DArray tShadowMaps;  // One layer per cascade.
@@ -31,13 +38,18 @@ const uint ATLAS_COLUMNS = 5u;
 const float ATLAS_CELL_SIZE = 64.0;
 const float ATLAS_GUTTER = 16.0;
 const float ATLAS_TILE_SIZE = 32.0;
-const vec2 ATLAS_SIZE = vec2(320.0, 256.0);
+const vec2 ATLAS_SIZE = vec2(320.0, 320.0);
 
 // repeatingUv counts blocks, so a greedy quad repeats its tile across itself.
 vec2 voxelAtlasUv(vec2 repeatingUv, uint tileIndex) {
     vec2 cell = vec2(float(tileIndex % ATLAS_COLUMNS), float(tileIndex / ATLAS_COLUMNS));
     vec2 texel = cell * ATLAS_CELL_SIZE + ATLAS_GUTTER + 0.5 + fract(repeatingUv) * (ATLAS_TILE_SIZE - 1.0);
     return texel / ATLAS_SIZE;
+}
+
+// Glowstone gives off its own light and is drawn without shading.
+bool isEmissiveTile(uint tileIndex) {
+    return tileIndex == 20u;
 }
 
 // Leaves, autumn leaves and pine leaves have alpha holes.

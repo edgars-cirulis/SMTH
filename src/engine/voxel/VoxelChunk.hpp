@@ -6,9 +6,32 @@
 
 namespace Engine::Voxel {
 
+inline constexpr int MaxLight = 15;
+// Light is stored per block in one byte: block light in the high nibble, sky light
+// in the low one. A section that was never lit counts as open sky.
+inline constexpr std::uint8_t kFullSkyLight = MaxLight;
+
+constexpr std::uint8_t packLight(int sky, int block) noexcept
+{
+    return static_cast<std::uint8_t>((block << 4) | sky);
+}
+constexpr int skyLightOf(std::uint8_t light) noexcept
+{
+    return light & 0x0F;
+}
+constexpr int blockLightOf(std::uint8_t light) noexcept
+{
+    return light >> 4;
+}
+
 // A 16^3 block section. Coordinates passed to get/set are chunk-local.
 class VoxelChunk {
    public:
+    VoxelChunk() { lightValues.fill(kFullSkyLight); }
+
+    // Position of a chunk-local block in data() and lightData().
+    static constexpr std::size_t indexOf(int x, int y, int z) noexcept { return index(x, y, z); }
+
     BlockId get(int x, int y, int z) const noexcept { return inside(x, y, z) ? blocks[index(x, y, z)] : Air; }
 
     // Returns true if the block changed.
@@ -34,6 +57,11 @@ class VoxelChunk {
     }
     std::uint64_t meshRevision() const noexcept { return revision; }
 
+    // Packed sky and block light. Written by the lighting pass, not by set().
+    std::uint8_t light(int x, int y, int z) const noexcept { return inside(x, y, z) ? lightValues[index(x, y, z)] : kFullSkyLight; }
+    const std::array<std::uint8_t, ChunkBlockCount>& lightData() const noexcept { return lightValues; }
+    std::array<std::uint8_t, ChunkBlockCount>& lightStorage() noexcept { return lightValues; }
+
     const std::array<BlockId, ChunkBlockCount>& data() const noexcept { return blocks; }
     std::size_t nonAirCount() const noexcept { return static_cast<std::size_t>(nonAir); }
 
@@ -48,6 +76,7 @@ class VoxelChunk {
     }
 
     std::array<BlockId, ChunkBlockCount> blocks{};
+    std::array<std::uint8_t, ChunkBlockCount> lightValues{};
     std::uint64_t revision = 1;
     int nonAir = 0;
     bool dirty = true;

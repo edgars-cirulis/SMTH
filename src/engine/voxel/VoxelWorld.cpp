@@ -111,11 +111,35 @@ VoxelChunkSnapshot VoxelWorld::snapshotChunk(Int3 coord) const
     if (!snapshot.hasCenterChunk)
         return snapshot;
 
-    for (int y = -1; y <= ChunkSize; ++y)
-        for (int z = -1; z <= ChunkSize; ++z)
-            for (int x = -1; x <= ChunkSize; ++x)
-                snapshot.blocks[VoxelChunkSnapshot::index(x, y, z)] =
-                    getBlock(coord.x * ChunkSize + x, coord.y * ChunkSize + y, coord.z * ChunkSize + z);
+    // One lookup per neighbouring section instead of one per block.
+    std::array<const VoxelChunk*, 27> sections{};
+    for (int dz = -1; dz <= 1; ++dz)
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                sections[static_cast<std::size_t>((dx + 1) + 3 * ((dy + 1) + 3 * (dz + 1)))] =
+                    findChunk({ coord.x + dx, coord.y + dy, coord.z + dz });
+
+    const auto sectionOffset = [](int local) { return local < 0 ? -1 : (local >= ChunkSize ? 1 : 0); };
+    for (int y = -1; y <= ChunkSize; ++y) {
+        for (int z = -1; z <= ChunkSize; ++z) {
+            for (int x = -1; x <= ChunkSize; ++x) {
+                const int dx = sectionOffset(x);
+                const int dy = sectionOffset(y);
+                const int dz = sectionOffset(z);
+                const VoxelChunk* section = sections[static_cast<std::size_t>((dx + 1) + 3 * ((dy + 1) + 3 * (dz + 1)))];
+                const std::size_t at = VoxelChunkSnapshot::index(x, y, z);
+                const bool inBounds = coord.y * ChunkSize + y >= WorldMinY && coord.y * ChunkSize + y <= WorldMaxY;
+                if (!section || !inBounds) {
+                    snapshot.blocks[at] = Air;
+                    snapshot.light[at] = kUnknownLight;
+                    continue;
+                }
+                const std::size_t local = VoxelChunk::indexOf(x - dx * ChunkSize, y - dy * ChunkSize, z - dz * ChunkSize);
+                snapshot.blocks[at] = section->data()[local];
+                snapshot.light[at] = section->lightData()[local];
+            }
+        }
+    }
     return snapshot;
 }
 
@@ -165,6 +189,21 @@ bool VoxelWorld::setBlock(int x, int y, int z, BlockId id)
         }
     }
     return true;
+}
+
+std::uint8_t VoxelWorld::getLight(int x, int y, int z) const noexcept
+{
+    if (!insideWorld(x, y, z))
+        return kUnknownLight;
+    const VoxelChunk* chunk = findChunk(chunkOf(x, y, z));
+    return chunk ? chunk->light(floorMod(x, ChunkSize), floorMod(y, ChunkSize), floorMod(z, ChunkSize)) : kUnknownLight;
+}
+
+void VoxelWorld::markLightChanged(Int3 coord) noexcept
+{
+    if (VoxelChunk* chunk = findChunk(coord))
+        chunk->markMeshDirty();
+    markNeighboursDirty(coord);
 }
 
 std::size_t VoxelWorld::blockCount() const noexcept

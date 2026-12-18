@@ -69,16 +69,22 @@ ChunkRenderer::ChunkMesh ChunkRenderer::upload(const Voxel::VoxelMeshData& data)
 {
     const std::span<const std::byte> vertices = std::as_bytes(std::span(data.vertices));
     const std::span<const std::byte> indices = std::as_bytes(std::span(data.indices));
+    const std::span<const std::byte> waterIndices = std::as_bytes(std::span(data.waterIndices));
 
     ChunkMesh mesh;
     mesh.indexOffset = vertices.size();
     mesh.vertexCount = static_cast<std::uint32_t>(data.vertices.size());
     mesh.indexCount = static_cast<std::uint32_t>(data.indices.size());
-    mesh.buffer = Buffer(context.deviceRef(), vertices.size() + indices.size(),
+    mesh.waterIndexOffset = mesh.indexOffset + indices.size();
+    mesh.waterIndexCount = static_cast<std::uint32_t>(data.waterIndices.size());
+    mesh.buffer = Buffer(context.deviceRef(), vertices.size() + indices.size() + waterIndices.size(),
                          VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     uploader.toBuffer(mesh.buffer.handle(), 0, vertices);
-    uploader.toBuffer(mesh.buffer.handle(), mesh.indexOffset, indices);
+    if (!indices.empty())
+        uploader.toBuffer(mesh.buffer.handle(), mesh.indexOffset, indices);
+    if (!waterIndices.empty())
+        uploader.toBuffer(mesh.buffer.handle(), mesh.waterIndexOffset, waterIndices);
 
     mesh.boundsMin = glm::vec3(std::numeric_limits<float>::max());
     mesh.boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
@@ -113,7 +119,7 @@ void ChunkRenderer::prepareFrame(Int3 originChunk, const Render::Frustum& camera
         draws.push_back({ &mesh, glm::vec4(offset, 0.0f), visible });
         residentBounds.push_back(box);
 
-        const std::size_t triangles = mesh.indexCount / 3;
+        const std::size_t triangles = (mesh.indexCount + mesh.waterIndexCount) / 3;
         ++geometry.residentChunks;
         geometry.residentTriangles += triangles;
         geometry.residentVertices += mesh.vertexCount;
@@ -126,29 +132,41 @@ void ChunkRenderer::prepareFrame(Int3 originChunk, const Render::Frustum& camera
     }
 }
 
-void ChunkRenderer::draw(VkCommandBuffer cmd, VkPipelineLayout layout, const Draw& item) const
+void ChunkRenderer::draw(VkCommandBuffer cmd, VkPipelineLayout layout, const Draw& item, bool water) const
 {
-    const VkBuffer buffer = item.mesh->buffer.handle();
+    const ChunkMesh& mesh = *item.mesh;
+    const std::uint32_t count = water ? mesh.waterIndexCount : mesh.indexCount;
+    if (count == 0)
+        return;
+    const VkBuffer buffer = mesh.buffer.handle();
     const VkDeviceSize vertexOffset = 0;
     vkCmdBindVertexBuffers(cmd, 0, 1, &buffer, &vertexOffset);
-    vkCmdBindIndexBuffer(cmd, buffer, item.mesh->indexOffset, VK_INDEX_TYPE_UINT32);
+    vkCmdBindIndexBuffer(cmd, buffer, water ? mesh.waterIndexOffset : mesh.indexOffset, VK_INDEX_TYPE_UINT32);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, offsetof(Render::VoxelPush, chunkOffset), sizeof(item.offset),
                        &item.offset);
-    vkCmdDrawIndexed(cmd, item.mesh->indexCount, 1, 0, 0, 0);
+    vkCmdDrawIndexed(cmd, count, 1, 0, 0, 0);
 }
 
 void ChunkRenderer::drawVisible(VkCommandBuffer cmd, VkPipelineLayout layout) const
 {
     for (const Draw& item : draws) {
         if (item.visible)
-            draw(cmd, layout, item);
+            draw(cmd, layout, item, false);
+    }
+}
+
+void ChunkRenderer::drawVisibleWater(VkCommandBuffer cmd, VkPipelineLayout layout) const
+{
+    for (const Draw& item : draws) {
+        if (item.visible)
+            draw(cmd, layout, item, true);
     }
 }
 
 void ChunkRenderer::drawAll(VkCommandBuffer cmd, VkPipelineLayout layout) const
 {
     for (const Draw& item : draws)
-        draw(cmd, layout, item);
+        draw(cmd, layout, item, false);
 }
 
 float ChunkRenderer::nearestDistance(const glm::vec3& position) const

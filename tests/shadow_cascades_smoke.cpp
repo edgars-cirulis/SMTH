@@ -62,6 +62,25 @@ int main()
         previous = cascades.splits[i];
     }
 
+    // Where cascade N fades into N + 1 (the last kCascadeBlendFraction of its
+    // range, as in shadow_sampling.glsl), cascade N + 1 must already be on the map,
+    // or the fade is skipped and a hard seam shows.
+    const float tanHalf = std::tan(camera.fovRadians * 0.5f);
+    for (int i = 1; i < int(kShadowCascadeCount); ++i) {
+        const float start = i == 1 ? camera.nearPlane : cascades.splits[i - 2];
+        const float end = cascades.splits[i - 1];
+        for (const float depth : { cascadeBlendStart(start, end), end }) {
+            for (const float sx : { -1.0f, 1.0f }) {
+                for (const float sy : { -1.0f, 1.0f }) {
+                    const glm::vec3 corner = camera.position + camera.forward * depth +
+                                             camera.right * (sx * tanHalf * camera.aspect * depth) + camera.up * (sy * tanHalf * depth);
+                    const glm::vec4 clip = cascades.viewProj[i] * glm::vec4(corner, 1.0f);
+                    assert(std::abs(clip.x) <= 1.0f && std::abs(clip.y) <= 1.0f);
+                }
+            }
+        }
+    }
+
     // A caster high above the view, towards the sun, widens the depth range.
     const glm::vec3 high = camera.position + towardsSun * 500.0f;
     const std::array<Aabb, 1> casters{ Aabb{ high - 1.0f, high + 1.0f } };

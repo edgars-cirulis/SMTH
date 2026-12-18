@@ -3,6 +3,7 @@
 #include "engine/voxel/VoxelTypes.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -13,25 +14,62 @@ namespace Game {
 
 namespace {
 
-constexpr double kRadius = 0.30;
-constexpr double kEyeHeight = 1.62;
-constexpr double kHeadRoom = 0.18;  // Above the eyes.
-constexpr double kCollisionEpsilon = 0.0001;
-constexpr float kWalkSpeed = 4.3f;
-constexpr float kSprintSpeed = 7.0f;
-constexpr float kGroundAcceleration = 32.0f;
-constexpr float kAirAcceleration = 9.0f;
-constexpr float kGravity = 26.0f;
-constexpr float kTerminalVelocity = 55.0f;
-constexpr float kJumpVelocity = 8.2f;
+// The body.
+constexpr double kHalfWidth = 0.30;
+constexpr double kStandingHeight = 1.8;
+constexpr double kSneakingHeight = 1.5;
+constexpr double kStandingEyes = 1.62;
+constexpr double kSneakingEyes = 1.27;
+// Boxes that only touch do not collide.
+constexpr double kEpsilon = 1.0e-7;
+constexpr double kStepHeight = 0.6;  // How far down a sneaking player looks for ground.
+
+// Minecraft's numbers, in blocks per tick.
+constexpr double kGravity = 0.08;
+constexpr double kVerticalDrag = 0.98;
+constexpr double kJumpPower = 0.42;
+constexpr double kSprintJumpBoost = 0.2;
+constexpr int kJumpDelayTicks = 10;
+constexpr double kBlockFriction = 0.6;  // Of every block the player can stand on.
+constexpr double kAirFriction = 0.91;
+constexpr double kWalkSpeed = 0.1;
+constexpr double kSprintFactor = 1.3;
+constexpr double kAirAcceleration = 0.02;
+constexpr double kSprintAirAcceleration = 0.026;
+constexpr double kInputScale = 0.98;
+constexpr double kSneakInputScale = 0.3;
+constexpr double kStopBelow = 0.003;  // Slower than this is standing still.
+// Water.
+constexpr double kWaterAcceleration = 0.02;
+constexpr double kWaterDrag = 0.8;
+constexpr double kWaterSprintDrag = 0.9;
+constexpr double kWaterVerticalDrag = 0.8;
+constexpr double kWaterGravity = kGravity / 16.0;
+constexpr double kSwimUp = 0.04;
+constexpr double kClimbOutSpeed = 0.3;
+constexpr double kClimbOutHeight = 0.6;
+// Flying.
+constexpr double kFlySpeed = 0.05;
+constexpr double kFlyVerticalPush = 3.0 * kFlySpeed;
+constexpr double kFlyVerticalDrag = 0.6;
+constexpr int kFlyDoubleTapTicks = 7;
+
 constexpr float kMouseSensitivity = 0.0025f;
 constexpr float kMaxPitch = 1.55f;
-constexpr float kMaxStepSeconds = 1.0f / 30.0f;
 constexpr glm::vec3 kUp{ 0.0f, 1.0f, 0.0f };
 
 int blockAt(double coordinate)
 {
     return static_cast<int>(std::floor(coordinate));
+}
+
+// One step of the shortening a sneaking player's move goes through at an edge.
+double shorten(double distance)
+{
+    constexpr double step = 0.05;
+    if (distance < step && distance >= -step)
+        return 0.0;
+    return distance > 0.0 ? distance - step : distance + step;
 }
 
 }  // namespace
@@ -64,32 +102,66 @@ Pose interpolate(const Pose& from, const Pose& to, float t)
     return { glm::mix(from.position, to.position, static_cast<double>(t)), angle(from.yaw, to.yaw), angle(from.pitch, to.pitch) };
 }
 
-glm::mat4 projectionMatrix(float aspect)
+glm::mat4 projectionMatrix(float aspect, float verticalFovDegrees)
 {
-    glm::mat4 projection = glm::perspectiveRH_ZO(glm::radians(kVerticalFovDegrees), aspect, kNearPlane, kFarPlane);
+    glm::mat4 projection = glm::perspectiveRH_ZO(glm::radians(verticalFovDegrees), aspect, kNearPlane, kFarPlane);
     projection[1][1] *= -1.0f;
     return projection;
 }
 
 void Player::spawn(const glm::dvec3& eyePosition, float yaw, float pitch)
 {
+    eyeHeight = kStandingEyes;
+    feet = eyePosition - glm::dvec3(0.0, eyeHeight, 0.0);
+    previousEye = eyePosition;
     current = { eyePosition, yaw, std::clamp(pitch, -kMaxPitch, kMaxPitch) };
-    horizontalVelocity = glm::vec3(0.0f);
-    verticalVelocity = 0.0f;
+    velocity = moved = glm::dvec3(0.0);
     onGround = true;
+    swimming = isFlying = isSneaking = isSprinting = horizontalCollision = false;
+    jumpDelay = flyTapTimer = 0;
     jumpPress = {};
 }
 
-bool Player::collides(const SolidQuery& isSolid) const
+double Player::bodyHeight() const noexcept
 {
-    const glm::dvec3& eyes = current.position;
-    const int minX = blockAt(eyes.x - kRadius + kCollisionEpsilon);
-    const int maxX = blockAt(eyes.x + kRadius - kCollisionEpsilon);
-    const int minY = blockAt(eyes.y - kEyeHeight + kCollisionEpsilon);
-    const int maxY = blockAt(eyes.y + kHeadRoom - kCollisionEpsilon);
-    const int minZ = blockAt(eyes.z - kRadius + kCollisionEpsilon);
-    const int maxZ = blockAt(eyes.z + kRadius - kCollisionEpsilon);
+    return isSneaking ? kSneakingHeight : kStandingHeight;
+}
 
+void Player::unstick(const SolidQuery& isSolid)
+{
+    while (collides(feet, bodyHeight(), isSolid) && feet.y + 1.0 <= static_cast<double>(Engine::Voxel::WorldMaxY))
+        feet.y += 1.0;
+    current.position = previousEye = feet + glm::dvec3(0.0, eyeHeight, 0.0);
+}
+
+void Player::look(double dx, double dy)
+{
+    current.yaw += static_cast<float>(dx) * kMouseSensitivity;
+    current.pitch = std::clamp(current.pitch - static_cast<float>(dy) * kMouseSensitivity, -kMaxPitch, kMaxPitch);
+}
+
+Pose Player::poseAt(float t) const
+{
+    Pose pose = current;
+    pose.position = glm::mix(previousEye, current.position, static_cast<double>(std::clamp(t, 0.0f, 1.0f)));
+    return pose;
+}
+
+bool Player::occupies(Engine::Voxel::Int3 cell) const
+{
+    const auto overlaps = [](double low, double high, int block) { return low + kEpsilon < block + 1 && high - kEpsilon > block; };
+    return overlaps(feet.x - kHalfWidth, feet.x + kHalfWidth, cell.x) && overlaps(feet.y, feet.y + bodyHeight(), cell.y) &&
+           overlaps(feet.z - kHalfWidth, feet.z + kHalfWidth, cell.z);
+}
+
+bool Player::collides(const glm::dvec3& at, double height, const SolidQuery& isSolid) const
+{
+    const int minX = blockAt(at.x - kHalfWidth + kEpsilon);
+    const int maxX = blockAt(at.x + kHalfWidth - kEpsilon);
+    const int minY = blockAt(at.y + kEpsilon);
+    const int maxY = blockAt(at.y + height - kEpsilon);
+    const int minZ = blockAt(at.z - kHalfWidth + kEpsilon);
+    const int maxZ = blockAt(at.z + kHalfWidth - kEpsilon);
     for (int y = minY; y <= maxY; ++y)
         for (int z = minZ; z <= maxZ; ++z)
             for (int x = minX; x <= maxX; ++x)
@@ -98,78 +170,257 @@ bool Player::collides(const SolidQuery& isSolid) const
     return false;
 }
 
-bool Player::tryMove(int axis, double distance, const SolidQuery& isSolid)
+bool Player::collidesAt(const glm::dvec3& offset, const SolidQuery& isSolid) const
 {
-    current.position[axis] += distance;
-    if (!collides(isSolid))
-        return true;
-    current.position[axis] -= distance;
-    return false;
+    return collides(feet + offset, bodyHeight(), isSolid);
 }
 
-void Player::update(const MoveInput& input, float dt, const SolidQuery& isSolid)
+double Player::clearDistance(int axis, double distance, const SolidQuery& isSolid) const
 {
-    dt = std::min(dt, kMaxStepSeconds);
-    if (dt <= 0.0f)
+    if (distance == 0.0)
+        return 0.0;
+    const glm::dvec3 low = feet - glm::dvec3(kHalfWidth, 0.0, kHalfWidth);
+    const glm::dvec3 high = feet + glm::dvec3(kHalfWidth, bodyHeight(), kHalfWidth);
+    const int a = axis;
+    const int b = (axis + 1) % 3;
+    const int c = (axis + 2) % 3;
+    const int b0 = blockAt(low[b] + kEpsilon);
+    const int b1 = blockAt(high[b] - kEpsilon);
+    const int c0 = blockAt(low[c] + kEpsilon);
+    const int c1 = blockAt(high[c] - kEpsilon);
+
+    // Is any block of the layer `layer` along the axis solid across the body?
+    const auto layerSolid = [&](int layer) {
+        for (int j = b0; j <= b1; ++j) {
+            for (int k = c0; k <= c1; ++k) {
+                std::array<int, 3> cell{};
+                cell[a] = layer;
+                cell[b] = j;
+                cell[c] = k;
+                if (isSolid(cell[0], cell[1], cell[2]))
+                    return true;
+            }
+        }
+        return false;
+    };
+
+    double result = distance;
+    if (distance > 0.0) {
+        // Layers from the front face of the body to where the move would end.
+        const int first = static_cast<int>(std::ceil(high[a] - kEpsilon));
+        const int last = blockAt(high[a] + distance - kEpsilon);
+        for (int layer = first; layer <= last; ++layer) {
+            if (layerSolid(layer)) {
+                result = std::max(0.0, std::min(result, static_cast<double>(layer) - high[a]));
+                break;
+            }
+        }
+    } else {
+        const int first = blockAt(low[a] + kEpsilon) - 1;
+        const int last = blockAt(low[a] + distance - kEpsilon);
+        for (int layer = first; layer >= last; --layer) {
+            if (layerSolid(layer)) {
+                result = std::min(0.0, std::max(result, static_cast<double>(layer + 1) - low[a]));
+                break;
+            }
+        }
+    }
+    return result;
+}
+
+glm::dvec3 Player::keepOnEdge(glm::dvec3 wanted, const SolidQuery& isSolid) const
+{
+    // The body stays where there is ground within a step below it.
+    const auto falls = [&](double dx, double dz) { return !collidesAt({ dx, -kStepHeight, dz }, isSolid); };
+    while (wanted.x != 0.0 && falls(wanted.x, 0.0))
+        wanted.x = shorten(wanted.x);
+    while (wanted.z != 0.0 && falls(0.0, wanted.z))
+        wanted.z = shorten(wanted.z);
+    while (wanted.x != 0.0 && wanted.z != 0.0 && falls(wanted.x, wanted.z)) {
+        wanted.x = shorten(wanted.x);
+        wanted.z = shorten(wanted.z);
+    }
+    return wanted;
+}
+
+void Player::moveBody(glm::dvec3 wanted, const SolidQuery& isSolid, bool& blockedHorizontally, bool& blockedBelow)
+{
+    // Like the game: up and down first, then the longer horizontal move.
+    const glm::dvec3 asked = wanted;
+    const glm::dvec3 startedAt = feet;
+    const double dy = clearDistance(1, wanted.y, isSolid);
+    feet.y += dy;
+    blockedBelow = asked.y < 0.0 && dy != asked.y;
+    if (dy != asked.y)
+        velocity.y = 0.0;
+
+    blockedHorizontally = false;
+    const std::array<int, 2> order = std::abs(asked.x) >= std::abs(asked.z) ? std::array<int, 2>{ 0, 2 } : std::array<int, 2>{ 2, 0 };
+    for (const int axis : order) {
+        const double moved = clearDistance(axis, asked[axis], isSolid);
+        feet[axis] += moved;
+        if (moved != asked[axis]) {
+            blockedHorizontally = true;
+            velocity[axis] = 0.0;
+        }
+    }
+    moved = feet - startedAt;
+}
+
+// Adds speed in the direction the player looks, from the sideways and forward input.
+void Player::accelerate(float speed, float strafe, float ahead)
+{
+    const double lengthSquared = static_cast<double>(strafe) * strafe + static_cast<double>(ahead) * ahead;
+    if (lengthSquared < 1.0e-7)
         return;
+    // Diagonals are as fast as straight ahead, not faster.
+    const double scale = static_cast<double>(speed) * (lengthSquared > 1.0 ? 1.0 / std::sqrt(lengthSquared) : 1.0);
+    const double sine = std::sin(static_cast<double>(current.yaw));
+    const double cosine = std::cos(static_cast<double>(current.yaw));
+    velocity.x += (ahead * cosine - strafe * sine) * scale;
+    velocity.z += (ahead * sine + strafe * cosine) * scale;
+}
 
-    current.yaw += static_cast<float>(input.lookX) * kMouseSensitivity;
-    current.pitch = std::clamp(current.pitch - static_cast<float>(input.lookY) * kMouseSensitivity, -kMaxPitch, kMaxPitch);
+void Player::tick(const MoveInput& input, const SolidQuery& isSolid, const SolidQuery& isWater)
+{
+    previousEye = current.position;
 
-    const glm::vec3 ahead = glm::normalize(glm::vec3{ std::cos(current.yaw), 0.0f, std::sin(current.yaw) });
-    const glm::vec3 side = glm::normalize(glm::cross(ahead, kUp));
-    glm::vec3 wish{ 0.0f };
-    if (input.forward)
-        wish += ahead;
-    if (input.back)
-        wish -= ahead;
-    if (input.right)
-        wish += side;
-    if (input.left)
-        wish -= side;
-    const float wishLength2 = glm::dot(wish, wish);
-    if (wishLength2 > 1.0e-6f)
-        wish *= glm::inversesqrt(wishLength2);
-
-    const glm::vec3 targetVelocity = wish * (input.sprint ? kSprintSpeed : kWalkSpeed);
-    const float acceleration = onGround ? kGroundAcceleration : kAirAcceleration;
-    horizontalVelocity += (targetVelocity - horizontalVelocity) * std::clamp(acceleration * dt, 0.0f, 1.0f);
-
-    if (jumpPress(input.jump) && onGround)
-        verticalVelocity = kJumpVelocity;
-
-    if (!tryMove(0, static_cast<double>(horizontalVelocity.x * dt), isSolid))
-        horizontalVelocity.x = 0.0f;
-    if (!tryMove(2, static_cast<double>(horizontalVelocity.z * dt), isSolid))
-        horizontalVelocity.z = 0.0f;
-
-    onGround = false;
-    verticalVelocity = std::max(verticalVelocity - kGravity * dt, -kTerminalVelocity);
-    if (!tryMove(1, static_cast<double>(verticalVelocity * dt), isSolid)) {
-        onGround = verticalVelocity < 0.0f;
-        verticalVelocity = 0.0f;
+    // Creative flight ends on the ground.
+    if (onGround && isFlying)
+        isFlying = false;
+    if (flyTapTimer > 0)
+        --flyTapTimer;
+    if (jumpPress(input.jump)) {
+        if (flyTapTimer > 0) {
+            isFlying = !isFlying;
+            flyTapTimer = 0;
+        } else {
+            flyTapTimer = kFlyDoubleTapTicks;
+        }
     }
 
+    // Slow speeds are zero.
+    for (int axis = 0; axis < 3; ++axis)
+        if (std::abs(velocity[axis]) < kStopBelow)
+            velocity[axis] = 0.0;
+
+    // The body is in water when its feet are.
+    swimming = !isFlying && isWater && isWater(blockAt(feet.x), blockAt(feet.y + kEpsilon), blockAt(feet.z));
+
+    // Sneaking shrinks the body; standing up needs room.
+    const bool wantsSneak = input.sneak && !isFlying;
+    if (wantsSneak && !isSneaking) {
+        isSneaking = true;
+    } else if (!wantsSneak && isSneaking && !collides(feet, kStandingHeight, isSolid)) {
+        isSneaking = false;
+    }
+
+    const bool movingForward = input.forward && !input.back;
+    if (!isSprinting && input.sprint && movingForward && !isSneaking)
+        isSprinting = true;
+    if (isSprinting && (!movingForward || isSneaking || horizontalCollision))
+        isSprinting = false;
+
+    double strafe = (input.right ? 1.0 : 0.0) - (input.left ? 1.0 : 0.0);
+    double ahead = (input.forward ? 1.0 : 0.0) - (input.back ? 1.0 : 0.0);
+    if (isSneaking) {
+        strafe *= kSneakInputScale;
+        ahead *= kSneakInputScale;
+    }
+    strafe *= kInputScale;
+    ahead *= kInputScale;
+
+    // Jumping, swimming up and flying up or down.
+    if (jumpDelay > 0)
+        --jumpDelay;
+    if (isFlying) {
+        if (input.sneak)
+            velocity.y -= kFlyVerticalPush;
+        if (input.jump)
+            velocity.y += kFlyVerticalPush;
+    } else if (input.jump) {
+        if (swimming) {
+            velocity.y += kSwimUp;
+        } else if (onGround && jumpDelay == 0) {
+            velocity.y = std::max(kJumpPower, velocity.y);
+            if (isSprinting) {
+                velocity.x += std::cos(static_cast<double>(current.yaw)) * kSprintJumpBoost;
+                velocity.z += std::sin(static_cast<double>(current.yaw)) * kSprintJumpBoost;
+            }
+            jumpDelay = kJumpDelayTicks;
+        }
+    } else {
+        jumpDelay = 0;
+    }
+
+    // Accelerate, move, then apply friction and gravity, as the game does.
+    bool blockedHorizontally = false;
+    bool blockedBelow = false;
+    if (isFlying) {
+        accelerate(static_cast<float>(isSprinting ? 2.0 * kFlySpeed : kFlySpeed), static_cast<float>(strafe), static_cast<float>(ahead));
+        const double pushedY = velocity.y;
+        moveBody(velocity, isSolid, blockedHorizontally, blockedBelow);
+        velocity.x *= kAirFriction;
+        velocity.z *= kAirFriction;
+        velocity.y = pushedY * kFlyVerticalDrag;
+    } else if (swimming) {
+        accelerate(static_cast<float>(kWaterAcceleration), static_cast<float>(strafe), static_cast<float>(ahead));
+        const double startY = feet.y;
+        moveBody(velocity, isSolid, blockedHorizontally, blockedBelow);
+        const double drag = isSprinting ? kWaterSprintDrag : kWaterDrag;
+        velocity.x *= drag;
+        velocity.z *= drag;
+        velocity.y = velocity.y * kWaterVerticalDrag - kWaterGravity;
+        // Pushing against the bank with room above it lifts the player out.
+        if (blockedHorizontally &&
+            !collides({ feet.x + velocity.x, feet.y + velocity.y + kClimbOutHeight - (feet.y - startY), feet.z + velocity.z }, bodyHeight(),
+                      isSolid))
+            velocity.y = kClimbOutSpeed;
+    } else {
+        const double friction = (onGround ? kBlockFriction : 1.0) * kAirFriction;
+        // The numbers are for a block friction of 0.6; on those the factor is 1.
+        const double groundSpeed = kWalkSpeed * (isSprinting ? kSprintFactor : 1.0);
+        const double airSpeed = isSprinting ? kSprintAirAcceleration : kAirAcceleration;
+        accelerate(static_cast<float>(onGround ? groundSpeed : airSpeed), static_cast<float>(strafe), static_cast<float>(ahead));
+
+        glm::dvec3 wanted = velocity;
+        if (isSneaking && onGround && wanted.y <= 0.0)
+            wanted = keepOnEdge(wanted, isSolid);
+        moveBody(wanted, isSolid, blockedHorizontally, blockedBelow);
+        velocity.x *= friction;
+        velocity.z *= friction;
+        velocity.y = (velocity.y - kGravity) * kVerticalDrag;
+    }
+
+    onGround = blockedBelow;
+    horizontalCollision = blockedHorizontally;
     clampToWorld();
+    updateEyes();
+}
+
+void Player::updateEyes()
+{
+    const double target = isSneaking ? kSneakingEyes : kStandingEyes;
+    eyeHeight += (target - eyeHeight) * 0.5;
+    current.position = feet + glm::dvec3(0.0, eyeHeight, 0.0);
 }
 
 void Player::clampToWorld()
 {
     using namespace Engine::Voxel;
     constexpr double border = static_cast<double>(WorldBorderBlocks);
-    glm::dvec3& position = current.position;
-    position.x = std::clamp(position.x, -border + kRadius, border - kRadius);
-    position.z = std::clamp(position.z, -border + kRadius, border - kRadius);
+    feet.x = std::clamp(feet.x, -border + kHalfWidth, border - kHalfWidth);
+    feet.z = std::clamp(feet.z, -border + kHalfWidth, border - kHalfWidth);
 
-    constexpr double lowest = static_cast<double>(WorldMinY) + kEyeHeight;
-    constexpr double highest = static_cast<double>(WorldMaxY) - kHeadRoom;
-    if (position.y < lowest) {
-        position.y = lowest;
-        verticalVelocity = 0.0f;
+    const double lowest = static_cast<double>(WorldMinY);
+    const double highest = static_cast<double>(WorldMaxY) + 1.0 - bodyHeight();
+    if (feet.y < lowest) {
+        feet.y = lowest;
+        velocity.y = 0.0;
         onGround = true;
-    } else if (position.y > highest) {
-        position.y = highest;
-        verticalVelocity = std::min(verticalVelocity, 0.0f);
+    } else if (feet.y > highest) {
+        feet.y = highest;
+        velocity.y = std::min(velocity.y, 0.0);
     }
 }
 

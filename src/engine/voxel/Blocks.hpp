@@ -7,7 +7,7 @@
 
 namespace Engine::Voxel {
 
-// Tiles of the 5x4 voxel texture atlas, row by row.
+// Tiles of the 5x5 voxel texture atlas, row by row.
 enum class BlockTile : std::uint8_t {
     GrassTop,
     GrassSide,
@@ -29,12 +29,13 @@ enum class BlockTile : std::uint8_t {
     PineBark,
     Cobblestone,
     Granite,
+    Glowstone,
 };
 
 // Keep in sync with shaders/shared.glsl and tools/generate_voxel_textures.py.
 // Every tile sits in a larger cell with edge-extruded gutters for mip filtering.
 inline constexpr std::uint32_t kAtlasColumns = 5;
-inline constexpr std::uint32_t kAtlasRows = 4;
+inline constexpr std::uint32_t kAtlasRows = 5;
 inline constexpr std::uint32_t kAtlasTileSize = 32;
 inline constexpr std::uint32_t kAtlasGutter = 16;
 inline constexpr std::uint32_t kAtlasCellSize = kAtlasTileSize + 2 * kAtlasGutter;
@@ -66,6 +67,7 @@ inline constexpr BlockId BirchWood = 14;
 inline constexpr BlockId PineWood = 15;
 inline constexpr BlockId Cobblestone = 16;
 inline constexpr BlockId Granite = 17;
+inline constexpr BlockId Glowstone = 18;
 }  // namespace Blocks
 
 struct BlockDefinition {
@@ -75,6 +77,11 @@ struct BlockDefinition {
     BlockTile top{};
     BlockTile side{};
     BlockTile bottom{};
+    // How much light is lost passing through the block: 0 for air, 1 for leaves
+    // and water, 15 for solid blocks, which stop it completely.
+    std::uint8_t lightOpacity = 15;
+    // Light the block gives off, 0 to 15.
+    std::uint8_t lightEmission = 0;
 
     constexpr bool castsAmbientOcclusion() const { return solid && occludesFaces; }
 };
@@ -86,7 +93,11 @@ constexpr BlockDefinition cube(std::string_view name, BlockTile tile)
 }
 constexpr BlockDefinition foliage(std::string_view name, BlockTile tile)
 {
-    return { name, true, false, tile, tile, tile };
+    return { name, true, false, tile, tile, tile, 1 };
+}
+constexpr BlockDefinition emitter(std::string_view name, BlockTile tile, std::uint8_t emission)
+{
+    return { name, true, true, tile, tile, tile, 15, emission };
 }
 constexpr BlockDefinition log(std::string_view name, BlockTile bark)
 {
@@ -95,7 +106,7 @@ constexpr BlockDefinition log(std::string_view name, BlockTile bark)
 
 // Indexed by block ID.
 inline constexpr std::array kBlockTable{
-    BlockDefinition{ "air", false, false },
+    BlockDefinition{ "air", false, false, {}, {}, {}, 0 },
     BlockDefinition{ "grass", true, true, BlockTile::GrassTop, BlockTile::GrassSide, BlockTile::Dirt },
     cube("dirt", BlockTile::Dirt),
     BlockDefinition{ "stone", true, true, BlockTile::Stone, BlockTile::Stone, BlockTile::DarkStone },
@@ -104,7 +115,7 @@ inline constexpr std::array kBlockTable{
     foliage("leaves", BlockTile::Leaves),
     cube("brick", BlockTile::Brick),
     cube("moss", BlockTile::Moss),
-    BlockDefinition{ "water", false, false, BlockTile::Water, BlockTile::Water, BlockTile::Water },
+    BlockDefinition{ "water", false, false, BlockTile::Water, BlockTile::Water, BlockTile::Water, 1 },
     cube("snow", BlockTile::Snow),
     cube("clay", BlockTile::Clay),
     foliage("pine_leaves", BlockTile::PineLeaves),
@@ -113,8 +124,9 @@ inline constexpr std::array kBlockTable{
     log("pine_wood", BlockTile::PineBark),
     cube("cobblestone", BlockTile::Cobblestone),
     cube("granite", BlockTile::Granite),
+    emitter("glowstone", BlockTile::Glowstone, 15),
 };
-static_assert(kBlockTable.size() == Blocks::Granite + 1);
+static_assert(kBlockTable.size() == Blocks::Glowstone + 1);
 }  // namespace detail
 
 constexpr bool isRegisteredBlock(BlockId id)

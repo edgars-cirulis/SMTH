@@ -82,14 +82,23 @@ struct VoxelVertex {
     Float2 uv{};  // In block units, so the texture repeats across merged quads.
     std::uint32_t textureTile = 0;
     float ambientOcclusion = 1.0f;
+    // Smooth light of the corner, 0 to 255 for light level 0 to 15. Sky light is
+    // scaled by the time of day in the shader; block light is not.
+    std::uint8_t skyLight = 255;
+    std::uint8_t blockLight = 0;
+    std::uint16_t reserved = 0;
 };
+static_assert(sizeof(VoxelVertex) == 44, "Update Pipelines.cpp when the vertex layout changes.");
 
+// Water shares the vertex array with the solid faces but has its own indices,
+// because it is drawn afterwards and with blending.
 struct VoxelMeshData {
     std::vector<VoxelVertex> vertices;
-    std::vector<std::uint32_t> indices;
+    std::vector<std::uint32_t> indices;       // Opaque and cutout faces.
+    std::vector<std::uint32_t> waterIndices;  // Translucent faces.
 
-    bool empty() const noexcept { return indices.empty(); }
-    std::size_t triangleCount() const noexcept { return indices.size() / 3; }
+    bool empty() const noexcept { return indices.empty() && waterIndices.empty(); }
+    std::size_t triangleCount() const noexcept { return (indices.size() + waterIndices.size()) / 3; }
 };
 
 }  // namespace Engine::Voxel

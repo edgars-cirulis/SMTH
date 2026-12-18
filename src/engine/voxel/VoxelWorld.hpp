@@ -11,6 +11,10 @@ namespace Engine::Voxel {
 
 inline constexpr int ChunkSnapshotSize = ChunkSize + 2;
 
+// Light of a block in a section that is not loaded. Never produced by the lighting
+// pass, because a real value has at most 15 in each half.
+inline constexpr std::uint8_t kUnknownLight = 0xFF;
+
 // Copy of one chunk plus a one-block border of its neighbours. Mesh workers read
 // this instead of the live world.
 struct VoxelChunkSnapshot {
@@ -18,6 +22,7 @@ struct VoxelChunkSnapshot {
     std::uint64_t revisionToken = 0;
     bool hasCenterChunk = false;
     std::array<BlockId, ChunkSnapshotSize * ChunkSnapshotSize * ChunkSnapshotSize> blocks{};
+    std::array<std::uint8_t, ChunkSnapshotSize * ChunkSnapshotSize * ChunkSnapshotSize> light{};
 
     // Chunk-local coordinates in [-1, ChunkSize].
     static constexpr std::size_t index(int x, int y, int z) noexcept
@@ -25,6 +30,8 @@ struct VoxelChunkSnapshot {
         return static_cast<std::size_t>((x + 1) + ChunkSnapshotSize * ((z + 1) + ChunkSnapshotSize * (y + 1)));
     }
     BlockId get(int x, int y, int z) const noexcept { return blocks[index(x, y, z)]; }
+    // Packed sky and block light, or kUnknownLight outside the loaded world.
+    std::uint8_t lightAt(int x, int y, int z) const noexcept { return light[index(x, y, z)]; }
 };
 
 class VoxelWorld {
@@ -43,6 +50,11 @@ class VoxelWorld {
     // World block coordinates. Out-of-bounds and unloaded blocks read as air.
     BlockId getBlock(int x, int y, int z) const noexcept;
     bool setBlock(int x, int y, int z, BlockId id);
+    // Packed light of a block, or kUnknownLight if its section is not loaded.
+    std::uint8_t getLight(int x, int y, int z) const noexcept;
+    // Called after the lighting pass changed the light in a section: the section and
+    // everything whose mesh reads its border has to be meshed again.
+    void markLightChanged(Int3 coord) noexcept;
 
     std::size_t chunkCount() const noexcept { return chunks.size(); }
     std::size_t blockCount() const noexcept;

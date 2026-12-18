@@ -404,16 +404,36 @@ void VulkanContext::createSwapchain()
         renderFinished.emplace_back(device(), semaphore);
     }
 
+    // 4x multisampling when both the colour and the depth target support it.
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physical, &properties);
+    const VkSampleCountFlags supported = properties.limits.framebufferColorSampleCounts & properties.limits.framebufferDepthSampleCounts;
+    samples = (supported & VK_SAMPLE_COUNT_4_BIT) ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
+
     const VkImageCreateInfo depthInfo{ .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                                        .imageType = VK_IMAGE_TYPE_2D,
                                        .format = kDepthFormat,
                                        .extent = { swapchainExtent.width, swapchainExtent.height, 1 },
                                        .mipLevels = 1,
                                        .arrayLayers = 1,
-                                       .samples = VK_SAMPLE_COUNT_1_BIT,
+                                       .samples = samples,
                                        .tiling = VK_IMAGE_TILING_OPTIMAL,
                                        .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT };
     depth = Image(deviceRef(), depthInfo, VK_IMAGE_ASPECT_DEPTH_BIT);
+
+    msaaColor = Image();
+    if (samples != VK_SAMPLE_COUNT_1_BIT) {
+        const VkImageCreateInfo colorInfo{ .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                                           .imageType = VK_IMAGE_TYPE_2D,
+                                           .format = swapchainFormat,
+                                           .extent = { swapchainExtent.width, swapchainExtent.height, 1 },
+                                           .mipLevels = 1,
+                                           .arrayLayers = 1,
+                                           .samples = samples,
+                                           .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                           .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT };
+        msaaColor = Image(deviceRef(), colorInfo, VK_IMAGE_ASPECT_COLOR_BIT);
+    }
 }
 
 void VulkanContext::updateSwapchain()

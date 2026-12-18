@@ -34,6 +34,6 @@ struct DiagnosticsData {
 };
 
 // The F3 panel in the top-left corner.
-OverlayCanvas buildDiagnosticsOverlay(const DiagnosticsData& data);
+void drawDiagnosticsOverlay(OverlayCanvas& canvas, const DiagnosticsData& data);
 
 }  // namespace Engine::Render

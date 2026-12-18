@@ -49,7 +49,13 @@ class VulkanContext {
     bool colorFormatIsSrgb() const noexcept;
     VkExtent2D extent() const noexcept { return swapchainExtent; }
     // Shared by all frames, so writes to it need a barrier against the last one.
+    // Has sampleCount() samples.
     const Image& depthBuffer() const noexcept { return depth; }
+    // Multisampling of the main pass: 4x where the device allows it, else 1.
+    VkSampleCountFlagBits sampleCount() const noexcept { return samples; }
+    // The multisampled colour target that is resolved into the swapchain image.
+    // Empty (no view) when sampleCount() is 1. Shared by all frames.
+    const Image& multisampledColor() const noexcept { return msaaColor; }
 
     void waitIdle() const;
     // Rebuilds the swapchain if the window was resized or it went out of date.
@@ -118,6 +124,8 @@ class VulkanContext {
     std::vector<UniqueImageView> imageViews;
     std::vector<UniqueSemaphore> renderFinished;  // One per swapchain image.
     Image depth;
+    Image msaaColor;
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
 
     std::uint32_t currentSlot = 0;
     std::uint32_t imageIndex = 0;

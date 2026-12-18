@@ -50,10 +50,17 @@ float valueNoise(std::uint32_t seed, int x, int z, double frequency)
     return lower + (upper - lower) * fz;
 }
 
+// Lakes appear where the lake field drops below the threshold; the basin gets
+// deeper the further it drops.
+constexpr float kLakeThreshold = 0.47f;
+constexpr float kLakeDepth = 45.0f;
+
 enum class Biome : std::uint8_t { Meadow, Forest, Dryland, Shore, Snowfield };
 
 struct TerrainSample {
     int height = 0;
+    bool underwater = false;  // The top block is below the sea level.
+    bool beach = false;       // Within a block of the sea level.
     float temperature = 0.5f;
     float moisture = 0.5f;
     Biome biome = Biome::Meadow;
@@ -68,9 +75,19 @@ TerrainSample sampleTerrain(const OverworldConfig& config, int x, int z)
     const float detail = valueNoise(config.seed ^ 0x85ebca6bu, x, z, 0.035);
     const float elevation = continental * 0.68f + hills * 0.25f + detail * 0.07f;
 
+    // Round basins are dug into the land. They fade out around the starter
+    // area so that spawning on dry land is guaranteed.
+    const float lakeField =
+        valueNoise(config.seed ^ 0x2c1b3c6du, x, z, 0.012) * 0.8f + valueNoise(config.seed ^ 0x297a2d39u, x, z, 0.045) * 0.2f;
+    const float dryDistance = std::hypot(float(x - config.dryCenterX), float(z - config.dryCenterZ));
+    const float lakeFade = std::clamp((dryDistance - float(config.dryRadius)) / 24.0f, 0.0f, 1.0f);
+    const float basin = std::max(0.0f, kLakeThreshold - lakeField) * lakeFade;
+
     TerrainSample sample{};
-    sample.height = std::clamp(config.baseHeight + static_cast<int>(std::lround((elevation - 0.5f) * float(config.heightVariation))),
-                               WorldMinY + 8, WorldMaxY - 16);
+    const float rawHeight = float(config.baseHeight) + (elevation - 0.5f) * float(config.heightVariation) - basin * kLakeDepth;
+    sample.height = std::clamp(static_cast<int>(std::lround(rawHeight)), WorldMinY + 8, WorldMaxY - 16);
+    sample.underwater = sample.height < config.seaLevel;
+    sample.beach = !sample.underwater && sample.height <= config.seaLevel + 1;
 
     // Broad climate regions, plus a medium-scale term that creates transition
     // belts close to the spawn point.
@@ -99,6 +116,8 @@ struct SurfaceLayers {
 
 SurfaceLayers surfaceLayers(const TerrainSample& sample)
 {
+    if (sample.underwater || sample.beach)
+        return { Blocks::Sand, Blocks::Sand };
     switch (sample.biome) {
         case Biome::Shore:
             return { Blocks::Sand, Blocks::Sand };
@@ -125,12 +144,17 @@ void generateTerrain(VoxelWorld& world, const OverworldConfig& config, int first
                 if (world.setBlock(x, y, z, block))
                     ++stats.blocksWritten;
             }
+            for (int y = sample.height + 1; y < config.seaLevel; ++y)
+                if (world.setBlock(x, y, z, Blocks::Water))
+                    ++stats.blocksWritten;
         }
     }
 }
 
 int treeSpawnPercent(const TerrainSample& sample) noexcept
 {
+    if (sample.underwater || sample.beach)
+        return 0;
     if (sample.temperature > 0.60f)
         return 24;
 

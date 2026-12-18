@@ -1,10 +1,10 @@
 CSOS Voxel Material Atlas
 Columns: 5
-Rows: 4
+Rows: 5
 Tile: 32x32
 Gutter: 16px extruded
 Cell: 64x64
-Atlas: 320x256
+Atlas: 320x320
 
 0: grass_top
 1: grass_side
@@ -26,3 +26,4 @@ Atlas: 320x256
 17: pine_bark
 18: cobblestone
 19: granite
+20: glowstone

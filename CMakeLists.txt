@@ -40,10 +40,12 @@ endfunction()
 add_library(voxel_core STATIC
   src/engine/voxel/VoxelWorld.cpp
   src/engine/voxel/GreedyMesher.cpp
+  src/engine/voxel/Lighting.cpp
   src/engine/voxel/WorldGenerator.cpp
   src/engine/voxel/DungeonBuilder.cpp
   src/engine/voxel/StarterWorld.cpp
   src/engine/voxel/ChunkManager.cpp
+  src/engine/voxel/WorldSave.cpp
 )
 csos_configure_target(voxel_core)
 target_link_libraries(voxel_core PUBLIC Threads::Threads)
@@ -54,8 +56,10 @@ csos_configure_target(texture_core)
 # Camera, shadow, overlay and player code: needs GLM but no GPU or window.
 if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
   add_library(game_core STATIC
+    src/engine/render/Atmosphere.cpp
     src/engine/render/DebugText.cpp
     src/engine/render/DiagnosticsOverlay.cpp
+    src/engine/render/Hud.cpp
     src/engine/render/ShadowCascades.cpp
     src/game/Player.cpp
   )
@@ -188,8 +192,11 @@ if (BUILD_TESTING)
   csos_add_test(voxel_chunk_mesh_smoke voxel_core)
   csos_add_test(voxel_ao_smoke voxel_core)
   csos_add_test(chunk_manager_smoke voxel_core)
+  csos_add_test(block_editing_smoke voxel_core)
+  csos_add_test(lighting_smoke voxel_core)
   csos_add_test(texture_mip_streaming_smoke texture_core)
   if (TARGET game_core)
+    csos_add_test(atmosphere_smoke game_core)
     csos_add_test(shadow_cascades_smoke game_core)
     csos_add_test(player_smoke game_core)
   endif()

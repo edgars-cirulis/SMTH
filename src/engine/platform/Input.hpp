@@ -21,6 +21,16 @@ class Input {
     // Cursor movement between the last two updates while captured.
     double mouseDx() const noexcept { return dx; }
     double mouseDy() const noexcept { return dy; }
+    // Left and right clicks seen by the last update. The click that captures
+    // the mouse is not reported.
+    bool primaryClicked() const noexcept { return leftClick; }
+    bool secondaryClicked() const noexcept { return rightClick; }
+    // The buttons are down while the mouse is captured.
+    bool primaryHeld() const noexcept { return leftHeld; }
+    bool secondaryHeld() const noexcept { return rightHeld; }
+    // Mouse wheel notches between the last two updates while captured; positive
+    // is away from the user.
+    double scrollNotches() const noexcept { return scroll; }
 
    private:
     void setMouseCaptured(bool shouldCapture);
@@ -32,8 +42,14 @@ class Input {
     double dy = 0.0;
     bool haveLastPosition = false;
     bool captured = false;
+    bool leftClick = false;
+    bool rightClick = false;
+    bool leftHeld = false;
+    bool rightHeld = false;
+    double scroll = 0.0;
     KeyPress escapePress;
-    KeyPress clickPress;
+    KeyPress leftPress;
+    KeyPress rightPress;
 };
 
 }  // namespace Engine::Platform

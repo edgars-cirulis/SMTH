@@ -33,7 +33,11 @@ class ChunkRenderer {
 
     // Draws the chunks that are visible to the camera.
     void drawVisible(VkCommandBuffer cmd, VkPipelineLayout layout) const;
-    // Draws every resident chunk: casters outside the view still cast into it.
+    // Draws the translucent faces (water) of the visible chunks. Needs a
+    // pipeline with blending and without depth writes.
+    void drawVisibleWater(VkCommandBuffer cmd, VkPipelineLayout layout) const;
+    // Draws every resident chunk's solid faces: casters outside the view still
+    // cast into it. Water casts no shadow.
     void drawAll(VkCommandBuffer cmd, VkPipelineLayout layout) const;
 
     const std::vector<Render::Aabb>& bounds() const noexcept { return residentBounds; }
@@ -43,10 +47,12 @@ class ChunkRenderer {
 
    private:
     struct ChunkMesh {
-        Buffer buffer;  // Vertices followed by indices.
+        Buffer buffer;  // Vertices, then the solid indices, then the water indices.
         VkDeviceSize indexOffset = 0;
+        VkDeviceSize waterIndexOffset = 0;
         std::uint32_t vertexCount = 0;
         std::uint32_t indexCount = 0;
+        std::uint32_t waterIndexCount = 0;
         glm::vec3 boundsMin{};  // Chunk-local.
         glm::vec3 boundsMax{};
         std::uint64_t revisionToken = 0;
@@ -61,7 +67,7 @@ class ChunkRenderer {
     std::size_t uploadCompletedMeshes();
     ChunkMesh upload(const Voxel::VoxelMeshData& data);
     void remove(Voxel::Int3 coord);
-    void draw(VkCommandBuffer cmd, VkPipelineLayout layout, const Draw& item) const;
+    void draw(VkCommandBuffer cmd, VkPipelineLayout layout, const Draw& item, bool water) const;
 
     VulkanContext& context;
     Uploader& uploader;

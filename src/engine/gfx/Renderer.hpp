@@ -56,6 +56,7 @@ class Renderer {
     PipelineLayouts layouts;
     Pipelines pipelines;
     VkFormat pipelineColorFormat = VK_FORMAT_UNDEFINED;
+    VkSampleCountFlagBits pipelineSamples = VK_SAMPLE_COUNT_1_BIT;
 
     // Counting every block takes a while, so it is not refreshed each frame.
     Voxel::ChunkManagerDebugStats worldStats;

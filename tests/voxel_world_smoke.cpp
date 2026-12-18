@@ -46,7 +46,7 @@ int main()
     static_assert(blockDefinition(Blocks::Grass).name == "grass");
     static_assert(blockDefinition(Blocks::Granite).name == "granite");
     static_assert(!blockDefinition(Air).occludesFaces && !blockDefinition(Air).solid);
-    static_assert(!isRegisteredBlock(Blocks::Granite + 1));
+    static_assert(!isRegisteredBlock(Blocks::Glowstone + 1));
 
     // Negative world coordinates map to the expected chunk and local voxel.
     assert(floorDiv(-1, ChunkSize) == -1);
@@ -93,7 +93,27 @@ int main()
     waterPair.setBlock(1, 0, 0, Blocks::Water);
     const auto waterMesh = GreedyMesher::build(waterPair, { 0, 0, 0 });
     assert(waterMesh.vertices.size() == 24);
-    assert(waterMesh.indices.size() == 36);
+    // Water is drawn separately, with blending.
+    assert(waterMesh.indices.empty());
+    assert(waterMesh.waterIndices.size() == 36);
+    assert(!waterMesh.empty());
+
+    // A pool: the surface and each of the four walls are one rectangle however
+    // large it is. Where water meets the sand floor, only the sand face is drawn.
+    VoxelWorld pool;
+    for (int z = 0; z < 6; ++z) {
+        for (int x = 0; x < 6; ++x) {
+            pool.setBlock(x, 0, z, Blocks::Sand);
+            pool.setBlock(x, 1, z, Blocks::Water);
+        }
+    }
+    const auto poolMesh = GreedyMesher::build(pool, { 0, 0, 0 });
+    assert(poolMesh.waterIndices.size() == 5 * 6);
+    assert(!poolMesh.indices.empty() && poolMesh.indices.size() % 3 == 0);
+    for (const std::uint32_t index : poolMesh.waterIndices)
+        assert(poolMesh.vertices[index].textureTile == static_cast<std::uint32_t>(BlockTile::Water));
+    for (const std::uint32_t index : poolMesh.indices)
+        assert(poolMesh.vertices[index].textureTile != static_cast<std::uint32_t>(BlockTile::Water));
 
     // Edits on a chunk border invalidate an already-existing neighbouring mesh.
     VoxelWorld dirtyWorld;
