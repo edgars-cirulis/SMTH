@@ -48,6 +48,18 @@ class VoxelChunk {
         return true;
     }
 
+    // Replaces every block at once, from ChunkBlockCount blocks in the order of data().
+    void assignBlocks(const BlockId* source) noexcept
+    {
+        int count = 0;
+        for (std::size_t i = 0; i < blocks.size(); ++i) {
+            blocks[i] = source[i];
+            count += source[i] != Air;
+        }
+        nonAir = count;
+        markMeshDirty();
+    }
+
     bool dirtyMesh() const noexcept { return dirty; }
     void clearDirty() noexcept { dirty = false; }
     void markMeshDirty() noexcept

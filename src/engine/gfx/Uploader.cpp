@@ -63,6 +63,16 @@ Uploader::Staged Uploader::stage(VkDeviceSize size)
         vkCheck(vkBeginCommandBuffer(batch.cmd, &begin), "vkBeginCommandBuffer(upload)");
         recording = true;
         used = 0;
+
+        // The mesh buffers are shared by all chunks. A block is only handed out again once the
+        // frames that drew it have finished (MeshArena), so no copy lands on data in use. This
+        // dependency makes that explicit for the GPU, and for the validation layer, which cannot
+        // tell which part of a buffer an indexed draw reads: the copies wait for the vertex
+        // input of everything submitted before them.
+        const VkMemoryBarrier2 afterReads{ .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                                           .srcStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                                           .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT };
+        context.barrier(batch.cmd, {}, { &afterReads, 1 });
     }
 
     const Staged staged{ batch.cmd, batch.staging.handle(), used, batch.staging.mapped() + used };

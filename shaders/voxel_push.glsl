@@ -1,5 +1,4 @@
-// Mirrors Engine::Render::VoxelPush. Used by the mesh and shadow vertex shaders.
+// Mirrors Engine::Render::VoxelPush. Only the shadow vertex shader reads it.
 layout(push_constant) uniform VoxelPush {
-    mat4 shadowViewProj;
-    vec4 chunkOffset;  // Relative to the render origin.
+    mat4 shadowViewProj;  // The cascade being rendered.
 } pc;

@@ -80,9 +80,28 @@ int main()
         }
         return static_cast<float>(covered) / static_cast<float>(size * size);
     };
-    const float sourceCoverage = alphaCoverage(mips[0], cell + gutter, gutter, content);
-    const float mip2Coverage = alphaCoverage(mips[2], cell / 4u + gutter / 4u, gutter / 4u, content / 4u);
-    assert(std::abs(sourceCoverage - mip2Coverage) < 0.12f);
+    // Tile 7 sits in column 2, row 1 of the 5-column test atlas.
+    constexpr std::uint32_t tileX = (7u % columns) * cell;
+    constexpr std::uint32_t tileY = (7u / columns) * cell;
+    const float sourceCoverage = alphaCoverage(mips[0], tileX + gutter, tileY + gutter, content);
+    const float mip2Coverage = alphaCoverage(mips[2], tileX / 4u + gutter / 4u, tileY / 4u + gutter / 4u, content / 4u);
+    // Mips may only gain alpha-tested coverage, never lose it: leaves must not thin out with distance.
+    assert(mip2Coverage > sourceCoverage - 0.12f);
+
+    // Alpha-to-coverage turns the mean alpha into the share of samples a leaf covers. When the tile has blurred to
+    // almost one value, that mean must not fall to the 0.5 alpha-test level, or distant leaves look half transparent.
+    const auto meanAlpha = [](const TextureMipLevel& level, std::uint32_t x, std::uint32_t y, std::uint32_t size) {
+        float sum = 0.0f;
+        for (std::uint32_t py = 0; py < size; ++py) {
+            for (std::uint32_t px = 0; px < size; ++px)
+                sum += static_cast<float>(level.pixels[offset(x + px, y + py, level.width) + 3u]) / 255.0f;
+        }
+        return sum / static_cast<float>(size * size);
+    };
+    const float sourceMean = meanAlpha(mips[0], tileX + gutter, tileY + gutter, content);
+    const float mip3Mean = meanAlpha(mips[3], tileX / 8u + gutter / 8u, tileY / 8u + gutter / 8u, content / 8u);
+    assert(sourceMean < 0.8f);  // The test tile really has holes.
+    assert(mip3Mean > sourceMean - 0.08f);
 
     // Invalid alpha-coverage layouts must fail before reading outside the atlas.
     TextureMipOptions invalidLayout = colourOptions;

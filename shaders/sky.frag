@@ -12,7 +12,7 @@ layout(push_constant) uniform SkyPush {
     vec3 up;
     float time;
     vec3 sunDirection;
-    float manualSrgb;
+    float padding;
     vec3 moonDirection;
     float starVisibility;
     vec3 zenith;
@@ -117,7 +117,7 @@ void main() {
     // Under the surface the sky is not visible at all.
     if (pc.underwater > 0.5) {
         vec3 deep = pc.underwaterColor * (0.55 + 0.45 * clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
-        outColor = vec4(toSwapchain(deep * 0.88, pc.manualSrgb > 0.5), 1.0);
+        outColor = vec4(toScene(deep * 0.88), 1.0);
         return;
     }
 
@@ -177,9 +177,5 @@ void main() {
     vec3 col = mix(sky, cloudCol, clouds * 0.72);
     col += sunCol;
 
-    col = toSwapchain(col, pc.manualSrgb > 0.5);
-    // Smooth gradients show bands in 8 bits; a little noise hides them.
-    col += (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
-
-    outColor = vec4(col, 1.0);
+    outColor = vec4(toScene(col), 1.0);
 }

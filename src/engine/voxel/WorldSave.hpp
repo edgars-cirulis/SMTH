@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <stdexcept>
 #include <unordered_map>
 
 namespace Engine::Voxel {
@@ -25,11 +26,19 @@ class WorldEdits {
     std::unordered_map<Int3, Column, Int3Hash> byColumn;  // Keyed by (chunkX, 0, chunkZ).
 };
 
+// A save written for terrain that the generator no longer makes: its edits would float in the
+// air or sit inside new rock. The file is intact, so the game keeps it as a backup.
+class OutdatedWorldSave : public std::runtime_error {
+   public:
+    using std::runtime_error::runtime_error;
+};
+
 // Replaces the file in one step, so an interrupted save keeps the previous one.
 void saveWorld(const std::filesystem::path& path, std::uint32_t seed, const WorldEdits& edits);
 
 // Empty if there is no file. Throws if the file is damaged or was saved for a
-// different seed, so that it is never silently overwritten.
+// different seed, so that it is never silently overwritten, and OutdatedWorldSave
+// for a file written for an older terrain generator.
 std::optional<WorldEdits> loadWorld(const std::filesystem::path& path, std::uint32_t seed);
 
 }  // namespace Engine::Voxel

@@ -122,11 +122,12 @@ void main() {
     if (isEmissiveTile(vTextureTile))
         color = albedo * (2.4 + 0.5 * occlusion);
 
-    // Fog is applied to linear HDR colour, before exposure and tone mapping. Under
+    // Fog is applied to linear HDR colour, before exposure and tone mapping (the latter
+    // happens in composite.frag). Under
     // a roof the air is not lit by the sky, so the fog hardly shows.
     vec3 fogged = applyFog(color, length(vPosition - uFrame.cameraPosition.xyz));
     color = mix(color, fogged, mix(0.12, 1.0, skyBrightness));
     color *= max(uFrame.sunColor.w, 0.0001);
 
-    outColor = vec4(toSwapchain(color, uFrame.manualSrgb != 0u), foliage ? baseTexel.a : 1.0);
+    outColor = vec4(toScene(color), foliage ? baseTexel.a : 1.0);
 }

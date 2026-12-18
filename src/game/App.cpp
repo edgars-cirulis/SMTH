@@ -1,6 +1,7 @@
 #include "App.hpp"
 
 #include "engine/core/Log.hpp"
+#include "engine/core/Settings.hpp"
 #include "engine/render/Atmosphere.hpp"
 #include "engine/voxel/Blocks.hpp"
 #include "engine/voxel/WorldSave.hpp"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 
 namespace Game {
 
@@ -41,6 +43,7 @@ constexpr float kRepeatDelaySeconds = 0.30f;
 constexpr float kRepeatIntervalSeconds = 0.18f;
 // Next to the executable, like the shaders and assets.
 constexpr const char* kSaveFile = "world.sav";
+constexpr const char* kSettingsFile = "settings.ini";
 constexpr auto kAutosaveInterval = std::chrono::seconds(5);
 
 namespace Blocks = Engine::Voxel::Blocks;
@@ -52,16 +55,35 @@ constexpr std::array<Engine::Voxel::BlockId, Engine::Render::kHotbarSlots> kHotb
 
 }  // namespace
 
+Engine::GraphicsSettings App::readSettings()
+{
+    const Engine::SettingsParseResult result = Engine::loadSettingsFile(kSettingsFile);
+    for (const std::string& warning : result.warnings)
+        std::fprintf(stderr, "%s\n", warning.c_str());
+    return result.settings;
+}
+
 App::App()
 {
-    std::optional<Engine::Voxel::WorldEdits> saved = Engine::Voxel::loadWorld(kSaveFile, Engine::Voxel::kDefaultWorldSeed);
+    std::optional<Engine::Voxel::WorldEdits> saved;
+    try {
+        saved = Engine::Voxel::loadWorld(kSaveFile, Engine::Voxel::kDefaultWorldSeed);
+    } catch (const Engine::Voxel::OutdatedWorldSave&) {
+        // The terrain changed since that world was saved, so its edits no longer fit. Keep the file.
+        const std::filesystem::path backup = std::string(kSaveFile) + ".old";
+        std::filesystem::rename(kSaveFile, backup);
+        std::fprintf(stderr, "%s was made for older terrain; it is kept as %s and a new world is started.\n", kSaveFile,
+                     backup.string().c_str());
+    }
     if (saved)
         Engine::logInfo("Loaded {} changed blocks from {}", saved->size(), kSaveFile);
     const Engine::Voxel::StarterWorldStats stats =
         world.initializeStarterWorld(Engine::Voxel::kDefaultWorldSeed, saved ? std::move(*saved) : Engine::Voxel::WorldEdits{});
     // Make the starting area renderable without generating anything further out.
-    world.updateStreaming({ 0, 0, 0 }, 2, 0);
-    renderer.emplace(vulkan, world);
+    world.updateStreaming({ Engine::Voxel::floorDiv(stats.spawnX, Engine::Voxel::ChunkSize), 0,
+                            Engine::Voxel::floorDiv(stats.spawnZ, Engine::Voxel::ChunkSize) },
+                          2, 0);
+    renderer.emplace(vulkan, world, settings);
 
     // Eyes 1.62 above the top face of the ground block.
     player.spawn({ stats.spawnX, stats.spawnGroundY + 2.62, stats.spawnZ }, kSpawnYaw, kSpawnPitch);

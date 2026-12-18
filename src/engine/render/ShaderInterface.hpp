@@ -20,8 +20,6 @@ struct FrameUniforms {
     float cascadeBlendFraction = 0.0f;
     float shadowDepthRange = 1.0f;  // Light-space depth range, same in every cascade.
     std::uint32_t debugView = 0;
-    std::uint32_t manualSrgb = 0;
-    std::uint32_t padding[3]{};
     glm::vec4 skyZenith{ 0.0f };      // rgb, w star visibility
     glm::vec4 skyHorizon{ 0.0f };     // rgb, w twilight
     glm::vec4 fogColor{ 0.0f };       // rgb, w 1 while the camera is underwater
@@ -34,16 +32,16 @@ static_assert(offsetof(FrameUniforms, cascadeViewProj) == 128);
 static_assert(offsetof(FrameUniforms, cameraPosition) == 384);
 static_assert(offsetof(FrameUniforms, cascadeSplits) == 432);
 static_assert(offsetof(FrameUniforms, cameraNear) == 448);
-static_assert(offsetof(FrameUniforms, manualSrgb) == 464);
-static_assert(offsetof(FrameUniforms, skyZenith) == 480);
-static_assert(sizeof(FrameUniforms) == 592);
+static_assert(offsetof(FrameUniforms, debugView) == 460);
+static_assert(offsetof(FrameUniforms, skyZenith) == 464);  // std140 aligns the next vec4 to 16 bytes.
+static_assert(sizeof(FrameUniforms) == 576);
 
-// Push constants shared by the mesh and shadow pipelines (vertex stage).
+// Push constants shared by the mesh, water and shadow pipelines (vertex stage).
+// The chunk offset is not here: it comes per draw from a vertex buffer.
 struct VoxelPush {
     glm::mat4 shadowViewProj{ 1.0f };  // Set once per cascade; unused by the mesh pass.
-    glm::vec4 chunkOffset{ 0.0f };     // Set per chunk, relative to the render origin.
 };
-static_assert(sizeof(VoxelPush) == 80);
+static_assert(sizeof(VoxelPush) == 64);
 
 // Push constants of the sky pipeline (fragment stage).
 struct SkyPush {
@@ -54,7 +52,7 @@ struct SkyPush {
     glm::vec3 up{};
     float time = 0.0f;
     glm::vec3 sunDirection{};
-    float manualSrgb = 0.0f;
+    float padding = 0.0f;
     glm::vec3 moonDirection{};
     float starVisibility = 0.0f;
     glm::vec3 zenith{};
@@ -66,6 +64,31 @@ struct SkyPush {
 };
 // The smallest push constant budget Vulkan guarantees.
 static_assert(sizeof(SkyPush) == 128);
+
+// Push constants of the post-processing pipelines (fragment stage): the bloom
+// chain and the final composite. See shaders/post_push.glsl.
+struct PostPush {
+    glm::vec2 texelSize{};
+    float bloomStrength = 0.0f;
+    float vignette = 0.0f;
+    std::uint32_t debugView = 0;
+    std::uint32_t manualSrgb = 0;
+    float time = 0.0f;
+    float threshold = 1.0f;
+    float knee = 0.5f;
+    std::uint32_t prefilter = 0;
+};
+static_assert(sizeof(PostPush) == 40);
+
+// Push constants of the distant terrain pipeline (vertex and fragment stages).
+struct FarPush {
+    // The loaded chunks as minX, minZ, maxX, maxZ relative to the render origin: the
+    // fragment shader leaves that area to the chunks.
+    glm::vec4 loadedRect{ 0.0f };
+    glm::vec2 tileOffset{ 0.0f };  // The lowest corner of the tile, in the same frame.
+    glm::vec2 padding{ 0.0f };
+};
+static_assert(sizeof(FarPush) == 32);
 
 // Push constants of the block outline pipeline (vertex stage).
 struct OutlinePush {

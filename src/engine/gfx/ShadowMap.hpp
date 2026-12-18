@@ -13,9 +13,10 @@ namespace Engine::Gfx {
 // The cascaded sun shadow map: one D32 array layer per cascade.
 class ShadowMap {
    public:
-    static constexpr std::uint32_t kResolution = 2048;
+    ShadowMap(VulkanContext& context, std::uint32_t resolution);
 
-    explicit ShadowMap(VulkanContext& context);
+    // Edge of each cascade, in texels.
+    std::uint32_t resolution() const noexcept { return size; }
 
     VkSampler sampler() const noexcept { return nearestSampler.get(); }
     // All layers, for sampling.
@@ -27,6 +28,7 @@ class ShadowMap {
 
    private:
     VulkanContext& context;
+    std::uint32_t size;
     Image image;
     std::array<UniqueImageView, Render::kShadowCascadeCount> layerViews;
     UniqueSampler nearestSampler;

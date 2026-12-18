@@ -38,10 +38,45 @@ float coverageAtScale(const TextureMipLevel& level, std::uint32_t x0, std::uint3
     return static_cast<float>(covered) / static_cast<float>(size * size);
 }
 
+// Mean alpha of a tile's content after scaling, 0 to 1. Alpha-to-coverage turns this number into the share of
+// samples a surface covers, so it is the quantity that decides how solid a distant leaf looks.
+float meanAlphaAtScale(const TextureMipLevel& level, std::uint32_t x0, std::uint32_t y0, std::uint32_t size, float scale)
+{
+    double sum = 0.0;
+    for (std::uint32_t y = 0; y < size; ++y) {
+        for (std::uint32_t x = 0; x < size; ++x) {
+            const float alpha = static_cast<float>(level.pixels[pixelOffset(x0 + x, y0 + y, level.width) + 3u]);
+            sum += std::min(alpha * scale, 255.0f);
+        }
+    }
+    return static_cast<float>(sum / (255.0 * static_cast<double>(size) * static_cast<double>(size)));
+}
+
+// Finds the alpha scale in [0.25, 4] at which `measure` reaches `target`; `measure` must rise with the scale.
+template <typename Measure>
+float solveAlphaScale(float target, const Measure& measure)
+{
+    float low = 0.25f;
+    float high = 4.0f;
+    for (int iteration = 0; iteration < 16; ++iteration) {
+        const float middle = (low + high) * 0.5f;
+        if (measure(middle) < target)
+            low = middle;
+        else
+            high = middle;
+    }
+    return (low + high) * 0.5f;
+}
+
+struct TileAlphaTargets {
+    float coverage = 1.0f;   // Share of texels at or above the 0.5 alpha test (shadows).
+    float meanAlpha = 1.0f;  // Mean alpha (alpha-to-coverage in the colour pass).
+};
+
 void preserveTileAlphaCoverage(TextureMipLevel& level,
                                const TextureMipOptions& options,
                                std::uint32_t mipLevel,
-                               const std::vector<float>& baseCoverage)
+                               const std::vector<TileAlphaTargets>& baseTargets)
 {
     if (!options.preserveAlphaCoverage || options.tileColumns == 0 || options.tileRows == 0 || options.tileCellSize == 0 ||
         options.tileContentSize == 0 || mipLevel == 0)
@@ -65,17 +100,16 @@ void preserveTileAlphaCoverage(TextureMipLevel& level,
         if (contentSize == 0)
             continue;
 
-        const float target = baseCoverage[tile];
-        float low = 0.25f;
-        float high = 4.0f;
-        for (int iteration = 0; iteration < 16; ++iteration) {
-            const float middle = (low + high) * 0.5f;
-            if (coverageAtScale(level, contentX, contentY, contentSize, middle) < target)
-                low = middle;
-            else
-                high = middle;
-        }
-        const float alphaScale = (low + high) * 0.5f;
+        // Keep the alpha-tested share of the tile (that is what the shadow pass sees) and also its mean alpha
+        // (that is what the colour pass sees). Where the tile has blurred to one flat value, the first alone
+        // would push every texel down to exactly 0.5 and distant leaves would render half see-through, so the
+        // larger of the two scales wins.
+        const TileAlphaTargets& target = baseTargets[tile];
+        const float coverageScale =
+            solveAlphaScale(target.coverage, [&](float scale) { return coverageAtScale(level, contentX, contentY, contentSize, scale); });
+        const float meanScale =
+            solveAlphaScale(target.meanAlpha, [&](float scale) { return meanAlphaAtScale(level, contentX, contentY, contentSize, scale); });
+        const float alphaScale = std::max(coverageScale, meanScale);
         const std::uint32_t xEnd = std::min(cellX + cell, level.width);
         const std::uint32_t yEnd = std::min(cellY + cell, level.height);
         for (std::uint32_t y = cellY; y < yEnd; ++y) {
@@ -124,7 +158,7 @@ std::vector<TextureMipLevel> buildTextureMipChain(std::uint32_t width,
     base.pixels.assign(rgba.begin(), rgba.end());
     levels.push_back(std::move(base));
 
-    std::vector<float> baseCoverage(static_cast<std::size_t>(options.tileColumns) * options.tileRows, 1.0f);
+    std::vector<TileAlphaTargets> baseTargets(static_cast<std::size_t>(options.tileColumns) * options.tileRows);
     if (options.preserveAlphaCoverage && options.tileColumns > 0 && options.tileRows > 0 && options.tileCellSize > 0 &&
         options.tileContentSize > 0) {
         const auto& source = levels.front();
@@ -136,7 +170,7 @@ std::vector<TextureMipLevel> buildTextureMipChain(std::uint32_t width,
                 continue;
             const std::uint32_t x0 = col * options.tileCellSize + options.tileGutter;
             const std::uint32_t y0 = row * options.tileCellSize + options.tileGutter;
-            baseCoverage[tile] = coverageAtScale(source, x0, y0, content, 1.0f);
+            baseTargets[tile] = { coverageAtScale(source, x0, y0, content, 1.0f), meanAlphaAtScale(source, x0, y0, content, 1.0f) };
         }
     }
 
@@ -190,7 +224,7 @@ std::vector<TextureMipLevel> buildTextureMipChain(std::uint32_t width,
                 }
             }
         }
-        preserveTileAlphaCoverage(destination, options, mip, baseCoverage);
+        preserveTileAlphaCoverage(destination, options, mip, baseTargets);
         levels.push_back(std::move(destination));
     }
     return levels;

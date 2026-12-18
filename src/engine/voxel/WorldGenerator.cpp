@@ -1,245 +1,379 @@
 #include "WorldGenerator.hpp"
 
-#include "Blocks.hpp"
+#include "ColumnBuffer.hpp"
+#include "Features.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <cstdlib>
+#include <memory>
 
 namespace Engine::Voxel {
 namespace {
 
-std::uint32_t hash2D(std::uint32_t seed, int x, int z) noexcept
+constexpr int kCorners = ChunkSize / kDensityCell + 1;  // 5 along each side of a column.
+constexpr int kLowestLevel = WorldMinY / kDensityCell;  // The density level of y = -64.
+constexpr int kLevels = kColumnBlocksHigh / kDensityCell + 1;
+constexpr int kLavaLevel = -54;  // Caves below this are full of lava.
+
+float smooth(float value, float from, float to) noexcept
 {
-    std::uint32_t hash = seed;
-    hash ^= static_cast<std::uint32_t>(x) * 0x8da6b343u;
-    hash ^= static_cast<std::uint32_t>(z) * 0xd8163841u;
-    hash ^= hash >> 16;
-    hash *= 0x7feb352du;
-    hash ^= hash >> 15;
-    hash *= 0x846ca68bu;
-    hash ^= hash >> 16;
-    return hash;
+    const float t = std::clamp((value - from) / (to - from), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
 }
 
-float latticeValue(std::uint32_t seed, int x, int z) noexcept
+float mix(float a, float b, float t) noexcept
 {
-    return static_cast<float>(hash2D(seed, x, z) & 0x00ffffffu) / static_cast<float>(0x00ffffffu);
+    return a + (b - a) * t;
 }
 
-float smoothstep(float value) noexcept
-{
-    return value * value * (3.0f - 2.0f * value);
-}
-
-// Smoothly interpolated value noise in [0, 1], sampled at (x, z) * frequency.
-float valueNoise(std::uint32_t seed, int x, int z, double frequency)
-{
-    const double sx = static_cast<double>(x) * frequency;
-    const double sz = static_cast<double>(z) * frequency;
-    const int ix = static_cast<int>(std::floor(sx));
-    const int iz = static_cast<int>(std::floor(sz));
-    const float fx = smoothstep(static_cast<float>(sx - ix));
-    const float fz = smoothstep(static_cast<float>(sz - iz));
-    const float a = latticeValue(seed, ix, iz);
-    const float b = latticeValue(seed, ix + 1, iz);
-    const float c = latticeValue(seed, ix, iz + 1);
-    const float d = latticeValue(seed, ix + 1, iz + 1);
-    const float lower = a + (b - a) * fx;
-    const float upper = c + (d - c) * fx;
-    return lower + (upper - lower) * fz;
-}
-
-// Lakes appear where the lake field drops below the threshold; the basin gets
-// deeper the further it drops.
-constexpr float kLakeThreshold = 0.47f;
-constexpr float kLakeDepth = 45.0f;
-
-enum class Biome : std::uint8_t { Meadow, Forest, Dryland, Shore, Snowfield };
-
-struct TerrainSample {
-    int height = 0;
-    bool underwater = false;  // The top block is below the sea level.
-    bool beach = false;       // Within a block of the sea level.
-    float temperature = 0.5f;
-    float moisture = 0.5f;
-    Biome biome = Biome::Meadow;
+// A column of the grid the density is sampled on.
+struct Corner {
+    ColumnShape shape;
+    int x = 0;
+    int z = 0;
+    int ceilLevel = 0;  // The highest level that can hold ground in the cells next to this corner.
+    int needLevel = 0;  // How far up the values are needed.
+    float open = 0.0f;  // How much a cave may open to the sky here.
+    std::array<float, kLevels> density{};
+    std::array<float, kLevels> cave{};
 };
 
-TerrainSample sampleTerrain(const OverworldConfig& config, int x, int z)
+float& at(std::array<float, kLevels>& values, int level) noexcept
 {
-    // Low-frequency landforms carry most of the elevation; the smaller octaves
-    // add detail without turning slopes into noisy staircases.
-    const float continental = valueNoise(config.seed, x, z, 0.0014);
-    const float hills = valueNoise(config.seed ^ 0x9e3779b9u, x, z, 0.0065);
-    const float detail = valueNoise(config.seed ^ 0x85ebca6bu, x, z, 0.035);
-    const float elevation = continental * 0.68f + hills * 0.25f + detail * 0.07f;
-
-    // Round basins are dug into the land. They fade out around the starter
-    // area so that spawning on dry land is guaranteed.
-    const float lakeField =
-        valueNoise(config.seed ^ 0x2c1b3c6du, x, z, 0.012) * 0.8f + valueNoise(config.seed ^ 0x297a2d39u, x, z, 0.045) * 0.2f;
-    const float dryDistance = std::hypot(float(x - config.dryCenterX), float(z - config.dryCenterZ));
-    const float lakeFade = std::clamp((dryDistance - float(config.dryRadius)) / 24.0f, 0.0f, 1.0f);
-    const float basin = std::max(0.0f, kLakeThreshold - lakeField) * lakeFade;
-
-    TerrainSample sample{};
-    const float rawHeight = float(config.baseHeight) + (elevation - 0.5f) * float(config.heightVariation) - basin * kLakeDepth;
-    sample.height = std::clamp(static_cast<int>(std::lround(rawHeight)), WorldMinY + 8, WorldMaxY - 16);
-    sample.underwater = sample.height < config.seaLevel;
-    sample.beach = !sample.underwater && sample.height <= config.seaLevel + 1;
-
-    // Broad climate regions, plus a medium-scale term that creates transition
-    // belts close to the spawn point.
-    const float climate = valueNoise(config.seed ^ 0x68bc21ebu, x, z, 0.0007);
-    const float climateDetail = valueNoise(config.seed ^ 0x4f1bbcdcu, x, z, 0.020);
-    sample.temperature = std::clamp(0.50f + (climate - 0.5f) * 0.70f + (climateDetail - 0.5f) * 1.35f, 0.0f, 1.0f);
-    sample.moisture = valueNoise(config.seed ^ 0x02e5be93u, x, z, 0.0011);
-
-    if (sample.temperature < 0.48f)
-        sample.biome = Biome::Snowfield;
-    else if (sample.height <= config.baseHeight - 4 && sample.moisture < 0.30f)
-        sample.biome = Biome::Shore;
-    else if (sample.moisture > 0.52f)
-        sample.biome = Biome::Forest;
-    else if (sample.moisture < 0.22f)
-        sample.biome = Biome::Dryland;
-    else
-        sample.biome = Biome::Meadow;
-    return sample;
+    return values[static_cast<std::size_t>(level - kLowestLevel)];
+}
+float at(const std::array<float, kLevels>& values, int level) noexcept
+{
+    return values[static_cast<std::size_t>(level - kLowestLevel)];
 }
 
-struct SurfaceLayers {
-    BlockId top;
-    BlockId below;  // The three blocks under the top one.
-};
-
-SurfaceLayers surfaceLayers(const TerrainSample& sample)
+// How much a cave would cut out of the ground at this point; positive inside a cave. Three
+// kinds are mixed, like Minecraft's: big rooms ("cheese"), tunnels that wind about
+// ("spaghetti") and thin ones ("noodles").
+float caveMargin(const TerrainModel& terrain, const Corner& corner, int y)
 {
-    if (sample.underwater || sample.beach)
-        return { Blocks::Sand, Blocks::Sand };
-    switch (sample.biome) {
-        case Biome::Shore:
-            return { Blocks::Sand, Blocks::Sand };
-        case Biome::Dryland:
-            return { Blocks::Sand, Blocks::Clay };
-        case Biome::Snowfield:
-            return { Blocks::Snow, Blocks::Stone };
-        case Biome::Forest:
-            return { sample.moisture > 0.78f ? Blocks::Moss : Blocks::Grass, Blocks::Dirt };
-        case Biome::Meadow:
-            break;
+    const float depth = corner.shape.height - static_cast<float>(y);
+    const float protect = (corner.shape.height < static_cast<float>(terrain.seaLevel() + 2) ? 10.0f : 5.0f) * (1.0f - corner.open);
+    const float below = depth - protect;
+    if (below <= 0.0f)
+        return -1.0f;
+    const float nearBottom = smooth(static_cast<float>(y), -60.0f, -46.0f);
+    if (nearBottom <= 0.0f)
+        return -1.0f;
+
+    const double x = corner.x;
+    const double z = corner.z;
+    const double fy = y;
+
+    const float cheeseValue = static_cast<float>(terrain.cheeseNoise(x, fy, z));
+    // Rooms are not cut close to the surface, unless a cave opens there.
+    const float cheeseThreshold = 0.60f + 0.14f * (1.0f - smooth(below, 10.0f, 34.0f)) * (1.0f - corner.open);
+    float margin = (cheeseValue - cheeseThreshold) * 1.6f;
+
+    const float rarity = smooth(static_cast<float>(terrain.rarityNoise(corner.x, corner.z)), -0.5f, 0.25f);
+    const float a = static_cast<float>(terrain.tunnelNoiseA(x, fy, z));
+    const float b = static_cast<float>(terrain.tunnelNoiseB(x, fy, z));
+    const float tunnelRadius = std::sqrt(a * a + b * b);
+    margin = std::max(margin, (0.055f + 0.075f * rarity - tunnelRadius) * 6.0f);
+
+    if (below > 14.0f) {
+        const float c = static_cast<float>(terrain.noodleNoiseA(x, fy, z));
+        const float d = static_cast<float>(terrain.noodleNoiseB(x, fy, z));
+        margin = std::max(margin, (0.030f - std::sqrt(c * c + d * d)) * 6.0f);
     }
-    return { Blocks::Grass, Blocks::Dirt };
+
+    // Cut less, and so make rounder ends, where the ground is thin or the world is close to its floor.
+    margin -= (1.0f - smooth(below, 0.0f, 5.0f)) * 0.35f;
+    margin -= (1.0f - nearBottom) * 0.5f;
+    return margin;
 }
 
-void generateTerrain(VoxelWorld& world, const OverworldConfig& config, int firstX, int firstZ, WorldGenerationStats& stats)
+// Air, water or lava, for a block that a cave has cut out.
+BlockId caveFluid(const OverworldConfig& config, int x, int y, int z)
 {
-    for (int z = firstZ; z < firstZ + ChunkSize; ++z) {
-        for (int x = firstX; x < firstX + ChunkSize; ++x) {
-            const TerrainSample sample = sampleTerrain(config, x, z);
-            const SurfaceLayers layers = surfaceLayers(sample);
-            for (int y = WorldMinY; y <= sample.height; ++y) {
-                const BlockId block = y == sample.height ? layers.top : (y >= sample.height - 3 ? layers.below : Blocks::Stone);
-                if (world.setBlock(x, y, z, block))
-                    ++stats.blocksWritten;
+    if (y < kLavaLevel)
+        return Blocks::Lava;
+    if (y >= config.seaLevel - 2)
+        return Air;
+    // Pools: a cell of 24 x 16 x 24 blocks is flooded up to a level of its own, or not at all.
+    const std::uint32_t cell = hashCoords(config.seed ^ 0xaa91f3u, floorDiv(x, 24), floorDiv(y, 16), floorDiv(z, 24));
+    if (unitFloat(cell) > 0.40f)
+        return Air;
+    const int bottom = floorDiv(y, 16) * 16;
+    return y < bottom + 3 + static_cast<int>(unitFloat(mixBits(cell + 1)) * 13.0f) ? Blocks::Water : Air;
+}
+
+struct ColumnWork {
+    std::array<Corner, kCorners * kCorners> corners;
+    Corner& corner(int i, int j) { return corners[static_cast<std::size_t>(j * kCorners + i)]; }
+};
+
+// Fills the buffer with stone and air from the density, with the caves cut out. Returns, for
+// each block column, the highest block the density made solid, before the caves.
+void fillTerrain(const OverworldConfig& config,
+                 const TerrainModel& terrain,
+                 ColumnBuffer& buffer,
+                 std::array<int, ChunkSize * ChunkSize>& tops,
+                 WorldGenerationStats& stats)
+{
+    static thread_local ColumnWork work;
+    const int firstX = buffer.firstX();
+    const int firstZ = buffer.firstZ();
+
+    for (int j = 0; j < kCorners; ++j) {
+        for (int i = 0; i < kCorners; ++i) {
+            Corner& corner = work.corner(i, j);
+            corner.x = firstX + i * kDensityCell;
+            corner.z = firstZ + j * kDensityCell;
+            corner.shape = terrain.shape(corner.x, corner.z);
+            corner.ceilLevel = std::min(floorDiv(TerrainModel::ceilingOf(corner.shape), kDensityCell) + 1, kTerrainTopY / kDensityCell + 1);
+            const bool inland = corner.shape.height > static_cast<float>(config.seaLevel + 3);
+            corner.open = inland ? smooth(static_cast<float>(terrain.entranceNoise(corner.x, corner.z)), 0.35f, 0.65f) : 0.0f;
+        }
+    }
+    // Each corner needs values as high as the tallest cell it belongs to.
+    for (int j = 0; j < kCorners; ++j) {
+        for (int i = 0; i < kCorners; ++i) {
+            int level = work.corner(i, j).ceilLevel;
+            for (int dj = -1; dj <= 1; ++dj)
+                for (int di = -1; di <= 1; ++di)
+                    if (i + di >= 0 && i + di < kCorners && j + dj >= 0 && j + dj < kCorners)
+                        level = std::max(level, work.corner(i + di, j + dj).ceilLevel);
+            Corner& corner = work.corner(i, j);
+            corner.needLevel = level;
+            for (int k = kLowestLevel; k <= level; ++k) {
+                at(corner.density, k) = terrain.density(corner.shape, corner.x, k * kDensityCell, corner.z);
+                at(corner.cave, k) = config.generateCaves ? caveMargin(terrain, corner, k * kDensityCell) : -1.0f;
             }
-            for (int y = sample.height + 1; y < config.seaLevel; ++y)
-                if (world.setBlock(x, y, z, Blocks::Water))
-                    ++stats.blocksWritten;
+        }
+    }
+
+    tops.fill(WorldMinY - 1);
+    for (int lz = 0; lz < ChunkSize; ++lz) {
+        for (int lx = 0; lx < ChunkSize; ++lx) {
+            const int cellX = lx / kDensityCell;
+            const int cellZ = lz / kDensityCell;
+            const float fx = static_cast<float>(lx % kDensityCell) / static_cast<float>(kDensityCell);
+            const float fz = static_cast<float>(lz % kDensityCell) / static_cast<float>(kDensityCell);
+            const std::array<const Corner*, 4> c{ &work.corner(cellX, cellZ), &work.corner(cellX + 1, cellZ),
+                                                  &work.corner(cellX, cellZ + 1), &work.corner(cellX + 1, cellZ + 1) };
+            const std::array<float, 4> weight{ (1.0f - fx) * (1.0f - fz), fx * (1.0f - fz), (1.0f - fx) * fz, fx * fz };
+            int topLevel = 0;
+            for (const Corner* corner : c)
+                topLevel = std::max(topLevel, corner->ceilLevel);
+
+            const auto blend = [&](int level, bool caves) {
+                float sum = 0.0f;
+                for (std::size_t n = 0; n < 4; ++n)
+                    sum += weight[n] * at(caves ? c[n]->cave : c[n]->density, level);
+                return sum;
+            };
+
+            const int x = firstX + lx;
+            const int z = firstZ + lz;
+            float upperDensity = blend(topLevel, false);
+            float upperCave = blend(topLevel, true);
+            int& top = tops[static_cast<std::size_t>(lz * ChunkSize + lx)];
+            for (int level = topLevel - 1; level >= kLowestLevel; --level) {
+                const float lowerDensity = blend(level, false);
+                const float lowerCave = blend(level, true);
+                for (int step = kDensityCell - 1; step >= 0; --step) {
+                    const int y = level * kDensityCell + step;
+                    if (y > kColumnTopY)
+                        continue;
+                    const float t = static_cast<float>(step) / static_cast<float>(kDensityCell);
+                    if (mix(lowerDensity, upperDensity, t) <= 0.0f)
+                        continue;
+                    top = std::max(top, y);
+                    if (mix(lowerCave, upperCave, t) > 0.0f) {
+                        buffer.set(x, y, z, caveFluid(config, x, y, z));
+                        ++stats.caveBlocks;
+                    } else {
+                        buffer.set(x, y, z, Blocks::Stone);
+                    }
+                }
+                upperDensity = lowerDensity;
+                upperCave = lowerCave;
+            }
         }
     }
 }
 
-int treeSpawnPercent(const TerrainSample& sample) noexcept
+// The material of the block `depth` blocks below the top one of the column, or 0 to leave it.
+BlockId layerAt(const TerrainModel& terrain, const ColumnInfo& info, int x, int y, int z, int depth)
 {
-    if (sample.underwater || sample.beach)
-        return 0;
-    if (sample.temperature > 0.60f)
-        return 24;
-
-    switch (sample.biome) {
-        case Biome::Forest:
-            return 42;
-        case Biome::Meadow:
-            return 22;
-        case Biome::Dryland:
-            return 6;
-        case Biome::Snowfield:
-            return 12;
-        case Biome::Shore:
-            break;
-    }
+    if (depth == 0)
+        return info.topBlock;
+    if (depth <= info.fillerDepth)
+        return info.fillerBlock;
+    if (info.banded)
+        return depth <= info.fillerDepth + info.baseDepth ? badlandsBand(terrain, x, y, z) : BlockId{ 0 };
+    if (depth <= info.fillerDepth + info.baseDepth)
+        return info.baseBlock;
     return 0;
-}
-
-// `random` is the hash of the tree's cell; different bits drive different traits.
-void placeTree(VoxelWorld& world, int rootX, int rootZ, const TerrainSample& sample, std::uint32_t random, WorldGenerationStats& stats)
-{
-    const bool conifer = sample.temperature < 0.49f;
-    const bool autumn = !conifer && sample.temperature > 0.60f;
-    const BlockId wood = conifer ? Blocks::PineWood : ((random & 0x7u) == 0u ? Blocks::BirchWood : Blocks::Wood);
-    const BlockId leaves = conifer ? Blocks::PineLeaves : (autumn ? Blocks::AutumnLeaves : Blocks::Leaves);
-    const int trunkHeight = 4 + static_cast<int>((random >> 24) % 3u);
-    const int crownY = sample.height + trunkHeight;
-
-    for (int y = sample.height + 1; y <= crownY; ++y)
-        if (world.setBlock(rootX, y, rootZ, wood))
-            ++stats.blocksWritten;
-
-    // A square of leaves with its far corners cut off.
-    const auto placeLeafLayer = [&](int y, int radius) {
-        for (int dz = -radius; dz <= radius; ++dz)
-            for (int dx = -radius; dx <= radius; ++dx)
-                if (std::abs(dx) + std::abs(dz) <= radius + 1 && world.getBlock(rootX + dx, y, rootZ + dz) == Air &&
-                    world.setBlock(rootX + dx, y, rootZ + dz, leaves))
-                    ++stats.blocksWritten;
-    };
-
-    if (conifer) {
-        for (int layer = 0; layer < 5; ++layer)
-            placeLeafLayer(crownY - 2 + layer, std::max(0, 2 - layer / 2));
-    } else {
-        for (int offset = -1; offset <= 2; ++offset)
-            placeLeafLayer(crownY + offset, offset == 2 ? 1 : 2);
-    }
-    ++stats.treesCreated;
-}
-
-void generateTrees(VoxelWorld& world, const OverworldConfig& config, int firstX, int firstZ, WorldGenerationStats& stats)
-{
-    // One candidate per 4x4 cell, jittered by one block. The margin of the
-    // column is left empty so that a canopy stays inside it.
-    for (int cellZ = firstZ + 4; cellZ < firstZ + ChunkSize; cellZ += 4) {
-        for (int cellX = firstX + 4; cellX < firstX + ChunkSize; cellX += 4) {
-            const std::uint32_t random = hash2D(config.seed ^ 0xa511e9b3u, cellX, cellZ);
-            const int x = cellX + static_cast<int>(random % 3u) - 1;
-            const int z = cellZ + static_cast<int>((random >> 8) % 3u) - 1;
-            const TerrainSample sample = sampleTerrain(config, x, z);
-            if (static_cast<int>((random >> 16) % 100u) < treeSpawnPercent(sample))
-                placeTree(world, x, z, sample, random, stats);
-        }
-    }
 }
 
 }  // namespace
 
+const TerrainModel& terrainModel(const OverworldConfig& config)
+{
+    struct Cached {
+        std::uint32_t seed = 0;
+        int sea = 0;
+        std::unique_ptr<TerrainModel> model;
+    };
+    static thread_local Cached cache;
+    if (!cache.model || cache.seed != config.seed || cache.sea != config.seaLevel) {
+        cache.model = std::make_unique<TerrainModel>(config.seed, config.seaLevel);
+        cache.seed = config.seed;
+        cache.sea = config.seaLevel;
+    }
+    return *cache.model;
+}
+
+SurfaceSample sampleSurface(const OverworldConfig& config, int x, int z)
+{
+    const TerrainModel& terrain = terrainModel(config);
+    const ColumnInfo info = describeColumn(terrain, x, z);
+    if (info.flooded && info.iceCap)
+        return { config.seaLevel - 1, Blocks::Ice, false, info.biome };
+    return { info.top, info.topBlock, info.flooded, info.biome };
+}
+
 WorldGenerationStats generateColumn(VoxelWorld& world, const OverworldConfig& config, int chunkX, int chunkZ)
 {
     WorldGenerationStats stats{};
-    for (int y = TerrainMinChunkY; y <= TerrainMaxChunkY; ++y) {
-        if (!world.findChunk({ chunkX, y, chunkZ })) {
-            world.ensureChunk({ chunkX, y, chunkZ });
-            ++stats.chunksCreated;
+    // The bottom section is made with the column and never without it.
+    if (world.findChunk({ chunkX, WorldMinChunkY, chunkZ }))
+        return stats;
+
+    const TerrainModel& terrain = terrainModel(config);
+    const int firstX = chunkX * ChunkSize;
+    const int firstZ = chunkZ * ChunkSize;
+    ColumnBuffer buffer(firstX, firstZ);
+
+    std::array<int, ChunkSize * ChunkSize> tops{};
+    fillTerrain(config, terrain, buffer, tops, stats);
+
+    const int sea = config.seaLevel;
+    for (int lz = 0; lz < ChunkSize; ++lz) {
+        for (int lx = 0; lx < ChunkSize; ++lx) {
+            const int x = firstX + lx;
+            const int z = firstZ + lz;
+            const int top = tops[static_cast<std::size_t>(lz * ChunkSize + lx)];
+            if (top >= WorldMinY) {
+                for (int y = top + 1; y < sea; ++y)
+                    buffer.set(x, y, z, Blocks::Water);
+
+                const ColumnInfo info = describeColumn(terrain, x, z, top);
+                if (info.flooded && info.iceCap && top + 1 < sea)
+                    buffer.set(x, sea - 1, z, Blocks::Ice);
+
+                // The layers of the surface go onto the highest stone, which a cave opening may have lowered.
+                int surface = top;
+                while (surface > WorldMinY && surface > top - 6 && buffer.get(x, surface, z) != Blocks::Stone)
+                    --surface;
+                if (buffer.get(x, surface, z) == Blocks::Stone) {
+                    for (int depth = 0; surface - depth >= WorldMinY; ++depth) {
+                        const int y = surface - depth;
+                        if (buffer.get(x, y, z) != Blocks::Stone)
+                            break;
+                        const BlockId layer = layerAt(terrain, info, x, y, z, depth);
+                        if (layer == 0)
+                            break;
+                        buffer.set(x, y, z, layer);
+                    }
+                }
+            }
+
+            // Deepslate below y = 0, mixed in with the stone up to y = 8; bedrock at the bottom.
+            for (int y = WorldMinY; y < 8; ++y) {
+                const BlockId block = buffer.get(x, y, z);
+                if (block == Blocks::Stone) {
+                    const bool deep = y < 0 || unitFloat(hashCoords(config.seed ^ 0xdee95u, x, y, z)) < static_cast<float>(8 - y) / 8.0f;
+                    if (deep)
+                        buffer.set(x, y, z, Blocks::Deepslate);
+                }
+            }
+            buffer.set(x, WorldMinY, z, Blocks::Bedrock);
+            for (int y = WorldMinY + 1; y <= WorldMinY + 4; ++y)
+                if (unitFloat(hashCoords(config.seed ^ 0xbed40cu, x, y, z)) < static_cast<float>(WorldMinY + 5 - y) / 5.0f)
+                    buffer.set(x, y, z, Blocks::Bedrock);
         }
     }
 
-    const int firstX = chunkX * ChunkSize;
-    const int firstZ = chunkZ * ChunkSize;
-    generateTerrain(world, config, firstX, firstZ, stats);
+    FeatureStats features;
+    if (config.generateOres)
+        placeOres(buffer, config, features);
     if (config.generateTrees)
-        generateTrees(world, config, firstX, firstZ, stats);
+        placeTrees(buffer, config, terrain, features);
+    stats.treesCreated += features.trees;
+    stats.oreBlocks += features.oreBlocks;
+
+    // Every section from the bottom to the highest block.
+    const int topSection = floorDiv(buffer.highestBlock(), ChunkSize);
+    for (int sectionY = WorldMinChunkY; sectionY <= topSection; ++sectionY) {
+        VoxelChunk chunk;
+        chunk.assignBlocks(buffer.section(sectionY));
+        if (world.insertChunk({ chunkX, sectionY, chunkZ }, std::move(chunk))) {
+            ++stats.chunksCreated;
+            stats.blocksWritten += world.findChunk({ chunkX, sectionY, chunkZ })->nonAirCount();
+        }
+    }
     return stats;
+}
+
+SpawnSite findSpawnSite(const OverworldConfig& config)
+{
+    const TerrainModel& terrain = terrainModel(config);
+    const int sea = config.seaLevel;
+    // Rings around the origin, 16 blocks apart. The first dry, level place wins.
+    for (int ring = 0; ring <= 160; ++ring) {
+        for (int j = -ring; j <= ring; ++j) {
+            for (int i = -ring; i <= ring; ++i) {
+                if (std::max(std::abs(i), std::abs(j)) != ring)
+                    continue;
+                const int x = i * 16 + 8;
+                const int z = j * 16 + 8;
+                const int top = terrain.topSolid(x, z);
+                if (top < sea + 2 || top > sea + 28)
+                    continue;
+                const ColumnInfo info = describeColumn(terrain, x, z, top);
+                switch (info.biome) {
+                    case Biome::Beach:
+                    case Biome::SnowyBeach:
+                    case Biome::StonyShore:
+                    case Biome::River:
+                    case Biome::FrozenRiver:
+                    case Biome::Swamp:
+                    case Biome::IceSpikes:
+                    case Biome::Badlands:
+                    case Biome::JaggedPeaks:
+                    case Biome::FrozenPeaks:
+                    case Biome::StonyPeaks:
+                    case Biome::SnowySlopes:
+                    case Biome::Jungle:
+                        continue;
+                    default:
+                        break;
+                }
+                if (terrain.entranceNoise(x, z) > 0.25)
+                    continue;
+                // Level ground, with no water close by.
+                bool suitable = true;
+                for (int dz = -12; dz <= 12 && suitable; dz += 6) {
+                    for (int dx = -12; dx <= 12 && suitable; dx += 6) {
+                        const int nearby = terrain.topSolid(x + dx, z + dz);
+                        suitable = nearby >= sea + 1 && std::abs(nearby - top) <= (std::abs(dx) <= 6 && std::abs(dz) <= 6 ? 3 : 5);
+                    }
+                }
+                if (suitable)
+                    return { x, z };
+            }
+        }
+    }
+    return { 0, 0 };
 }
 
 }  // namespace Engine::Voxel

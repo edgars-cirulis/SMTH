@@ -74,8 +74,13 @@ class ChunkManager {
     bool isSolidBlock(int x, int y, int z) const;
     // Packed sky and block light (see packLight), or kUnknownLight where nothing is loaded.
     std::uint8_t getLight(int x, int y, int z) const;
+    // The highest section the terrain of the column was generated with, or WorldMinChunkY - 1 for a
+    // column that was not generated. Sections that only edits made do not count.
+    int terrainTopChunk(int x, int z) const;
     // True if the chunk is within the render radius of the last streaming update.
     bool isChunkRenderable(Int3 coord) const;
+    // The terrain settings of the world; fixed once the world is created.
+    const OverworldConfig& overworldConfig() const noexcept { return worldConfig; }
 
     // Everything changed with setBlock, including what was loaded.
     WorldEdits edits() const;
@@ -100,11 +105,13 @@ class ChunkManager {
     // Returns true if the column got sections back from the cache.
     bool restoreColumn(int x, int z, ChunkStreamingStats& stats);
     bool hasTerrain(int x, int z) const;
+    void recordTerrainTop(int x, int z, int chunkY);
     void applyEdits(int x, int z);
 
     mutable std::mutex worldMutex;
     VoxelWorld world;
     std::unordered_map<Int3, VoxelChunk, Int3Hash> cachedChunks;
+    std::unordered_map<std::uint64_t, int> terrainTops;  // By column; see terrainTopChunk.
     OverworldConfig worldConfig{};
     WorldEdits changes;
     std::uint64_t changeCount = 0;

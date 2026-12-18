@@ -8,8 +8,11 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <string_view>
+#include <system_error>
 
 namespace Engine::Gfx {
 
@@ -17,6 +20,9 @@ namespace {
 
 constexpr const char* kApplicationName = "NULL";
 constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
+// Compiled pipelines, kept between runs. Next to the executable, like the shaders.
+constexpr const char* kPipelineCachePath = "pipeline_cache.bin";
+constexpr std::uintmax_t kMaxPipelineCacheBytes = 64ull * 1024 * 1024;
 
 #if defined(NDEBUG)
 constexpr bool kEnableValidation = false;
@@ -49,17 +55,32 @@ std::vector<VkExtensionProperties> deviceExtensions(VkPhysicalDevice device)
     });
 }
 
-bool validationAvailable()
+bool debugUtilsAvailable()
+{
+    const auto extensions = enumerate<VkExtensionProperties>(
+        "vkEnumerateInstanceExtensionProperties",
+        [](std::uint32_t* count, VkExtensionProperties* out) { return vkEnumerateInstanceExtensionProperties(nullptr, count, out); });
+    return contains(extensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+}
+
+bool validationLayerAvailable()
 {
     const auto layers = enumerate<VkLayerProperties>(
         "vkEnumerateInstanceLayerProperties",
         [](std::uint32_t* count, VkLayerProperties* out) { return vkEnumerateInstanceLayerProperties(count, out); });
-    const auto extensions = enumerate<VkExtensionProperties>(
-        "vkEnumerateInstanceExtensionProperties",
-        [](std::uint32_t* count, VkExtensionProperties* out) { return vkEnumerateInstanceExtensionProperties(nullptr, count, out); });
-    return contains(extensions, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) &&
-           std::any_of(layers.begin(), layers.end(),
+    return std::any_of(layers.begin(), layers.end(),
                        [](const VkLayerProperties& layer) { return std::strcmp(layer.layerName, kValidationLayer) == 0; });
+}
+
+VkPresentModeKHR choosePresentMode(PresentMode wanted, const std::vector<VkPresentModeKHR>& available)
+{
+    const auto has = [&](VkPresentModeKHR mode) { return std::find(available.begin(), available.end(), mode) != available.end(); };
+    // FIFO is always available; the others fall back towards it.
+    if (wanted == PresentMode::Immediate && has(VK_PRESENT_MODE_IMMEDIATE_KHR))
+        return VK_PRESENT_MODE_IMMEDIATE_KHR;
+    if (wanted != PresentMode::Vsync && has(VK_PRESENT_MODE_MAILBOX_KHR))
+        return VK_PRESENT_MODE_MAILBOX_KHR;
+    return VK_PRESENT_MODE_FIFO_KHR;
 }
 
 VKAPI_ATTR VkBool32 VKAPI_CALL onDebugMessage(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
@@ -149,12 +170,13 @@ VulkanContext::LogicalDevice::~LogicalDevice()
         vkDestroyDevice(handle, nullptr);
 }
 
-VulkanContext::VulkanContext(Platform::Window& window) : window(window)
+VulkanContext::VulkanContext(Platform::Window& window, const GraphicsSettings& settings) : window(window), settings(settings)
 {
     createInstance();
     vkCheck(glfwCreateWindowSurface(instance.handle, window.handle(), nullptr, &instance.surface), "glfwCreateWindowSurface");
     pickPhysicalDevice();
     createDevice();
+    createPipelineCache();
     createFrameSlots();
     createSwapchain();
 }
@@ -163,6 +185,7 @@ VulkanContext::~VulkanContext()
 {
     // Members release their own handles; only the GPU has to be done with them.
     waitIdle();
+    savePipelineCache();
 }
 
 void VulkanContext::waitIdle() const
@@ -195,12 +218,17 @@ void VulkanContext::createInstance()
         throw std::runtime_error("GLFW found no way to create Vulkan surfaces on this system");
     std::vector<const char*> extensions(required, required + count);
 
+    // Names and labels help the graphics debuggers, so they are on in every build
+    // where the extension exists. The validation layer is for debug builds only.
     std::vector<const char*> layers;
-    const bool validate = kEnableValidation && validationAvailable();
+    const bool debugUtils = debugUtilsAvailable();
+    const bool validate = kEnableValidation && debugUtils && validationLayerAvailable();
     if (validate) {
         layers.push_back(kValidationLayer);
-        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        logInfo("Vulkan validation layer enabled");
     }
+    if (debugUtils)
+        extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
     const VkInstanceCreateInfo info{ .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
                                      .pApplicationInfo = &application,
@@ -210,6 +238,14 @@ void VulkanContext::createInstance()
                                      .ppEnabledExtensionNames = extensions.data() };
     vkCheck(vkCreateInstance(&info, nullptr, &instance.handle), "vkCreateInstance");
 
+    if (debugUtils) {
+        cmdBeginLabel =
+            reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(vkGetInstanceProcAddr(instance.handle, "vkCmdBeginDebugUtilsLabelEXT"));
+        cmdEndLabel =
+            reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(vkGetInstanceProcAddr(instance.handle, "vkCmdEndDebugUtilsLabelEXT"));
+        setObjectName =
+            reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(vkGetInstanceProcAddr(instance.handle, "vkSetDebugUtilsObjectNameEXT"));
+    }
     if (!validate)
         return;
     const auto createMessenger =
@@ -222,9 +258,6 @@ void VulkanContext::createInstance()
                                                                        VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT,
                                                         .pfnUserCallback = onDebugMessage };
     vkCheck(createMessenger(instance.handle, &messenger, nullptr, &instance.messenger), "vkCreateDebugUtilsMessengerEXT");
-    cmdBeginLabel =
-        reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(vkGetInstanceProcAddr(instance.handle, "vkCmdBeginDebugUtilsLabelEXT"));
-    cmdEndLabel = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(vkGetInstanceProcAddr(instance.handle, "vkCmdEndDebugUtilsLabelEXT"));
 }
 
 void VulkanContext::pickPhysicalDevice()
@@ -260,8 +293,11 @@ void VulkanContext::pickPhysicalDevice()
             bestScore = score;
             physical = candidate;
             physicalName = properties.deviceName;
+            deviceProperties = properties;
+            deviceLimits = properties.limits;
             deviceApiVersion = properties.apiVersion;
             graphicsFamily = family;
+            timestampBits = families[family].timestampValidBits;
             break;
         }
     }
@@ -291,21 +327,96 @@ void VulkanContext::createDevice()
                                                                .pNext = &synchronization2,
                                                                .dynamicRendering = VK_TRUE };
 
+    // Optional features, used when the device has them. Multi-draw needs both
+    // of its halves: many draws per call and a first instance in each.
+    VkPhysicalDeviceFeatures available{};
+    vkGetPhysicalDeviceFeatures(physical, &available);
+    multiDrawSupported = available.multiDrawIndirect && available.drawIndirectFirstInstance;
+    VkPhysicalDeviceFeatures enabled{};
+    enabled.multiDrawIndirect = multiDrawSupported ? VK_TRUE : VK_FALSE;
+    enabled.drawIndirectFirstInstance = multiDrawSupported ? VK_TRUE : VK_FALSE;
+    enabled.samplerAnisotropy = available.samplerAnisotropy;
+    anisotropyLimit = available.samplerAnisotropy ? std::max(1.0f, deviceLimits.maxSamplerAnisotropy) : 1.0f;
+
     const VkDeviceCreateInfo info{ .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                                    .pNext = &dynamicRendering,
                                    .queueCreateInfoCount = 1,
                                    .pQueueCreateInfos = &queueInfo,
                                    .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),
-                                   .ppEnabledExtensionNames = extensions.data() };
+                                   .ppEnabledExtensionNames = extensions.data(),
+                                   .pEnabledFeatures = &enabled };
     vkCheck(vkCreateDevice(physical, &info, nullptr, &logical.handle), "vkCreateDevice");
     vkGetDeviceQueue(device(), graphicsFamily, 0, &graphicsQueue);
 
     cmdBeginRendering = deviceProc<PFN_vkCmdBeginRendering>(device(), "vkCmdBeginRendering", "vkCmdBeginRenderingKHR");
     cmdEndRendering = deviceProc<PFN_vkCmdEndRendering>(device(), "vkCmdEndRendering", "vkCmdEndRenderingKHR");
     cmdPipelineBarrier2 = deviceProc<PFN_vkCmdPipelineBarrier2>(device(), "vkCmdPipelineBarrier2", "vkCmdPipelineBarrier2KHR");
+    cmdWriteTimestamp2 = deviceProc<PFN_vkCmdWriteTimestamp2>(device(), "vkCmdWriteTimestamp2", "vkCmdWriteTimestamp2KHR");
 
-    logInfo("GPU: {} (Vulkan {}.{}.{})", physicalName, VK_API_VERSION_MAJOR(deviceApiVersion), VK_API_VERSION_MINOR(deviceApiVersion),
-            VK_API_VERSION_PATCH(deviceApiVersion));
+    logInfo("GPU: {} (Vulkan {}.{}.{}), multi-draw {}, anisotropy up to {}x, timestamps {}", physicalName,
+            VK_API_VERSION_MAJOR(deviceApiVersion), VK_API_VERSION_MINOR(deviceApiVersion), VK_API_VERSION_PATCH(deviceApiVersion),
+            multiDrawSupported ? "on" : "off", anisotropyLimit, timestampBits > 0 ? "on" : "off");
+}
+
+void VulkanContext::createPipelineCache()
+{
+    std::vector<char> data;
+    std::error_code error;
+    if (std::filesystem::is_regular_file(kPipelineCachePath, error)) {
+        const std::uintmax_t size = std::filesystem::file_size(kPipelineCachePath, error);
+        if (!error && size > sizeof(VkPipelineCacheHeaderVersionOne) && size <= kMaxPipelineCacheBytes) {
+            std::ifstream file(kPipelineCachePath, std::ios::binary);
+            data.resize(static_cast<std::size_t>(size));
+            file.read(data.data(), static_cast<std::streamsize>(size));
+            // Only data written by this very device and driver is of any use.
+            bool matches = false;
+            if (file) {
+                VkPipelineCacheHeaderVersionOne header{};
+                std::memcpy(&header, data.data(), sizeof header);
+                matches = header.headerSize >= sizeof header && header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+                          header.vendorID == deviceProperties.vendorID && header.deviceID == deviceProperties.deviceID &&
+                          std::memcmp(header.pipelineCacheUUID, deviceProperties.pipelineCacheUUID, VK_UUID_SIZE) == 0;
+            }
+            if (!matches)
+                data.clear();
+        }
+    }
+
+    const VkPipelineCacheCreateInfo info{ .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
+                                          .initialDataSize = data.size(),
+                                          .pInitialData = data.empty() ? nullptr : data.data() };
+    VkPipelineCache cache{};
+    vkCheck(vkCreatePipelineCache(device(), &info, nullptr, &cache), "vkCreatePipelineCache");
+    cacheHandle = { device(), cache };
+}
+
+void VulkanContext::savePipelineCache() const noexcept
+{
+    // Best effort: a missing cache only makes the next start slower.
+    try {
+        const VkPipelineCache cache = cacheHandle.get();
+        if (!cache)
+            return;
+        std::size_t size = 0;
+        if (vkGetPipelineCacheData(device(), cache, &size, nullptr) != VK_SUCCESS || size == 0 || size > kMaxPipelineCacheBytes)
+            return;
+        std::vector<char> data(size);
+        if (vkGetPipelineCacheData(device(), cache, &size, data.data()) != VK_SUCCESS)
+            return;
+        // Written beside the target and moved over it, so that a crash cannot leave half a file.
+        const std::string temporary = std::string(kPipelineCachePath) + ".tmp";
+        {
+            std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+            file.write(data.data(), static_cast<std::streamsize>(size));
+            if (!file)
+                return;
+        }
+        std::error_code error;
+        std::filesystem::rename(temporary, kPipelineCachePath, error);
+        if (error)
+            std::filesystem::remove(temporary, error);
+    } catch (...) {
+    }
 }
 
 void VulkanContext::createFrameSlots()
@@ -366,8 +477,6 @@ void VulkanContext::createSwapchain()
     if (capabilities.maxImageCount != 0)
         imageCount = std::min(imageCount, capabilities.maxImageCount);
 
-    // FIFO is always available; MAILBOX is preferred for latency.
-    const bool mailbox = std::find(presentModes.begin(), presentModes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != presentModes.end();
     const VkSurfaceFormatKHR format = chooseSurfaceFormat(formats);
     swapchainFormat = format.format;
 
@@ -387,7 +496,7 @@ void VulkanContext::createSwapchain()
                                          .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
                                          .preTransform = capabilities.currentTransform,
                                          .compositeAlpha = chooseCompositeAlpha(capabilities.supportedCompositeAlpha),
-                                         .presentMode = mailbox ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR,
+                                         .presentMode = choosePresentMode(settings.presentMode, presentModes),
                                          .clipped = VK_TRUE };
     VkSwapchainKHR handle{};
     vkCheck(vkCreateSwapchainKHR(device(), &info, nullptr, &handle), "vkCreateSwapchainKHR");
@@ -402,37 +511,6 @@ void VulkanContext::createSwapchain()
         VkSemaphore semaphore{};
         vkCheck(vkCreateSemaphore(device(), &semaphoreInfo, nullptr, &semaphore), "vkCreateSemaphore");
         renderFinished.emplace_back(device(), semaphore);
-    }
-
-    // 4x multisampling when both the colour and the depth target support it.
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(physical, &properties);
-    const VkSampleCountFlags supported = properties.limits.framebufferColorSampleCounts & properties.limits.framebufferDepthSampleCounts;
-    samples = (supported & VK_SAMPLE_COUNT_4_BIT) ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT;
-
-    const VkImageCreateInfo depthInfo{ .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-                                       .imageType = VK_IMAGE_TYPE_2D,
-                                       .format = kDepthFormat,
-                                       .extent = { swapchainExtent.width, swapchainExtent.height, 1 },
-                                       .mipLevels = 1,
-                                       .arrayLayers = 1,
-                                       .samples = samples,
-                                       .tiling = VK_IMAGE_TILING_OPTIMAL,
-                                       .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT };
-    depth = Image(deviceRef(), depthInfo, VK_IMAGE_ASPECT_DEPTH_BIT);
-
-    msaaColor = Image();
-    if (samples != VK_SAMPLE_COUNT_1_BIT) {
-        const VkImageCreateInfo colorInfo{ .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-                                           .imageType = VK_IMAGE_TYPE_2D,
-                                           .format = swapchainFormat,
-                                           .extent = { swapchainExtent.width, swapchainExtent.height, 1 },
-                                           .mipLevels = 1,
-                                           .arrayLayers = 1,
-                                           .samples = samples,
-                                           .tiling = VK_IMAGE_TILING_OPTIMAL,
-                                           .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT };
-        msaaColor = Image(deviceRef(), colorInfo, VK_IMAGE_ASPECT_COLOR_BIT);
     }
 }
 
@@ -457,6 +535,8 @@ std::optional<Frame> VulkanContext::beginFrame()
     const VkFence fence = slot.inFlight.get();
     vkCheck(vkWaitForFences(device(), 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
     slot.retired.clear();
+    // Frames finish in order (they share render targets), so this one and every earlier one is done.
+    finishedFrames = std::max(finishedFrames, slot.serial);
 
     const VkResult acquired =
         vkAcquireNextImageKHR(device(), swapchain.get(), UINT64_MAX, slot.imageAvailable.get(), VK_NULL_HANDLE, &imageIndex);
@@ -499,6 +579,7 @@ void VulkanContext::endFrame()
     vkCheck(vkResetFences(device(), 1, &fence), "vkResetFences");
     vkCheck(vkQueueSubmit(graphicsQueue, 1, &submit, fence), "vkQueueSubmit");
     recording = false;
+    slot.serial = ++submittedFrames;
 
     const VkSwapchainKHR handle = swapchain.get();
     const VkPresentInfoKHR present{ .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
@@ -548,6 +629,21 @@ void VulkanContext::endLabel(VkCommandBuffer cmd) const
 {
     if (cmdEndLabel)
         cmdEndLabel(cmd);
+}
+
+void VulkanContext::setName(VkObjectType type, std::uint64_t handle, const char* name) const
+{
+    if (!setObjectName || !handle)
+        return;
+    const VkDebugUtilsObjectNameInfoEXT info{
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT, .objectType = type, .objectHandle = handle, .pObjectName = name
+    };
+    setObjectName(device(), &info);
+}
+
+void VulkanContext::writeTimestamp(VkCommandBuffer cmd, VkQueryPool pool, std::uint32_t index) const
+{
+    cmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, pool, index);
 }
 
 }  // namespace Engine::Gfx

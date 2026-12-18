@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <string>
 
 using namespace Engine::Voxel;
 
@@ -71,19 +72,21 @@ void testDiagonalNeighbour()
 void testEditedChunksJumpTheQueue()
 {
     ChunkManager manager(1);
-    manager.initializeStarterWorld();                    // Every chunk is waiting to be meshed.
-    assert(manager.setBlock(8, 200, 8, Blocks::Brick));  // Last in the usual order.
+    const StarterWorldStats stats = manager.initializeStarterWorld();  // Every chunk is waiting to be meshed.
+    const int x = floorDiv(stats.spawnX, ChunkSize) * ChunkSize + 8;
+    const int z = floorDiv(stats.spawnZ, ChunkSize) * ChunkSize + 8;
+    assert(manager.setBlock(x, 200, z, Blocks::Brick));  // Last in the usual order.
     manager.scheduleDirtyMeshes(1);
     manager.waitForMeshingIdle();
     const auto results = manager.takeCompletedMeshResults();
-    assert(std::any_of(results.begin(), results.end(),
-                       [](const ChunkMeshBuildResult& result) { return result.coordinate == Int3{ 0, 12, 0 }; }));
+    const Int3 edited{ floorDiv(x, ChunkSize), 12, floorDiv(z, ChunkSize) };
+    assert(std::any_of(results.begin(), results.end(), [&](const ChunkMeshBuildResult& result) { return result.coordinate == edited; }));
 }
 
-void moveAwayAndBack(ChunkManager& manager)
+void moveAwayAndBack(ChunkManager& manager, Int3 home)
 {
-    manager.updateStreaming({ 20, 0, 20 }, 2, 64);
-    manager.updateStreaming({ 0, 0, 0 }, 2, 64);
+    manager.updateStreaming({ home.x + 20, 0, home.z + 20 }, 2, 64);
+    manager.updateStreaming(home, 2, 64);
 }
 
 void testPersistence(const std::filesystem::path& file)
@@ -92,26 +95,34 @@ void testPersistence(const std::filesystem::path& file)
     assert(!loadWorld(file, kDefaultWorldSeed));
 
     int groundY = WorldMaxY;
+    int originX = 0;  // A block in the middle of the column the player starts in.
+    int originZ = 0;
     {
         ChunkManager manager(1);
-        manager.initializeStarterWorld();
+        const StarterWorldStats stats = manager.initializeStarterWorld();
         assert(manager.edits().size() == 0 && manager.editCount() == 0);
+        originX = floorDiv(stats.spawnX, ChunkSize) * ChunkSize;
+        originZ = floorDiv(stats.spawnZ, ChunkSize) * ChunkSize;
+        const int x = originX + 8;
+        const int z = originZ + 8;
 
-        while (manager.getBlock(8, groundY, 8) == Air)
+        while (groundY > WorldMinY && manager.getBlock(x, groundY, z) == Air)
             --groundY;
-        assert(manager.setBlock(8, groundY, 8, Air));         // Dig.
-        assert(manager.setBlock(8, 200, 8, Blocks::Brick));   // Build above the terrain.
-        assert(!manager.setBlock(8, 200, 8, Blocks::Brick));  // No change, no edit.
+        assert(groundY > WorldMinY);
+        assert(manager.setBlock(x, groundY, z, Air));         // Dig.
+        assert(manager.setBlock(x, 200, z, Blocks::Brick));   // Build above the terrain.
+        assert(!manager.setBlock(x, 200, z, Blocks::Brick));  // No change, no edit.
         assert(manager.edits().size() == 2 && manager.editCount() == 2);
 
         // A column outside the starter area.
-        manager.updateStreaming({ 10, 0, 0 }, 1, 64);
-        assert(manager.setBlock(165, 120, 5, Blocks::Sand));
+        const Int3 away{ floorDiv(originX, ChunkSize) + 10, 0, floorDiv(originZ, ChunkSize) };
+        manager.updateStreaming(away, 1, 64);
+        assert(manager.setBlock(originX + 165, 120, originZ + 5, Blocks::Sand));
 
         // Unloading and returning keeps the edits.
-        moveAwayAndBack(manager);
-        assert(manager.getBlock(8, groundY, 8) == Air);
-        assert(manager.getBlock(8, 200, 8) == Blocks::Brick);
+        moveAwayAndBack(manager, { floorDiv(originX, ChunkSize), 0, floorDiv(originZ, ChunkSize) });
+        assert(manager.getBlock(x, groundY, z) == Air);
+        assert(manager.getBlock(x, 200, z) == Blocks::Brick);
 
         saveWorld(file, kDefaultWorldSeed, manager.edits());
         saveWorld(file, kDefaultWorldSeed, manager.edits());  // Replaces the file.
@@ -121,11 +132,11 @@ void testPersistence(const std::filesystem::path& file)
     auto saved = loadWorld(file, kDefaultWorldSeed);
     assert(saved && saved->size() == 3);
     manager.initializeStarterWorld(kDefaultWorldSeed, std::move(*saved));
-    assert(manager.getBlock(8, groundY, 8) == Air);
-    assert(manager.getBlock(8, 200, 8) == Blocks::Brick);
-    assert(manager.getBlock(165, 120, 5) == Air);  // Not generated yet.
-    manager.updateStreaming({ 10, 0, 0 }, 1, 64);
-    assert(manager.getBlock(165, 120, 5) == Blocks::Sand);
+    assert(manager.getBlock(originX + 8, groundY, originZ + 8) == Air);
+    assert(manager.getBlock(originX + 8, 200, originZ + 8) == Blocks::Brick);
+    assert(manager.getBlock(originX + 165, 120, originZ + 5) == Air);  // Not generated yet.
+    manager.updateStreaming({ floorDiv(originX, ChunkSize) + 10, 0, floorDiv(originZ, ChunkSize) }, 1, 64);
+    assert(manager.getBlock(originX + 165, 120, originZ + 5) == Blocks::Sand);
     assert(manager.edits().size() == 3);  // Still there for the next save.
 }
 
@@ -137,6 +148,27 @@ bool refuses(const std::filesystem::path& file, std::uint32_t seed)
         return true;
     }
     return false;
+}
+
+// A save from an older generator is told apart from a damaged one, so that the game can keep it.
+void testOutdatedSave(const std::filesystem::path& file)
+{
+    std::string data = "CSOSWRLD";
+    const auto put = [&](std::uint32_t value) {
+        for (int i = 0; i < 4; ++i)
+            data.push_back(static_cast<char>((value >> (8 * i)) & 0xffu));
+    };
+    put(1);  // The first generator.
+    put(kDefaultWorldSeed);
+    put(0);
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << data;
+    bool outdated = false;
+    try {
+        loadWorld(file, kDefaultWorldSeed);
+    } catch (const OutdatedWorldSave&) {
+        outdated = true;
+    }
+    assert(outdated);
 }
 
 void testDamagedSaves(const std::filesystem::path& file)
@@ -160,6 +192,7 @@ int main()
     const std::filesystem::path file = std::filesystem::temp_directory_path() / "csos_block_editing_smoke.sav";
     testPersistence(file);
     testDamagedSaves(file);
+    testOutdatedSave(file);
     std::filesystem::remove(file);
     std::cout << "Block editing smoke passed\n";
     return 0;

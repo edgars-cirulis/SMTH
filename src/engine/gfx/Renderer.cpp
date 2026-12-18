@@ -16,22 +16,41 @@ namespace {
 // The overlay needs roughly 90k vertices.
 constexpr std::size_t kOverlayVertexCapacity = 128 * 1024;
 constexpr float kWorldStatsInterval = 0.25f;
-// Distance fog, in blocks. Underwater the shaders use their own, shorter range.
-constexpr float kFogStart = 58.0f;
-constexpr float kFogEnd = 190.0f;
+// Distance fog reaches full strength shortly before the edge of what is drawn, so that neither
+// the edge of the loaded chunks nor the end of the distant terrain shows. Underwater the shaders
+// use their own, shorter range.
+constexpr float kFogEndFraction = 0.94f;
+constexpr float kMinFogEnd = 48.0f;
+constexpr float kMinFogStart = 40.0f;
+// It starts within this share of the loaded distance, and no later than a quarter of its end.
+constexpr float kFogStartLoadedFraction = 0.35f;
+constexpr float kFogStartEndFraction = 0.25f;
 constexpr VkClearColorValue kClearColor{ { 0.05f, 0.06f, 0.08f, 1.0f } };
 }  // namespace
 
-Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world)
-    : context(context), world(world), uploader(context), chunks(context, uploader, world), atlas(context, uploader), shadowMap(context)
+Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world, const GraphicsSettings& settings)
+    : context(context)
+    , world(world)
+    , settings(settings)
+    , uploader(context)
+    , chunks(context, uploader, world, settings)
+    , farTerrain(context, uploader, chunks.meshArena(), settings)
+    , atlas(context, uploader, settings)
+    , shadowMap(context, static_cast<std::uint32_t>(settings.shadowResolution))
+    , post(context, settings)
+    , timer(context)
 {
     createFrameResources();
     layouts = createPipelineLayouts(context.device(), frameSetLayout.get(), atlas.setLayout());
-    pipelines = createPipelines(context.device(), layouts, context.colorFormat(), context.sampleCount());
+    pipelines = createPipelines(context, layouts, pipelineTargets(), settings.textureFilter == TextureFilter::Pixelated);
     pipelineColorFormat = context.colorFormat();
-    pipelineSamples = context.sampleCount();
     chunks.uploadAll();
     logInfo("Renderer ready on {}", context.deviceName());
+}
+
+PipelineTargets Renderer::pipelineTargets() const
+{
+    return { .sceneFormat = PostProcess::kHdrFormat, .sceneSamples = post.samples(), .outputFormat = context.colorFormat() };
 }
 
 Renderer::~Renderer()
@@ -91,30 +110,47 @@ void Renderer::createFrameResources()
 
 void Renderer::drawFrame(const Render::RenderScene& scene)
 {
-    // Pipelines only depend on the swapchain format, which rarely changes.
-    if (context.colorFormat() != pipelineColorFormat || context.sampleCount() != pipelineSamples) {
+    // The render targets follow the size of the window; the pipelines that write the
+    // swapchain follow its format, which rarely changes.
+    if (context.extent().width != post.windowExtent().width || context.extent().height != post.windowExtent().height) {
         context.waitIdle();
-        pipelines = createPipelines(context.device(), layouts, context.colorFormat(), context.sampleCount());
+        post.resize();
+    }
+    if (context.colorFormat() != pipelineColorFormat) {
+        context.waitIdle();
+        pipelines = createPipelines(context, layouts, pipelineTargets(), settings.textureFilter == TextureFilter::Pixelated);
+        post.rebuildPipelines();
         pipelineColorFormat = context.colorFormat();
-        pipelineSamples = context.sampleCount();
     }
 
     const std::optional<Frame> frame = context.beginFrame();
     if (!frame)
         return;
     const FrameResources& resources = frames[frame->slot];
+    timer.collect(frame->slot);
 
     const Render::CameraView& camera = scene.camera;
     chunks.update(scene.originChunk);
+    farTerrain.update(world.overworldConfig(), scene.originChunk);
     chunks.prepareFrame(scene.originChunk, Render::Frustum(camera.proj * camera.view));
     atlas.stream(chunks.nearestDistance(camera.position), scene.timeSeconds);
 
-    const Render::ShadowCascades cascades = Render::fitShadowCascades(camera, scene.sun.direction, chunks.bounds(), ShadowMap::kResolution);
+    const Render::ShadowCascades cascades = Render::fitShadowCascades(camera, scene.sun.direction, chunks.bounds(), shadowMap.resolution());
+    chunks.buildDrawLists(frame->slot, cascades.viewProj);
     writeUniforms(resources, scene, cascades);
     const std::uint32_t overlayVertexCount = writeOverlay(resources, scene);
 
+    timer.begin(frame->cmd, frame->slot);
     recordShadows(*frame, cascades);
-    recordMainPass(*frame, scene, overlayVertexCount);
+    timer.mark(frame->cmd, frame->slot, GpuTimer::ShadowsDone);
+    recordScene(*frame, scene);
+    timer.mark(frame->cmd, frame->slot, GpuTimer::SceneDone);
+    // Bloom is skipped while a debug view shows raw values.
+    if (scene.debugView == Render::DebugView::Off && post.bloomEnabled())
+        post.recordBloom(frame->cmd);
+    timer.mark(frame->cmd, frame->slot, GpuTimer::BloomDone);
+    recordComposite(*frame, scene, overlayVertexCount);
+    timer.mark(frame->cmd, frame->slot, GpuTimer::FrameEnd);
     context.endFrame();
 }
 
@@ -134,12 +170,14 @@ void Renderer::writeUniforms(const FrameResources& resources,
     uniforms.cascadeBlendFraction = Render::kCascadeBlendFraction;
     uniforms.shadowDepthRange = cascades.depthRange;
     uniforms.debugView = static_cast<std::uint32_t>(scene.debugView);
-    uniforms.manualSrgb = context.colorFormatIsSrgb() ? 0u : 1u;
     const Render::Atmosphere& sky = scene.atmosphere;
     uniforms.skyZenith = glm::vec4(sky.zenith, sky.starVisibility);
     uniforms.skyHorizon = glm::vec4(sky.horizon, sky.twilight);
     uniforms.fogColor = glm::vec4(sky.fog, sky.underwater);
-    uniforms.fogRange = glm::vec4(kFogStart, kFogEnd, sky.dayAmount, scene.timeSeconds);
+    const float fogEnd = std::max(kMinFogEnd, kFogEndFraction * farTerrain.visibleBlocks());
+    const float fogStart =
+        std::max(kMinFogStart, std::min(kFogStartEndFraction * fogEnd, kFogStartLoadedFraction * farTerrain.loadedBlocks()));
+    uniforms.fogRange = glm::vec4(fogStart, fogEnd, sky.dayAmount, scene.timeSeconds);
     uniforms.ambientSky = glm::vec4(sky.ambientSky, 0.0f);
     uniforms.ambientGround = glm::vec4(sky.ambientGround, 0.0f);
     uniforms.worldOrigin =
@@ -157,10 +195,14 @@ std::uint32_t Renderer::writeOverlay(const FrameResources& resources, const Rend
         }
         Render::drawDiagnosticsOverlay(canvas, {
                                                    .request = *scene.overlay,
-                                                   .geometry = chunks.stats(),
+                                                   .geometry = geometryStats(),
+                                                   .gpu = gpuTimings(),
                                                    .world = worldStats,
                                                    .width = context.extent().width,
                                                    .height = context.extent().height,
+                                                   .sceneWidth = post.sceneExtent().width,
+                                                   .sceneHeight = post.sceneExtent().height,
+                                                   .msaaSamples = static_cast<std::uint32_t>(post.samples()),
                                                    .fovRadians = scene.camera.fovRadians,
                                                    .debugView = scene.debugView,
                                                    .gpuName = context.deviceName(),
@@ -194,85 +236,15 @@ void Renderer::recordShadows(const Frame& frame, const Render::ShadowCascades& c
     shadowMap.render(cmd, [&](std::uint32_t cascade) {
         vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, offsetof(Render::VoxelPush, shadowViewProj), sizeof(glm::mat4),
                            &cascades.viewProj[cascade]);
-        chunks.drawAll(cmd, layout);
+        chunks.draw(cmd, frame.slot, cascadeList(cascade));
     });
     context.endLabel(cmd);
 }
 
-void Renderer::recordMainPass(const Frame& frame, const Render::RenderScene& scene, std::uint32_t overlayVertexCount)
+void Renderer::recordScene(const Frame& frame, const Render::RenderScene& scene)
 {
     const VkCommandBuffer cmd = frame.cmd;
-    const VkExtent2D extent = context.extent();
-    const Image& depth = context.depthBuffer();
-    const bool multisampled = context.sampleCount() != VK_SAMPLE_COUNT_1_BIT;
-
-    // Both attachments are cleared, so their old contents are discarded. The
-    // colour stage chains with the acquire semaphore; the depth stages wait for
-    // the previous frame, which shares the depth buffer.
-    constexpr VkPipelineStageFlags2 kDepthStages =
-        VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
-    VkImageMemoryBarrier2 color{ .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                                 .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                 .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                 .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                                 .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                                 .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                 .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                 .image = frame.colorImage,
-                                 .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
-    const VkImageMemoryBarrier2 depthBarrier{ .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                                              .srcStageMask = kDepthStages,
-                                              .srcAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                                              .dstStageMask = kDepthStages,
-                                              .dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-                                                               VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                                              .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                                              .newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                                              .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                              .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                              .image = depth.handle(),
-                                              .subresourceRange = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 } };
-    // The multisampled target is shared by the frames in flight, like the depth buffer.
-    VkImageMemoryBarrier2 multisampledBarrier = color;
-    multisampledBarrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-    multisampledBarrier.image = context.multisampledColor().handle();
-    std::array<VkImageMemoryBarrier2, 3> toAttachments{ color, depthBarrier, multisampledBarrier };
-    context.barrier(cmd, std::span(toAttachments).first(multisampled ? 3 : 2));
-
-    // With multisampling the scene is drawn into the shared target and averaged
-    // into the swapchain image at the end of the pass; the samples are then not needed.
-    VkRenderingAttachmentInfo colorAttachment{ .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                                               .imageView = frame.colorView,
-                                               .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                               .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-                                               .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-                                               .clearValue = { .color = kClearColor } };
-    if (multisampled) {
-        colorAttachment.imageView = context.multisampledColor().view();
-        colorAttachment.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
-        colorAttachment.resolveImageView = frame.colorView;
-        colorAttachment.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    }
-    const VkRenderingAttachmentInfo depthAttachment{ .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                                                     .imageView = depth.view(),
-                                                     .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-                                                     .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-                                                     .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-                                                     .clearValue = { .depthStencil = { 1.0f, 0 } } };
-    const VkRenderingInfo rendering{ .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-                                     .renderArea = { { 0, 0 }, extent },
-                                     .layerCount = 1,
-                                     .colorAttachmentCount = 1,
-                                     .pColorAttachments = &colorAttachment,
-                                     .pDepthAttachment = &depthAttachment };
-    context.beginRendering(cmd, rendering);
-
-    const VkViewport viewport{ 0.0f, 0.0f, float(extent.width), float(extent.height), 0.0f, 1.0f };
-    const VkRect2D scissor{ { 0, 0 }, extent };
-    vkCmdSetViewport(cmd, 0, 1, &viewport);
-    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    post.beginScene(cmd, kClearColor);
 
     context.beginLabel(cmd, "sky");
     const Render::CameraView& camera = scene.camera;
@@ -283,7 +255,6 @@ void Renderer::recordMainPass(const Frame& frame, const Render::RenderScene& sce
                                .up = camera.up,
                                .time = scene.timeSeconds,
                                .sunDirection = scene.atmosphere.sunDirection,
-                               .manualSrgb = context.colorFormatIsSrgb() ? 0.0f : 1.0f,
                                .moonDirection = scene.atmosphere.moonDirection,
                                .starVisibility = scene.atmosphere.starVisibility,
                                .zenith = scene.atmosphere.zenith,
@@ -301,13 +272,25 @@ void Renderer::recordMainPass(const Frame& frame, const Render::RenderScene& sce
     const std::array<VkDescriptorSet, 2> sets{ frames[frame.slot].set, atlas.set() };
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.voxel.get());
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.voxel.get(), 0, sets.size(), sets.data(), 0, nullptr);
-    chunks.drawVisible(cmd, layouts.voxel.get());
+    chunks.draw(cmd, frame.slot, DrawList::Visible);
     context.endLabel(cmd);
+
+    // The terrain beyond the chunks. It comes after them so that their pixels are drawn first
+    // and the depth test spares the hidden ones.
+    context.beginLabel(cmd, "distant terrain");
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.distant.get());
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.distant.get(), 0, sets.size(), sets.data(), 0, nullptr);
+    farTerrain.draw(cmd, layouts.distant.get(), Render::Frustum(camera.proj * camera.view), scene.originChunk,
+                    chunks.completeRadiusChunks());
+    context.endLabel(cmd);
+    // The distant terrain has push constants of its own, which makes its layout incompatible with
+    // the one the chunks use: the sets have to be bound again for the layout that follows.
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.voxel.get(), 0, sets.size(), sets.data(), 0, nullptr);
 
     // Water last: it blends with everything that is already drawn.
     context.beginLabel(cmd, "water");
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.water.get());
-    chunks.drawVisibleWater(cmd, layouts.voxel.get());
+    chunks.draw(cmd, frame.slot, DrawList::Water);
     context.endLabel(cmd);
 
     if (scene.targetBlock) {
@@ -323,8 +306,22 @@ void Renderer::recordMainPass(const Frame& frame, const Render::RenderScene& sce
         context.endLabel(cmd);
     }
 
+    post.endScene(cmd);
+}
+
+void Renderer::recordComposite(const Frame& frame, const Render::RenderScene& scene, std::uint32_t overlayVertexCount)
+{
+    const VkCommandBuffer cmd = frame.cmd;
+    post.beginComposite(cmd, frame,
+                        { .debugView = static_cast<std::uint32_t>(scene.debugView),
+                          .manualSrgb = !context.colorFormatIsSrgb(),
+                          .timeSeconds = scene.timeSeconds,
+                          .bloom = true });
+
+    // The overlay is drawn at the size of the window, over the finished picture.
     if (overlayVertexCount > 0) {
         context.beginLabel(cmd, "overlay");
+        const VkExtent2D extent = context.extent();
         const Render::OverlayPush push{ .viewportSize = { float(extent.width), float(extent.height) } };
         const VkBuffer vertices = frames[frame.slot].overlayVertices.handle();
         const VkDeviceSize offset = 0;
@@ -335,17 +332,28 @@ void Renderer::recordMainPass(const Frame& frame, const Render::RenderScene& sce
         context.endLabel(cmd);
     }
 
-    context.endRendering(cmd);
+    post.endComposite(cmd, frame);
+}
 
-    color.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-    color.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
-    // Presentation waits on the submit semaphore; naming a stage here makes the
-    // layout transition happen before that semaphore signals.
-    color.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
-    color.dstAccessMask = 0;
-    color.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    color.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    context.barrier(cmd, { &color, 1 });
+Render::GeometryStats Renderer::geometryStats() const
+{
+    Render::GeometryStats stats = chunks.stats();
+    const FarTerrainRenderer::Stats& distant = farTerrain.stats();
+    stats.distantTiles = distant.tiles;
+    stats.distantDrawn = distant.drawn;
+    stats.distantBytes = distant.bytes;
+    return stats;
+}
+
+Render::GpuTimings Renderer::gpuTimings() const
+{
+    const GpuTimer::Timings& t = timer.timings();
+    return { .valid = t.valid,
+             .shadowMs = t.shadowMs,
+             .sceneMs = t.sceneMs,
+             .bloomMs = t.bloomMs,
+             .compositeMs = t.compositeMs,
+             .totalMs = t.totalMs };
 }
 
 }  // namespace Engine::Gfx

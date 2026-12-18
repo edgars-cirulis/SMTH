@@ -4,18 +4,19 @@
 
 namespace Engine::Gfx {
 
-ShadowMap::ShadowMap(VulkanContext& context) : context(context)
+ShadowMap::ShadowMap(VulkanContext& context, std::uint32_t resolution) : context(context), size(resolution)
 {
     const VkImageCreateInfo imageInfo{ .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                                        .imageType = VK_IMAGE_TYPE_2D,
                                        .format = kDepthFormat,
-                                       .extent = { kResolution, kResolution, 1 },
+                                       .extent = { size, size, 1 },
                                        .mipLevels = 1,
                                        .arrayLayers = Render::kShadowCascadeCount,
                                        .samples = VK_SAMPLE_COUNT_1_BIT,
                                        .tiling = VK_IMAGE_TILING_OPTIMAL,
                                        .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT };
     image = Image(context.deviceRef(), imageInfo, VK_IMAGE_ASPECT_DEPTH_BIT);
+    context.name(image.handle(), "shadow cascades");
 
     for (std::uint32_t layer = 0; layer < Render::kShadowCascadeCount; ++layer)
         layerViews[layer] =
@@ -51,8 +52,8 @@ void ShadowMap::render(VkCommandBuffer cmd, const std::function<void(std::uint32
     };
     context.barrier(cmd, { &barrier, 1 });
 
-    const VkViewport viewport{ 0.0f, 0.0f, float(kResolution), float(kResolution), 0.0f, 1.0f };
-    const VkRect2D scissor{ { 0, 0 }, { kResolution, kResolution } };
+    const VkViewport viewport{ 0.0f, 0.0f, float(size), float(size), 0.0f, 1.0f };
+    const VkRect2D scissor{ { 0, 0 }, { size, size } };
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 

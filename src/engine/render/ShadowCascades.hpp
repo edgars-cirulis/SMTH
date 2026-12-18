@@ -55,4 +55,11 @@ ShadowCascades fitShadowCascades(const CameraView& camera,
                                  std::span<const Aabb> casters,
                                  std::uint32_t resolution);
 
+// Whether geometry in `box` (world bounds) can shadow anything a cascade covers. A
+// caster's shadow lands where the cascade's footprint, seen along the sun, meets it,
+// so only the box's position across the light matters, not how far it is from the
+// sun. `margin` widens the footprint, in fractions of its half width. Conservative:
+// it never rejects a box that overlaps the footprint.
+bool cascadeNeedsCaster(const glm::mat4& cascadeViewProj, const Aabb& box, float margin = 0.01f);
+
 }  // namespace Engine::Render

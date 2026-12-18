@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project("NULL" LANGUAGES C CXX)
+project("NULL Voxel Engine" LANGUAGES C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -41,7 +41,12 @@ add_library(voxel_core STATIC
   src/engine/voxel/VoxelWorld.cpp
   src/engine/voxel/GreedyMesher.cpp
   src/engine/voxel/Lighting.cpp
+  src/engine/voxel/Noise.cpp
+  src/engine/voxel/Terrain.cpp
+  src/engine/voxel/Biomes.cpp
+  src/engine/voxel/Features.cpp
   src/engine/voxel/WorldGenerator.cpp
+  src/engine/voxel/FarTerrainMesh.cpp
   src/engine/voxel/DungeonBuilder.cpp
   src/engine/voxel/StarterWorld.cpp
   src/engine/voxel/ChunkManager.cpp
@@ -52,6 +57,13 @@ target_link_libraries(voxel_core PUBLIC Threads::Threads)
 
 add_library(texture_core STATIC src/engine/gfx/TextureMipChain.cpp)
 csos_configure_target(texture_core)
+
+# Settings file and GPU memory bookkeeping: plain C++, no GPU needed.
+add_library(engine_core STATIC
+  src/engine/core/Settings.cpp
+  src/engine/gfx/RangeAllocator.cpp
+)
+csos_configure_target(engine_core)
 
 # Camera, shadow, overlay and player code: needs GLM but no GPU or window.
 if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
@@ -91,7 +103,11 @@ if (NULL_BUILD_GAME)
 
   add_library(engine STATIC
     src/engine/gfx/ChunkRenderer.cpp
+    src/engine/gfx/FarTerrainRenderer.cpp
+    src/engine/gfx/GpuTimer.cpp
+    src/engine/gfx/PostProcess.cpp
     src/engine/gfx/MaterialAtlas.cpp
+    src/engine/gfx/MeshArena.cpp
     src/engine/gfx/Pipelines.cpp
     src/engine/gfx/Renderer.cpp
     src/engine/gfx/Resources.cpp
@@ -103,7 +119,7 @@ if (NULL_BUILD_GAME)
     src/engine/platform/Window.cpp
   )
   csos_configure_target(engine)
-  target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw game_core texture_core)
+  target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw game_core texture_core engine_core)
   # Keeps GLFW from pulling in OpenGL headers.
   target_compile_definitions(engine PUBLIC GLFW_INCLUDE_NONE)
 
@@ -175,6 +191,15 @@ if (NULL_BUILD_GAME)
   add_dependencies(NULL NULLRuntimeFiles)
 endif()
 
+# --- Tools -------------------------------------------------------------------
+
+option(NULL_BUILD_TOOLS "Build the terrain preview tool" ON)
+if (NULL_BUILD_TOOLS)
+  add_executable(terrain_preview tools/terrain_preview.cpp)
+  csos_configure_target(terrain_preview)
+  target_link_libraries(terrain_preview PRIVATE voxel_core)
+endif()
+
 # --- Tests -------------------------------------------------------------------
 
 include(CTest)
@@ -189,15 +214,21 @@ if (BUILD_TESTING)
   endfunction()
 
   csos_add_test(voxel_world_smoke voxel_core)
+  csos_add_test(terrain_generator_smoke voxel_core)
   csos_add_test(voxel_chunk_mesh_smoke voxel_core)
   csos_add_test(voxel_ao_smoke voxel_core)
   csos_add_test(chunk_manager_smoke voxel_core)
   csos_add_test(block_editing_smoke voxel_core)
   csos_add_test(lighting_smoke voxel_core)
   csos_add_test(texture_mip_streaming_smoke texture_core)
+  csos_add_test(range_allocator_smoke engine_core)
+  csos_add_test(settings_smoke engine_core)
+  csos_add_test(packed_vertex_smoke voxel_core)
+  csos_add_test(far_terrain_smoke voxel_core)
   if (TARGET game_core)
     csos_add_test(atmosphere_smoke game_core)
     csos_add_test(shadow_cascades_smoke game_core)
+    csos_add_test(shadow_cull_smoke game_core)
     csos_add_test(player_smoke game_core)
   endif()
 endif()

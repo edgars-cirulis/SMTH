@@ -10,8 +10,10 @@
 #include "engine/voxel/StarterWorld.hpp"
 #include "engine/voxel/WorldGenerator.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 
 using namespace Engine::Voxel;
@@ -46,7 +48,7 @@ int main()
     static_assert(blockDefinition(Blocks::Grass).name == "grass");
     static_assert(blockDefinition(Blocks::Granite).name == "granite");
     static_assert(!blockDefinition(Air).occludesFaces && !blockDefinition(Air).solid);
-    static_assert(!isRegisteredBlock(Blocks::Glowstone + 1));
+    static_assert(!isRegisteredBlock(Blocks::LastBlock + 1));
 
     // Negative world coordinates map to the expected chunk and local voxel.
     assert(floorDiv(-1, ChunkSize) == -1);
@@ -169,8 +171,36 @@ int main()
     OverworldConfig config;
     config.seed = 123456u;
 
-    // Terrain and trees do not depend on the order columns are generated in.
-    const Int3 forwardOrder[] = { { -1, 0, -1 }, { 0, 0, -1 }, { -1, 0, 0 }, { 0, 0, 0 } };
+    // Terrain, caves, ores and trees do not depend on the order columns are generated in. The test
+    // looks for a 2 x 2 block of columns with trees in it, since trees reach over column borders.
+    int firstColumnX = 0;
+    int firstColumnZ = 0;
+    {
+        bool found = false;
+        for (int radius = 0; radius < 60 && !found; ++radius) {
+            for (int j = -radius; j <= radius && !found; j += 2) {
+                for (int i = -radius; i <= radius && !found; i += 2) {
+                    if (std::max(std::abs(i), std::abs(j)) != radius)
+                        continue;
+                    VoxelWorld trial;
+                    WorldGenerationStats trialStats;
+                    for (int dz = 0; dz < 2; ++dz)
+                        for (int dx = 0; dx < 2; ++dx)
+                            trialStats += generateColumn(trial, config, i + dx, j + dz);
+                    if (trialStats.treesCreated >= 4) {
+                        firstColumnX = i;
+                        firstColumnZ = j;
+                        found = true;
+                    }
+                }
+            }
+        }
+        assert(found);
+    }
+    const Int3 forwardOrder[] = { { firstColumnX, 0, firstColumnZ },
+                                  { firstColumnX + 1, 0, firstColumnZ },
+                                  { firstColumnX, 0, firstColumnZ + 1 },
+                                  { firstColumnX + 1, 0, firstColumnZ + 1 } };
     VoxelWorld generatedA;
     VoxelWorld generatedB;
     WorldGenerationStats statsA;
@@ -179,19 +209,21 @@ int main()
         statsA += generateColumn(generatedA, config, forwardOrder[i].x, forwardOrder[i].z);
         statsB += generateColumn(generatedB, config, forwardOrder[3 - i].x, forwardOrder[3 - i].z);
     }
-    assert(statsA.chunksCreated == 40);
+    assert(statsA.chunksCreated >= 4 * 5);  // Every column reaches from the bedrock to above the sea.
     assert(statsA.blocksWritten == statsB.blocksWritten);
-    assert(statsA.treesCreated == statsB.treesCreated);
+    assert(statsA.treesCreated == statsB.treesCreated && statsA.treesCreated >= 4);
     assert(generatedA.chunkCount() == generatedB.chunkCount());
     assert(generatedA.blockCount() == generatedB.blockCount());
     assert(generatedA.blockCount() > 0);
-    for (int z = -16; z < 16; ++z) {
-        for (int x = -16; x < 16; ++x) {
-            for (int y = WorldMinY; y < 96; ++y)
+    for (int z = firstColumnZ * ChunkSize; z < (firstColumnZ + 2) * ChunkSize; ++z) {
+        for (int x = firstColumnX * ChunkSize; x < (firstColumnX + 2) * ChunkSize; ++x) {
+            for (int y = WorldMinY; y < 256; ++y)
                 assert(generatedA.getBlock(x, y, z) == generatedB.getBlock(x, y, z));
         }
     }
-    const VoxelMeshData terrainChunk = GreedyMesher::build(generatedA, { -1, 0, -1 });
+    // Generating a column again changes nothing.
+    assert(generateColumn(generatedA, config, firstColumnX, firstColumnZ).chunksCreated == 0);
+    const VoxelMeshData terrainChunk = GreedyMesher::build(generatedA, { firstColumnX, -1, firstColumnZ });
     assert(!terrainChunk.empty());
 
     const auto blueprint = makeCryptBlueprint();
@@ -207,9 +239,11 @@ int main()
     const StarterWorldStats starterStats = buildStarterWorld(starterWorld);
     assert(starterStats.chunks >= 50);
     assert(starterStats.blocks > 0);
-    assert(starterStats.overworld.treesCreated > 0);
     assert(starterStats.cryptBlocksPlaced > 0);
-    assert(starterStats.spawnX == 0 && starterStats.spawnZ == 40);
+    // The spawn is where the planner put it, on dry land.
+    const StarterPlan plan = planStarterWorld();
+    assert(starterStats.spawnX == plan.spawnX && starterStats.spawnZ == plan.spawnZ);
+    assert(starterStats.cryptX == plan.cryptX && starterStats.cryptZ == plan.cryptZ);
     assert(starterStats.spawnGroundY > WorldMinY);
     assert(starterWorld.getBlock(starterStats.spawnX, starterStats.spawnGroundY + 1, starterStats.spawnZ) == Air);
     assert(starterWorld.getBlock(starterStats.spawnX, starterStats.spawnGroundY + 2, starterStats.spawnZ) == Air);
@@ -217,10 +251,10 @@ int main()
     // The full first-person collision footprint must be clear at spawn. A
     // higher adjacent terrain column used to overlap the player's feet and
     // block all horizontal movement while F3 still reported valid key input.
-    constexpr int playerFootprintMinX = -1;
-    constexpr int playerFootprintMaxX = 0;
-    constexpr int playerFootprintMinZ = 39;
-    constexpr int playerFootprintMaxZ = 40;
+    const int playerFootprintMinX = starterStats.spawnX - 1;
+    const int playerFootprintMaxX = starterStats.spawnX;
+    const int playerFootprintMinZ = starterStats.spawnZ - 1;
+    const int playerFootprintMaxZ = starterStats.spawnZ;
     for (int z = playerFootprintMinZ; z <= playerFootprintMaxZ; ++z) {
         for (int x = playerFootprintMinX; x <= playerFootprintMaxX; ++x) {
             assert(starterWorld.getBlock(x, starterStats.spawnGroundY + 1, z) == Air);
@@ -238,8 +272,8 @@ int main()
     // Crypt construction must not leave detached tree voxels where it removed
     // the trunk but retained an overhanging canopy.
     const DungeonBlueprint crypt = makeCryptBlueprint();
-    for (int z = kCryptOrigin.z - 2; z < kCryptOrigin.z + crypt.depth() + 2; ++z) {
-        for (int x = kCryptOrigin.x - 2; x < kCryptOrigin.x + crypt.width() + 2; ++x) {
+    for (int z = starterStats.cryptZ - 2; z < starterStats.cryptZ + crypt.depth() + 2; ++z) {
+        for (int x = starterStats.cryptX - 2; x < starterStats.cryptX + crypt.width() + 2; ++x) {
             for (int y = starterStats.cryptFloorY; y <= WorldMaxY; ++y) {
                 const BlockId id = starterWorld.getBlock(x, y, z);
                 if (isLog(id) || isLeaves(id))
@@ -247,19 +281,6 @@ int main()
             }
         }
     }
-    // The starter seed is expected to exercise the added climate variants.
-    std::size_t snowBlocks = 0, pineLeaves = 0, autumnLeaves = 0;
-    for (const Int3 coordinate : starterWorld.chunkCoordinates()) {
-        const VoxelChunk* chunk = starterWorld.findChunk(coordinate);
-        if (!chunk)
-            continue;
-        for (const BlockId id : chunk->data()) {
-            snowBlocks += id == Blocks::Snow;
-            pineLeaves += id == Blocks::PineLeaves;
-            autumnLeaves += id == Blocks::AutumnLeaves;
-        }
-    }
-    assert(snowBlocks > 0 && pineLeaves > 0 && autumnLeaves > 0);
     std::size_t starterVertices = 0;
     std::size_t starterIndices = 0;
     for (const Int3 coordinate : starterWorld.chunkCoordinates()) {

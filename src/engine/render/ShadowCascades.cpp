@@ -166,4 +166,22 @@ ShadowCascades fitShadowCascades(const CameraView& camera,
     return result;
 }
 
+bool cascadeNeedsCaster(const glm::mat4& cascadeViewProj, const Aabb& box, float margin)
+{
+    // Orthographic: w is 1, so x and y are already clip coordinates.
+    const float limit = 1.0f + margin;
+    bool allLeft = true;
+    bool allRight = true;
+    bool allBelow = true;
+    bool allAbove = true;
+    for (const glm::vec3& corner : cornersOf(box)) {
+        const glm::vec4 clip = cascadeViewProj * glm::vec4(corner, 1.0f);
+        allLeft = allLeft && clip.x < -limit;
+        allRight = allRight && clip.x > limit;
+        allBelow = allBelow && clip.y < -limit;
+        allAbove = allAbove && clip.y > limit;
+    }
+    return !(allLeft || allRight || allBelow || allAbove);
+}
+
 }  // namespace Engine::Render

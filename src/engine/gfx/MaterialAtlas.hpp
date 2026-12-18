@@ -20,7 +20,7 @@ class MaterialAtlas {
     static constexpr std::uint32_t kMapCount = 4;
 
     // Loads assets/textures/voxel_atlas_*.tga and records the initial upload.
-    MaterialAtlas(VulkanContext& context, Uploader& uploader);
+    MaterialAtlas(VulkanContext& context, Uploader& uploader, const GraphicsSettings& settings);
 
     VkDescriptorSetLayout setLayout() const noexcept { return layout.get(); }
     VkDescriptorSet set() const noexcept { return descriptorSet; }

@@ -1,6 +1,7 @@
 #include "WorldSave.hpp"
 
 #include "Blocks.hpp"
+#include "WorldGenerator.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,9 +16,10 @@ namespace Engine::Voxel {
 namespace {
 
 // Layout, all little-endian: magic, u32 version, u32 seed, u32 count, then
-// count records of i32 x, i32 y, i32 z, u16 block.
+// count records of i32 x, i32 y, i32 z, u16 block. The version is the generator's
+// (kGeneratorVersion): the edits only make sense in the terrain they were made in.
 constexpr std::array<char, 8> kMagic{ 'C', 'S', 'O', 'S', 'W', 'R', 'L', 'D' };
-constexpr std::uint32_t kVersion = 1;
+constexpr std::uint32_t kVersion = kGeneratorVersion;
 constexpr std::size_t kHeaderBytes = kMagic.size() + 3 * 4;
 constexpr std::size_t kRecordBytes = 3 * 4 + 2;
 
@@ -98,8 +100,11 @@ std::optional<WorldEdits> loadWorld(const std::filesystem::path& path, std::uint
         throw fail("it is not a world save");
 
     std::size_t at = kMagic.size();
-    if (take(data, at, 4) != kVersion)
-        throw fail("it was written by a different version of the game");
+    if (const std::uint32_t version = take(data, at, 4); version != kVersion) {
+        if (version < kVersion)
+            throw OutdatedWorldSave("Cannot load " + path.string() + ": it was made for an older version of the terrain");
+        throw fail("it was written by a newer version of the game");
+    }
     if (take(data, at, 4) != seed)
         throw fail("it belongs to a different world seed");
     const std::size_t count = take(data, at, 4);

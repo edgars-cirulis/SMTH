@@ -4,7 +4,8 @@
 #include "VulkanContext.hpp"
 #include "engine/render/DebugText.hpp"
 #include "engine/render/ShaderInterface.hpp"
-#include "engine/voxel/VoxelTypes.hpp"
+#include "engine/voxel/FarTerrainMesh.hpp"
+#include "engine/voxel/PackedVertex.hpp"
 
 #include <array>
 #include <cstddef>
@@ -41,29 +42,19 @@ UniqueShaderModule loadShader(VkDevice device, const char* name)
     return { device, module };
 }
 
-// Where the pipelines differ. Everything else is common to all of them.
-struct PipelineDesc {
-    const char* vertexShader;
-    const char* fragmentShader;
-    VkPipelineLayout layout;
-    std::uint32_t vertexStride = 0;  // Zero: no vertex input.
-    std::span<const VkVertexInputAttributeDescription> attributes;
-    VkFormat colorFormat = VK_FORMAT_UNDEFINED;  // Undefined: depth only.
-    bool depthTest = false;
-    bool depthWrite = true;  // Only with depthTest.
-    bool depthBias = false;
-    bool alphaBlend = false;
-    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-    // The fragment alpha becomes coverage, which smooths cutout edges.
-    bool alphaToCoverage = false;
-    // False keeps the framebuffer alpha at 1, whatever the shader outputs.
-    bool writeAlpha = true;
-};
+}  // namespace
 
-UniquePipeline createPipeline(VkDevice device, const PipelineDesc& desc)
+UniquePipeline createPipeline(const VulkanContext& context, const PipelineDesc& desc)
 {
+    const VkDevice device = context.device();
     const UniqueShaderModule vertex = loadShader(device, desc.vertexShader);
     const UniqueShaderModule fragment = loadShader(device, desc.fragmentShader);
+    // Shaders that do not declare the constant ignore it.
+    const VkBool32 pixelated = desc.pixelatedTextures ? VK_TRUE : VK_FALSE;
+    const VkSpecializationMapEntry pixelatedEntry{ .constantID = 0, .offset = 0, .size = sizeof(VkBool32) };
+    const VkSpecializationInfo specialization{
+        .mapEntryCount = 1, .pMapEntries = &pixelatedEntry, .dataSize = sizeof(pixelated), .pData = &pixelated
+    };
     const std::array<VkPipelineShaderStageCreateInfo, 2> stages{ {
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
           .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -72,13 +63,14 @@ UniquePipeline createPipeline(VkDevice device, const PipelineDesc& desc)
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
           .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
           .module = fragment.get(),
-          .pName = "main" },
+          .pName = "main",
+          .pSpecializationInfo = &specialization },
     } };
 
-    const VkVertexInputBindingDescription binding{ 0, desc.vertexStride, VK_VERTEX_INPUT_RATE_VERTEX };
     const VkPipelineVertexInputStateCreateInfo vertexInput{ .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-                                                            .vertexBindingDescriptionCount = desc.vertexStride ? 1u : 0u,
-                                                            .pVertexBindingDescriptions = &binding,
+                                                            .vertexBindingDescriptionCount =
+                                                                static_cast<std::uint32_t>(desc.bindings.size()),
+                                                            .pVertexBindingDescriptions = desc.bindings.data(),
                                                             .vertexAttributeDescriptionCount =
                                                                 static_cast<std::uint32_t>(desc.attributes.size()),
                                                             .pVertexAttributeDescriptions = desc.attributes.data() };
@@ -108,14 +100,20 @@ UniquePipeline createPipeline(VkDevice device, const PipelineDesc& desc)
     VkColorComponentFlags writeMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
     if (desc.writeAlpha)
         writeMask |= VK_COLOR_COMPONENT_A_BIT;
-    const VkPipelineColorBlendAttachmentState blendAttachment{ .blendEnable = desc.alphaBlend ? VK_TRUE : VK_FALSE,
-                                                               .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
-                                                               .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-                                                               .colorBlendOp = VK_BLEND_OP_ADD,
-                                                               .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
-                                                               .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-                                                               .alphaBlendOp = VK_BLEND_OP_ADD,
-                                                               .colorWriteMask = writeMask };
+    VkPipelineColorBlendAttachmentState blendAttachment{ .blendEnable = desc.blend != Blend::None ? VK_TRUE : VK_FALSE,
+                                                         .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+                                                         .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                                                         .colorBlendOp = VK_BLEND_OP_ADD,
+                                                         .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+                                                         .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                                                         .alphaBlendOp = VK_BLEND_OP_ADD,
+                                                         .colorWriteMask = writeMask };
+    if (desc.blend == Blend::Additive) {
+        blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    }
     const std::uint32_t colorCount = desc.colorFormat != VK_FORMAT_UNDEFINED ? 1u : 0u;
     const VkPipelineColorBlendStateCreateInfo colorBlend{ .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
                                                           .attachmentCount = colorCount,
@@ -128,7 +126,7 @@ UniquePipeline createPipeline(VkDevice device, const PipelineDesc& desc)
     const VkPipelineRenderingCreateInfo rendering{ .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
                                                    .colorAttachmentCount = colorCount,
                                                    .pColorAttachmentFormats = &desc.colorFormat,
-                                                   .depthAttachmentFormat = kDepthFormat };
+                                                   .depthAttachmentFormat = desc.depthFormat };
 
     const VkGraphicsPipelineCreateInfo info{ .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                                              .pNext = &rendering,
@@ -144,7 +142,8 @@ UniquePipeline createPipeline(VkDevice device, const PipelineDesc& desc)
                                              .pDynamicState = &dynamic,
                                              .layout = desc.layout };
     VkPipeline pipeline{};
-    vkCheck(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline), desc.vertexShader);
+    vkCheck(vkCreateGraphicsPipelines(device, context.pipelineCache(), 1, &info, nullptr, &pipeline), desc.vertexShader);
+    context.name(pipeline, desc.vertexShader);
     return { device, pipeline };
 }
 
@@ -160,8 +159,6 @@ UniquePipelineLayout createLayout(VkDevice device, std::span<const VkDescriptorS
     return { device, layout };
 }
 
-}  // namespace
-
 PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout frameSet, VkDescriptorSetLayout atlasSet)
 {
     const std::array<VkDescriptorSetLayout, 2> voxelSets{ frameSet, atlasSet };
@@ -170,78 +167,104 @@ PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout fra
         .voxel = createLayout(device, voxelSets, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::VoxelPush) }),
         .overlay = createLayout(device, {}, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::OverlayPush) }),
         .outline = createLayout(device, {}, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::OutlinePush) }),
+        .distant =
+            createLayout(device, voxelSets, { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Render::FarPush) }),
     };
 }
 
-Pipelines createPipelines(VkDevice device, const PipelineLayouts& layouts, VkFormat colorFormat, VkSampleCountFlagBits samples)
+Pipelines createPipelines(const VulkanContext& context,
+                          const PipelineLayouts& layouts,
+                          const PipelineTargets& targets,
+                          bool pixelatedTextures)
 {
-    using Voxel::VoxelVertex;
-    const std::array<VkVertexInputAttributeDescription, 6> voxelAttributes{ {
-        { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(VoxelVertex, position) },
-        { 1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(VoxelVertex, normal) },
-        { 2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(VoxelVertex, uv) },
-        { 3, 0, VK_FORMAT_R32_UINT, offsetof(VoxelVertex, textureTile) },
-        { 4, 0, VK_FORMAT_R32_SFLOAT, offsetof(VoxelVertex, ambientOcclusion) },
-        // Sky light and block light, two bytes read as 0..1.
-        { 5, 0, VK_FORMAT_R8G8_UNORM, offsetof(VoxelVertex, skyLight) },
+    // Voxel meshes: one packed vertex per vertex, and the offset of the chunk per draw.
+    const std::array<VkVertexInputBindingDescription, 2> voxelBindings{ {
+        { 0, sizeof(Voxel::PackedVoxelVertex), VK_VERTEX_INPUT_RATE_VERTEX },
+        { 1, sizeof(glm::vec4), VK_VERTEX_INPUT_RATE_INSTANCE },
     } };
-    static_assert(offsetof(Voxel::VoxelVertex, blockLight) == offsetof(Voxel::VoxelVertex, skyLight) + 1);
-    // Water needs the position, the normal and the light.
-    const std::array<VkVertexInputAttributeDescription, 3> waterAttributes{ voxelAttributes[0], voxelAttributes[1], voxelAttributes[5] };
-    // The shadow shader needs the tile as well as the UV to cut out leaf holes.
-    const std::array<VkVertexInputAttributeDescription, 3> shadowAttributes{ voxelAttributes[0], voxelAttributes[2], voxelAttributes[3] };
+    const std::array<VkVertexInputAttributeDescription, 2> voxelAttributes{ {
+        { 0, 0, VK_FORMAT_R32G32_UINT, 0 },
+        { 1, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0 },
+    } };
+    const std::array<VkVertexInputBindingDescription, 1> overlayBindings{ { { 0, sizeof(Render::OverlayVertex),
+                                                                              VK_VERTEX_INPUT_RATE_VERTEX } } };
     const std::array<VkVertexInputAttributeDescription, 2> overlayAttributes{ {
         { 0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Render::OverlayVertex, x) },
         { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Render::OverlayVertex, color) },
     } };
+    const std::array<VkVertexInputBindingDescription, 1> distantBindings{ { { 0, sizeof(Voxel::FarTerrainVertex),
+                                                                              VK_VERTEX_INPUT_RATE_VERTEX } } };
+    const std::array<VkVertexInputAttributeDescription, 3> distantAttributes{ {
+        { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Voxel::FarTerrainVertex, x) },
+        { 1, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Voxel::FarTerrainVertex, color) },
+        { 2, 0, VK_FORMAT_R16G16_SNORM, offsetof(Voxel::FarTerrainVertex, normalX) },
+    } };
+    const VkFormat scene = targets.sceneFormat;
+    const VkSampleCountFlagBits samples = targets.sceneSamples;
 
     return {
-        .sky = createPipeline(device, { .vertexShader = "sky.vert",
-                                        .fragmentShader = "sky.frag",
-                                        .layout = layouts.sky.get(),
-                                        .colorFormat = colorFormat,
-                                        .samples = samples }),
-        .voxel = createPipeline(device, { .vertexShader = "mesh.vert",
-                                          .fragmentShader = "mesh.frag",
-                                          .layout = layouts.voxel.get(),
-                                          .vertexStride = sizeof(VoxelVertex),
-                                          .attributes = voxelAttributes,
-                                          .colorFormat = colorFormat,
-                                          .depthTest = true,
-                                          .samples = samples,
-                                          .alphaToCoverage = true,
-                                          .writeAlpha = false }),
-        .water = createPipeline(device, { .vertexShader = "water.vert",
-                                          .fragmentShader = "water.frag",
-                                          .layout = layouts.voxel.get(),
-                                          .vertexStride = sizeof(VoxelVertex),
-                                          .attributes = waterAttributes,
-                                          .colorFormat = colorFormat,
-                                          .depthTest = true,
-                                          .depthWrite = false,
-                                          .alphaBlend = true,
-                                          .samples = samples }),
-        .shadow = createPipeline(device, { .vertexShader = "shadow.vert",
-                                           .fragmentShader = "shadow.frag",
+        .sky = createPipeline(context, { .vertexShader = "sky.vert",
+                                         .fragmentShader = "sky.frag",
+                                         .layout = layouts.sky.get(),
+                                         .colorFormat = scene,
+                                         .depthFormat = kDepthFormat,
+                                         .samples = samples }),
+        .voxel = createPipeline(context, { .vertexShader = "mesh.vert",
+                                           .fragmentShader = "mesh.frag",
                                            .layout = layouts.voxel.get(),
-                                           .vertexStride = sizeof(VoxelVertex),
-                                           .attributes = shadowAttributes,
+                                           .bindings = voxelBindings,
+                                           .attributes = voxelAttributes,
+                                           .colorFormat = scene,
+                                           .depthFormat = kDepthFormat,
                                            .depthTest = true,
-                                           .depthBias = true }),
-        .overlay = createPipeline(device, { .vertexShader = "debug_overlay.vert",
-                                            .fragmentShader = "debug_overlay.frag",
-                                            .layout = layouts.overlay.get(),
-                                            .vertexStride = sizeof(Render::OverlayVertex),
-                                            .attributes = overlayAttributes,
-                                            .colorFormat = colorFormat,
-                                            .alphaBlend = true,
-                                            .samples = samples }),
-        .outline = createPipeline(device, { .vertexShader = "outline.vert",
-                                            .fragmentShader = "outline.frag",
-                                            .layout = layouts.outline.get(),
-                                            .colorFormat = colorFormat,
+                                           .samples = samples,
+                                           .alphaToCoverage = true,
+                                           .writeAlpha = false,
+                                           .pixelatedTextures = pixelatedTextures }),
+        .water = createPipeline(context, { .vertexShader = "water.vert",
+                                           .fragmentShader = "water.frag",
+                                           .layout = layouts.voxel.get(),
+                                           .bindings = voxelBindings,
+                                           .attributes = voxelAttributes,
+                                           .colorFormat = scene,
+                                           .depthFormat = kDepthFormat,
+                                           .depthTest = true,
+                                           .depthWrite = false,
+                                           .blend = Blend::Alpha,
+                                           .samples = samples }),
+        .shadow = createPipeline(context, { .vertexShader = "shadow.vert",
+                                            .fragmentShader = "shadow.frag",
+                                            .layout = layouts.voxel.get(),
+                                            .bindings = voxelBindings,
+                                            .attributes = voxelAttributes,
+                                            .depthFormat = kDepthFormat,
                                             .depthTest = true,
-                                            .samples = samples }),
+                                            .depthBias = true,
+                                            .pixelatedTextures = pixelatedTextures }),
+        .overlay = createPipeline(context, { .vertexShader = "debug_overlay.vert",
+                                             .fragmentShader = "debug_overlay.frag",
+                                             .layout = layouts.overlay.get(),
+                                             .bindings = overlayBindings,
+                                             .attributes = overlayAttributes,
+                                             .colorFormat = targets.outputFormat,
+                                             .blend = Blend::Alpha }),
+        .outline = createPipeline(context, { .vertexShader = "outline.vert",
+                                             .fragmentShader = "outline.frag",
+                                             .layout = layouts.outline.get(),
+                                             .colorFormat = scene,
+                                             .depthFormat = kDepthFormat,
+                                             .depthTest = true,
+                                             .samples = samples }),
+        .distant = createPipeline(context, { .vertexShader = "far.vert",
+                                             .fragmentShader = "far.frag",
+                                             .layout = layouts.distant.get(),
+                                             .bindings = distantBindings,
+                                             .attributes = distantAttributes,
+                                             .colorFormat = scene,
+                                             .depthFormat = kDepthFormat,
+                                             .depthTest = true,
+                                             .samples = samples,
+                                             .writeAlpha = false }),
     };
 }
 

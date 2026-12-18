@@ -1,4 +1,4 @@
-// Output transform shared by the sky and the voxels.
+// Colour helpers shared by the scene shaders and the post-processing.
 #ifndef COLOR_GLSL
 #define COLOR_GLSL
 
@@ -12,10 +12,21 @@ vec3 underwaterFogColor(float dayAmount) {
     return vec3(0.035, 0.17, 0.25) * (0.10 + 0.90 * dayAmount);
 }
 
-// An sRGB swapchain encodes on write; only UNORM ones need it done here.
-vec3 toSwapchain(vec3 linearColor, bool manualSrgb) {
-    vec3 color = acesTonemap(linearColor);
-    return manualSrgb ? pow(max(color, vec3(0.0)), vec3(1.0 / 2.2)) : color;
+// The scene is drawn as linear HDR into a 16-bit float target and tone mapped later
+// (composite.frag). One absurdly bright sample must not smear over a whole pixel when
+// the samples are averaged, nor reach the bloom, so the range is capped.
+const float SCENE_MAX = 48.0;
+vec3 toScene(vec3 linearColor) {
+    return clamp(linearColor, vec3(0.0), vec3(SCENE_MAX));
+}
+
+vec3 linearToSrgb(vec3 c) {
+    c = clamp(c, vec3(0.0), vec3(1.0));
+    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+}
+
+vec3 srgbToLinear(vec3 c) {
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 }
 
 #endif

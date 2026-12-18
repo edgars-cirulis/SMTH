@@ -3,19 +3,19 @@
 
 #include "shared.glsl"
 #include "voxel_push.glsl"
+#include "voxel_vertex.glsl"
 
-// Water needs the position, the face normal and the light.
-layout(location = 0) in vec3 inPosition;  // Chunk-local.
-layout(location = 1) in vec3 inNormal;
-layout(location = 5) in vec2 inLight;  // Sky and block light.
+layout(location = 0) in uvec2 inVertex;      // Packed, see voxel_vertex.glsl.
+layout(location = 1) in vec4 inChunkOffset;  // Per draw, relative to the render origin.
 
 layout(location = 0) out vec3 vNormal;
 layout(location = 1) out vec3 vPosition;
 layout(location = 2) out vec2 vLight;
 
 void main() {
-    vPosition = inPosition + pc.chunkOffset.xyz;
-    vNormal = inNormal;
-    vLight = inLight;
+    VoxelVertex v = unpackVoxelVertex(inVertex);
+    vPosition = v.position + inChunkOffset.xyz;
+    vNormal = v.normal;
+    vLight = v.light;
     gl_Position = uFrame.proj * uFrame.view * vec4(vPosition, 1.0);
 }

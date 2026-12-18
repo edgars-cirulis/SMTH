@@ -30,12 +30,55 @@ enum class BlockTile : std::uint8_t {
     Cobblestone,
     Granite,
     Glowstone,
+    Bedrock,
+    Gravel,
+    Sandstone,
+    RedSand,
+    Terracotta,
+    TerracottaOrange,
+    TerracottaYellow,
+    TerracottaWhite,
+    TerracottaRed,
+    TerracottaBrown,
+    Ice,
+    PackedIce,
+    PodzolTop,
+    PodzolSide,
+    Mud,
+    CactusSide,
+    CactusTop,
+    Lava,
+    CherryLeaves,
+    CherryBark,
+    Diorite,
+    Andesite,
+    Tuff,
+    DryGrassTop,
+    DryGrassSide,
+    CoalOre,
+    IronOre,
+    CopperOre,
+    GoldOre,
+    DiamondOre,
+    LapisOre,
+    RedstoneOre,
+    DeepCoalOre,
+    DeepIronOre,
+    DeepCopperOre,
+    DeepGoldOre,
+    DeepDiamondOre,
+    DeepLapisOre,
+    DeepRedstoneOre,
+    DarkOakLeaves,
+    DarkOakBark,
+    Calcite,
+    Deepslate,
 };
 
 // Keep in sync with shaders/shared.glsl and tools/generate_voxel_textures.py.
 // Every tile sits in a larger cell with edge-extruded gutters for mip filtering.
-inline constexpr std::uint32_t kAtlasColumns = 5;
-inline constexpr std::uint32_t kAtlasRows = 5;
+inline constexpr std::uint32_t kAtlasColumns = 8;
+inline constexpr std::uint32_t kAtlasRows = 8;
 inline constexpr std::uint32_t kAtlasTileSize = 32;
 inline constexpr std::uint32_t kAtlasGutter = 16;
 inline constexpr std::uint32_t kAtlasCellSize = kAtlasTileSize + 2 * kAtlasGutter;
@@ -43,10 +86,10 @@ inline constexpr std::uint32_t kAtlasWidth = kAtlasColumns * kAtlasCellSize;
 inline constexpr std::uint32_t kAtlasHeight = kAtlasRows * kAtlasCellSize;
 
 // Tiles with alpha holes. Both fragment shaders discard those texels.
-inline constexpr std::array<std::uint32_t, 3> kCutoutTiles{
-    static_cast<std::uint32_t>(BlockTile::Leaves),
-    static_cast<std::uint32_t>(BlockTile::AutumnLeaves),
-    static_cast<std::uint32_t>(BlockTile::PineLeaves),
+inline constexpr std::array<std::uint32_t, 5> kCutoutTiles{
+    static_cast<std::uint32_t>(BlockTile::Leaves),        static_cast<std::uint32_t>(BlockTile::AutumnLeaves),
+    static_cast<std::uint32_t>(BlockTile::PineLeaves),    static_cast<std::uint32_t>(BlockTile::CherryLeaves),
+    static_cast<std::uint32_t>(BlockTile::DarkOakLeaves),
 };
 
 namespace Blocks {
@@ -68,6 +111,47 @@ inline constexpr BlockId PineWood = 15;
 inline constexpr BlockId Cobblestone = 16;
 inline constexpr BlockId Granite = 17;
 inline constexpr BlockId Glowstone = 18;
+inline constexpr BlockId Bedrock = 19;
+inline constexpr BlockId Deepslate = 20;
+inline constexpr BlockId Gravel = 21;
+inline constexpr BlockId Sandstone = 22;
+inline constexpr BlockId RedSand = 23;
+inline constexpr BlockId Terracotta = 24;
+inline constexpr BlockId TerracottaOrange = 25;
+inline constexpr BlockId TerracottaYellow = 26;
+inline constexpr BlockId TerracottaWhite = 27;
+inline constexpr BlockId TerracottaRed = 28;
+inline constexpr BlockId TerracottaBrown = 29;
+inline constexpr BlockId Ice = 30;
+inline constexpr BlockId PackedIce = 31;
+inline constexpr BlockId Podzol = 32;
+inline constexpr BlockId Mud = 33;
+inline constexpr BlockId Cactus = 34;
+inline constexpr BlockId Lava = 35;
+inline constexpr BlockId CherryLeaves = 36;
+inline constexpr BlockId CherryLog = 37;
+inline constexpr BlockId Diorite = 38;
+inline constexpr BlockId Andesite = 39;
+inline constexpr BlockId Tuff = 40;
+inline constexpr BlockId DryGrass = 41;
+inline constexpr BlockId CoalOre = 42;
+inline constexpr BlockId IronOre = 43;
+inline constexpr BlockId CopperOre = 44;
+inline constexpr BlockId GoldOre = 45;
+inline constexpr BlockId DiamondOre = 46;
+inline constexpr BlockId LapisOre = 47;
+inline constexpr BlockId RedstoneOre = 48;
+inline constexpr BlockId DeepCoalOre = 49;
+inline constexpr BlockId DeepIronOre = 50;
+inline constexpr BlockId DeepCopperOre = 51;
+inline constexpr BlockId DeepGoldOre = 52;
+inline constexpr BlockId DeepDiamondOre = 53;
+inline constexpr BlockId DeepLapisOre = 54;
+inline constexpr BlockId DeepRedstoneOre = 55;
+inline constexpr BlockId DarkOakLeaves = 56;
+inline constexpr BlockId DarkOakLog = 57;
+inline constexpr BlockId Calcite = 58;
+inline constexpr BlockId LastBlock = Calcite;
 }  // namespace Blocks
 
 struct BlockDefinition {
@@ -125,8 +209,50 @@ inline constexpr std::array kBlockTable{
     cube("cobblestone", BlockTile::Cobblestone),
     cube("granite", BlockTile::Granite),
     emitter("glowstone", BlockTile::Glowstone, 15),
+    cube("bedrock", BlockTile::Bedrock),
+    cube("deepslate", BlockTile::Deepslate),
+    cube("gravel", BlockTile::Gravel),
+    cube("sandstone", BlockTile::Sandstone),
+    cube("red_sand", BlockTile::RedSand),
+    cube("terracotta", BlockTile::Terracotta),
+    cube("orange_terracotta", BlockTile::TerracottaOrange),
+    cube("yellow_terracotta", BlockTile::TerracottaYellow),
+    cube("white_terracotta", BlockTile::TerracottaWhite),
+    cube("red_terracotta", BlockTile::TerracottaRed),
+    cube("brown_terracotta", BlockTile::TerracottaBrown),
+    // Light passes through ice, and the water under it stays lit.
+    BlockDefinition{ "ice", true, true, BlockTile::Ice, BlockTile::Ice, BlockTile::Ice, 2 },
+    cube("packed_ice", BlockTile::PackedIce),
+    BlockDefinition{ "podzol", true, true, BlockTile::PodzolTop, BlockTile::PodzolSide, BlockTile::Dirt },
+    cube("mud", BlockTile::Mud),
+    BlockDefinition{ "cactus", true, true, BlockTile::CactusTop, BlockTile::CactusSide, BlockTile::CactusTop },
+    // Lava is a bright solid for now: it neither burns nor can be swum in.
+    emitter("lava", BlockTile::Lava, 15),
+    foliage("cherry_leaves", BlockTile::CherryLeaves),
+    log("cherry_log", BlockTile::CherryBark),
+    cube("diorite", BlockTile::Diorite),
+    cube("andesite", BlockTile::Andesite),
+    cube("tuff", BlockTile::Tuff),
+    BlockDefinition{ "dry_grass", true, true, BlockTile::DryGrassTop, BlockTile::DryGrassSide, BlockTile::Dirt },
+    cube("coal_ore", BlockTile::CoalOre),
+    cube("iron_ore", BlockTile::IronOre),
+    cube("copper_ore", BlockTile::CopperOre),
+    cube("gold_ore", BlockTile::GoldOre),
+    cube("diamond_ore", BlockTile::DiamondOre),
+    cube("lapis_ore", BlockTile::LapisOre),
+    cube("redstone_ore", BlockTile::RedstoneOre),
+    cube("deepslate_coal_ore", BlockTile::DeepCoalOre),
+    cube("deepslate_iron_ore", BlockTile::DeepIronOre),
+    cube("deepslate_copper_ore", BlockTile::DeepCopperOre),
+    cube("deepslate_gold_ore", BlockTile::DeepGoldOre),
+    cube("deepslate_diamond_ore", BlockTile::DeepDiamondOre),
+    cube("deepslate_lapis_ore", BlockTile::DeepLapisOre),
+    cube("deepslate_redstone_ore", BlockTile::DeepRedstoneOre),
+    foliage("dark_oak_leaves", BlockTile::DarkOakLeaves),
+    log("dark_oak_log", BlockTile::DarkOakBark),
+    cube("calcite", BlockTile::Calcite),
 };
-static_assert(kBlockTable.size() == Blocks::Glowstone + 1);
+static_assert(kBlockTable.size() == Blocks::LastBlock + 1);
 }  // namespace detail
 
 constexpr bool isRegisteredBlock(BlockId id)

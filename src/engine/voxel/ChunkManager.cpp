@@ -20,9 +20,18 @@ constexpr int kUnloadMargin = 2;
 // high above the terrain reaches the ground through real sections.
 void fillColumnUpTo(VoxelWorld& world, int x, int y, int z)
 {
-    const int chunkY = floorDiv(y, ChunkSize);
-    for (int cy = TerrainMaxChunkY + 1; cy < chunkY; ++cy)
-        world.ensureChunk({ floorDiv(x, ChunkSize), cy, floorDiv(z, ChunkSize) });
+    const int columnX = floorDiv(x, ChunkSize);
+    const int columnZ = floorDiv(z, ChunkSize);
+    for (int cy = floorDiv(y, ChunkSize) - 1; cy >= WorldMinChunkY; --cy) {
+        if (world.findChunk({ columnX, cy, columnZ }))
+            break;
+        world.ensureChunk({ columnX, cy, columnZ });
+    }
+}
+
+std::uint64_t columnKey(int x, int z) noexcept
+{
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) | static_cast<std::uint32_t>(z);
 }
 }  // namespace
 
@@ -65,8 +74,12 @@ StarterWorldStats ChunkManager::initializeStarterWorld(std::uint32_t seed, World
     world.clear();
     cachedChunks.clear();
     editedChunks.clear();
-    worldConfig = { .seed = seed };
-    const StarterWorldStats stats = buildStarterWorld(world, worldConfig);
+    terrainTops.clear();
+    const StarterPlan plan = planStarterWorld({ .seed = seed });
+    worldConfig = plan.config;
+    const StarterWorldStats stats = buildStarterWorld(world, plan);
+    for (const Int3& coord : world.chunkCoordinates())
+        recordTerrainTop(coord.x, coord.z, coord.y);
     changes = std::move(savedEdits);
     changeCount = 0;
     // The starting columns exist already; the rest get theirs when generated.
@@ -109,12 +122,23 @@ void ChunkManager::applyEdits(int x, int z)
     }
 }
 
+// The generator makes the bottom section of a column with the rest of it, never alone.
 bool ChunkManager::hasTerrain(int x, int z) const
 {
-    for (int y = TerrainMinChunkY; y <= TerrainMaxChunkY; ++y)
-        if (!world.findChunk({ x, y, z }))
-            return false;
-    return true;
+    return world.findChunk({ x, TerrainMinChunkY, z }) != nullptr;
+}
+
+void ChunkManager::recordTerrainTop(int x, int z, int chunkY)
+{
+    int& top = terrainTops.try_emplace(columnKey(x, z), WorldMinChunkY - 1).first->second;
+    top = std::max(top, chunkY);
+}
+
+int ChunkManager::terrainTopChunk(int x, int z) const
+{
+    std::lock_guard lock(worldMutex);
+    const auto found = terrainTops.find(columnKey(x, z));
+    return found == terrainTops.end() ? WorldMinChunkY - 1 : found->second;
 }
 
 ChunkStreamingStats ChunkManager::updateStreaming(Int3 centerChunk, int radius, std::size_t maxGeneratedColumns)
@@ -136,6 +160,12 @@ ChunkStreamingStats ChunkManager::updateStreaming(Int3 centerChunk, int radius, 
             if (stats.generatedColumns >= maxGeneratedColumns || hasTerrain(x, z))
                 continue;
             generateColumn(world, worldConfig, x, z);
+            for (int y = WorldMaxChunkY; y >= TerrainMinChunkY; --y) {
+                if (world.findChunk({ x, y, z })) {
+                    recordTerrainTop(x, z, y);
+                    break;
+                }
+            }
             applyEdits(x, z);
             Lighting::lightColumn(world, x, z);
             ++stats.generatedColumns;

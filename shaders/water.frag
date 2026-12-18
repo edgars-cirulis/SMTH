@@ -69,7 +69,7 @@ void main() {
     if (underwater) {
         // Seen from below: the surface is a dim mirror of the water itself.
         vec3 inside = underwaterFogColor(dayAmount) * 2.2;
-        outColor = vec4(toSwapchain(inside * max(uFrame.sunColor.w, 0.0001), uFrame.manualSrgb != 0u), 0.55);
+        outColor = vec4(toScene(inside * max(uFrame.sunColor.w, 0.0001)), 0.55);
         return;
     }
 
@@ -96,5 +96,5 @@ void main() {
     color = mix(color, applyFog(color, distanceToCamera), mix(0.12, 1.0, skyBrightness));
 
     float alpha = clamp(mix(0.80, 0.96, fresnel) + length(glint) * 0.05, 0.0, 1.0);
-    outColor = vec4(toSwapchain(color * max(uFrame.sunColor.w, 0.0001), uFrame.manualSrgb != 0u), alpha);
+    outColor = vec4(toScene(color * max(uFrame.sunColor.w, 0.0001)), alpha);
 }

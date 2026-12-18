@@ -5,6 +5,7 @@
 #include "engine/core/Log.hpp"
 #include "engine/voxel/Blocks.hpp"
 
+#include <algorithm>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -55,7 +56,8 @@ std::vector<TextureMipLevel> loadMips(const MapSource& source)
 }
 }  // namespace
 
-MaterialAtlas::MaterialAtlas(VulkanContext& context, Uploader& uploader) : context(context), uploader(uploader)
+MaterialAtlas::MaterialAtlas(VulkanContext& context, Uploader& uploader, const GraphicsSettings& settings)
+    : context(context), uploader(uploader)
 {
     const VkDevice device = context.device();
 
@@ -72,13 +74,19 @@ MaterialAtlas::MaterialAtlas(VulkanContext& context, Uploader& uploader) : conte
     descriptorSet = allocateDescriptorSet(device, pool.get(), layout.get());
 
     // The image views only hold resident levels, so the LOD needs no clamp.
+    // Pixelated: texels stay sharp when a block is close, but distant blocks still
+    // blend between mip levels. Anisotropic filtering keeps the ground sharp at a slant.
+    const float anisotropy = std::min(static_cast<float>(settings.anisotropy), context.maxAnisotropy());
     const VkSamplerCreateInfo samplerInfo{ .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-                                           .magFilter = VK_FILTER_LINEAR,
+                                           .magFilter =
+                                               settings.textureFilter == TextureFilter::Pixelated ? VK_FILTER_NEAREST : VK_FILTER_LINEAR,
                                            .minFilter = VK_FILTER_LINEAR,
                                            .mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR,
                                            .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
                                            .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT,
                                            .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+                                           .anisotropyEnable = anisotropy > 1.0f ? VK_TRUE : VK_FALSE,
+                                           .maxAnisotropy = std::max(anisotropy, 1.0f),
                                            .maxLod = VK_LOD_CLAMP_NONE };
     VkSampler handle{};
     vkCheck(vkCreateSampler(device, &samplerInfo, nullptr, &handle), "vkCreateSampler");

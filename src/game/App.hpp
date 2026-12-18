@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Player.hpp"
+#include "engine/core/Settings.hpp"
 #include "engine/gfx/Renderer.hpp"
 #include "engine/gfx/VulkanContext.hpp"
 #include "engine/platform/Input.hpp"
@@ -37,10 +38,14 @@ class App {
     void saveEdits();
     Engine::Render::RenderScene buildScene(const Pose& pose, float timeSeconds) const;
 
+    // Reads settings.ini and reports what it could not understand.
+    static Engine::GraphicsSettings readSettings();
+
     // Construction order matters; destruction runs in reverse.
     Engine::Platform::Window window{ 1280, 720, "NULL" };
     Engine::Platform::Input input{ window.handle() };
-    Engine::Gfx::VulkanContext vulkan{ window };
+    Engine::GraphicsSettings settings = readSettings();
+    Engine::Gfx::VulkanContext vulkan{ window, settings };
     Engine::Voxel::ChunkManager world;
     std::optional<Engine::Gfx::Renderer> renderer;  // Needs the world filled first.
 

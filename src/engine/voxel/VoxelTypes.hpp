@@ -20,10 +20,9 @@ inline constexpr int WorldMaxY = 319;
 inline constexpr int WorldMinChunkY = -4;
 inline constexpr int WorldMaxChunkY = 19;
 
-// Terrain is generated in the lower part of the world only. Sections above the
-// surface are created when something is placed in them.
+// Terrain starts at the bottom of the world and goes up as far as each column needs; sections
+// above that are created when something is placed in them.
 inline constexpr int TerrainMinChunkY = WorldMinChunkY;
-inline constexpr int TerrainMaxChunkY = 5;
 
 inline constexpr int DefaultViewDistanceChunks = 6;
 
