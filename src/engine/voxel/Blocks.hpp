@@ -7,7 +7,7 @@
 
 namespace Engine::Voxel {
 
-// Tiles of the 5x5 voxel texture atlas, row by row.
+// Tiles of the 8x8 voxel texture atlas, row by row. Painted by tools/make_vanilla_atlas.py.
 enum class BlockTile : std::uint8_t {
     GrassTop,
     GrassSide,
@@ -24,7 +24,7 @@ enum class BlockTile : std::uint8_t {
     Clay,
     AutumnLeaves,
     PineLeaves,
-    DarkStone,
+    DarkStone,  // Not used by any block since stone looks the same on every face; the number stays.
     BirchBark,
     PineBark,
     Cobblestone,
@@ -75,11 +75,11 @@ enum class BlockTile : std::uint8_t {
     Deepslate,
 };
 
-// Keep in sync with shaders/shared.glsl and tools/generate_voxel_textures.py.
+// Keep in sync with shaders/shared.glsl and tools/make_vanilla_atlas.py.
 // Every tile sits in a larger cell with edge-extruded gutters for mip filtering.
 inline constexpr std::uint32_t kAtlasColumns = 8;
 inline constexpr std::uint32_t kAtlasRows = 8;
-inline constexpr std::uint32_t kAtlasTileSize = 32;
+inline constexpr std::uint32_t kAtlasTileSize = 64;
 inline constexpr std::uint32_t kAtlasGutter = 16;
 inline constexpr std::uint32_t kAtlasCellSize = kAtlasTileSize + 2 * kAtlasGutter;
 inline constexpr std::uint32_t kAtlasWidth = kAtlasColumns * kAtlasCellSize;
@@ -193,7 +193,7 @@ inline constexpr std::array kBlockTable{
     BlockDefinition{ "air", false, false, {}, {}, {}, 0 },
     BlockDefinition{ "grass", true, true, BlockTile::GrassTop, BlockTile::GrassSide, BlockTile::Dirt },
     cube("dirt", BlockTile::Dirt),
-    BlockDefinition{ "stone", true, true, BlockTile::Stone, BlockTile::Stone, BlockTile::DarkStone },
+    cube("stone", BlockTile::Stone),
     cube("sand", BlockTile::Sand),
     log("wood", BlockTile::WoodSide),
     foliage("leaves", BlockTile::Leaves),

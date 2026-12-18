@@ -257,9 +257,9 @@ void Player::moveBody(glm::dvec3 wanted, const SolidQuery& isSolid, bool& blocke
     blockedHorizontally = false;
     const std::array<int, 2> order = std::abs(asked.x) >= std::abs(asked.z) ? std::array<int, 2>{ 0, 2 } : std::array<int, 2>{ 2, 0 };
     for (const int axis : order) {
-        const double moved = clearDistance(axis, asked[axis], isSolid);
-        feet[axis] += moved;
-        if (moved != asked[axis]) {
+        const double travelled = clearDistance(axis, asked[axis], isSolid);
+        feet[axis] += travelled;
+        if (travelled != asked[axis]) {
             blockedHorizontally = true;
             velocity[axis] = 0.0;
         }

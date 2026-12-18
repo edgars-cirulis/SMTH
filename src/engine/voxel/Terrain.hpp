@@ -36,7 +36,7 @@ struct ColumnShape {
 };
 
 // The density is sampled on a grid of 4 blocks and interpolated between the samples,
-// so everything that is computed from it (the generator and the distant terrain)
+// so everything that is computed from it (the generator and the lighting passes)
 // agrees on the exact surface.
 inline constexpr int kDensityCell = 4;
 inline constexpr int kTerrainTopY = 255;  // No terrain above this.
@@ -67,6 +67,8 @@ class TerrainModel {
     double patchNoise(int x, int z) const noexcept { return patch.sample(x, z); }
     double rarityNoise(int x, int z) const noexcept { return rarity.sample(x, z); }
     double entranceNoise(int x, int z) const noexcept { return entrance.sample(x, z); }
+    // Decides how high the water stands in the caves under a column (see caveWaterLevel in WorldGenerator.cpp).
+    double aquiferNoise(int x, int z) const noexcept { return aquifer.sample(x, z); }
     double cheeseNoise(double x, double y, double z) const noexcept { return cheese.sample(x, y, z, 1.6); }
     double tunnelNoiseA(double x, double y, double z) const noexcept { return tunnelA.sample(x, y, z, 1.2); }
     double tunnelNoiseB(double x, double y, double z) const noexcept { return tunnelB.sample(x, y, z, 1.2); }
@@ -88,6 +90,7 @@ class TerrainModel {
     FractalNoise patch;
     FractalNoise rarity;
     FractalNoise entrance;
+    FractalNoise aquifer;
     FractalNoise cheese;
     FractalNoise tunnelA;
     FractalNoise tunnelB;

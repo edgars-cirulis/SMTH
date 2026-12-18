@@ -15,7 +15,6 @@
 #include <glm/glm.hpp>
 #include <span>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace Engine::Gfx {
@@ -65,11 +64,6 @@ class ChunkRenderer {
 
     const std::vector<Render::Aabb>& bounds() const noexcept { return residentBounds; }
     const Render::GeometryStats& stats() const noexcept { return geometry; }
-    // The buffers the meshes live in; the distant terrain shares them.
-    MeshArena& meshArena() noexcept { return arena; }
-    // How many chunks out from the centre every column of the terrain is meshed, in a square, or
-    // -1 if not even the middle one is. Within it the distant terrain has nothing to add.
-    int completeRadiusChunks() const noexcept { return completeRadius; }
     // Negative if nothing is resident.
     float nearestDistance(const glm::vec3& position) const;
 
@@ -107,7 +101,6 @@ class ChunkRenderer {
 
     // Returns how many mesh jobs had failed.
     std::size_t uploadCompletedMeshes();
-    int findCompleteRadius(Voxel::Int3 centerChunk) const;
     ChunkMesh upload(const Voxel::VoxelMeshData& data);
     void remove(Voxel::Int3 coord);
     void reserve(FrameDraws& frame, std::size_t entries);
@@ -118,10 +111,6 @@ class ChunkRenderer {
     int viewDistanceChunks;
     MeshArena arena;
     std::unordered_map<Voxel::Int3, ChunkMesh, Voxel::Int3Hash> meshes;
-    // Chunks that have a mesh built from them, empty or not. An edit makes a chunk dirty again
-    // but it stays here, since what is on screen is still a mesh of it.
-    std::unordered_set<Voxel::Int3, Voxel::Int3Hash> meshed;
-    int completeRadius = -1;
     std::array<FrameDraws, kFramesInFlight> frames;
 
     // Rebuilt by prepareFrame() and buildDrawLists().

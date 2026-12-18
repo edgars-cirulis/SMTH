@@ -1,7 +1,6 @@
 #pragma once
 
 #include "ChunkRenderer.hpp"
-#include "FarTerrainRenderer.hpp"
 #include "GpuTimer.hpp"
 #include "MaterialAtlas.hpp"
 #include "Pipelines.hpp"
@@ -57,7 +56,6 @@ class Renderer {
     GraphicsSettings settings;
     Uploader uploader;
     ChunkRenderer chunks;
-    FarTerrainRenderer farTerrain;
     MaterialAtlas atlas;
     ShadowMap shadowMap;
     PostProcess post;

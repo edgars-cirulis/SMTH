@@ -80,16 +80,6 @@ struct PostPush {
 };
 static_assert(sizeof(PostPush) == 40);
 
-// Push constants of the distant terrain pipeline (vertex and fragment stages).
-struct FarPush {
-    // The loaded chunks as minX, minZ, maxX, maxZ relative to the render origin: the
-    // fragment shader leaves that area to the chunks.
-    glm::vec4 loadedRect{ 0.0f };
-    glm::vec2 tileOffset{ 0.0f };  // The lowest corner of the tile, in the same frame.
-    glm::vec2 padding{ 0.0f };
-};
-static_assert(sizeof(FarPush) == 32);
-
 // Push constants of the block outline pipeline (vertex stage).
 struct OutlinePush {
     glm::mat4 viewProj{ 1.0f };

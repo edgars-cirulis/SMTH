@@ -303,6 +303,34 @@ void testStarterPlan()
     }
 }
 
+// Water in caves stands at a flat level and is held in by stone: none hangs over air, none has air beside it.
+void testCaveWater()
+{
+    std::size_t caveWater = 0;
+    for (const std::array<int, 2>& centre : { std::array<int, 2>{ 0, 0 }, std::array<int, 2>{ 40, -30 }, std::array<int, 2>{ -50, 60 } }) {
+        constexpr int radius = 4;
+        OverworldConfig config;
+        VoxelWorld world;
+        for (int dz = -radius; dz <= radius; ++dz)
+            for (int dx = -radius; dx <= radius; ++dx)
+                generateColumn(world, config, centre[0] + dx, centre[1] + dz);
+        // The outer ring of columns is left out, because its neighbours are not generated.
+        for (int z = (centre[1] - radius + 1) * ChunkSize; z < (centre[1] + radius) * ChunkSize; ++z) {
+            for (int x = (centre[0] - radius + 1) * ChunkSize; x < (centre[0] + radius) * ChunkSize; ++x) {
+                for (int y = WorldMinY + 1; y < 120; ++y) {
+                    if (world.getBlock(x, y, z) != Blocks::Water)
+                        continue;
+                    caveWater += y < 0 ? 1 : 0;
+                    assert(world.getBlock(x, y - 1, z) != Air);
+                    assert(world.getBlock(x + 1, y, z) != Air && world.getBlock(x - 1, y, z) != Air);
+                    assert(world.getBlock(x, y, z + 1) != Air && world.getBlock(x, y, z - 1) != Air);
+                }
+            }
+        }
+    }
+    assert(caveWater > 1000);  // There is some, and it is not a rare thing.
+}
+
 }  // namespace
 
 int main()
@@ -312,6 +340,7 @@ int main()
     testGeneratedColumns();
     testTreesAcrossColumns();
     testStarterPlan();
+    testCaveWater();
     std::cout << "Terrain generator smoke passed\n";
     return 0;
 }

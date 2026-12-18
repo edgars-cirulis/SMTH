@@ -21,6 +21,7 @@ namespace Engine::Voxel {
 //   shading:  bits  0..7   sky light      0 to 255
 //                   8..15  block light
 //                  16..23  corner occlusion, 255 is fully open
+//                  24..31  water depth in blocks (water faces only, otherwise 0)
 //
 // The texture coordinate is not stored: it is the position along the two other
 // axes (see unpackUv). Texture tiles repeat every block, so this differs from
@@ -65,8 +66,8 @@ inline PackedVoxelVertex packVertex(const VoxelVertex& vertex)
     PackedVoxelVertex packed;
     packed.geometry = coordinate(vertex.position.x) | (coordinate(vertex.position.y) << 5) | (coordinate(vertex.position.z) << 10) |
                       (static_cast<std::uint32_t>(axis) << 15) | ((normal[axis] < 0.0f ? 1u : 0u) << 17) | (vertex.textureTile << 18);
-    packed.shading =
-        std::uint32_t(vertex.skyLight) | (std::uint32_t(vertex.blockLight) << 8) | (static_cast<std::uint32_t>(occlusion) << 16);
+    packed.shading = std::uint32_t(vertex.skyLight) | (std::uint32_t(vertex.blockLight) << 8) |
+                     (static_cast<std::uint32_t>(occlusion) << 16) | (std::uint32_t(vertex.waterDepth) << 24);
     return packed;
 }
 
@@ -83,10 +84,13 @@ inline VoxelVertex unpackVertex(const PackedVoxelVertex& packed)
     vertex.skyLight = static_cast<std::uint8_t>(packed.shading & 255u);
     vertex.blockLight = static_cast<std::uint8_t>((packed.shading >> 8) & 255u);
     vertex.ambientOcclusion = float((packed.shading >> 16) & 255u) / 255.0f;
-    // X faces run along z and y, Y faces along z and x, Z faces along x and y.
-    vertex.uv = axis == 0   ? Float2{ vertex.position.z, vertex.position.y }
-                : axis == 1 ? Float2{ vertex.position.z, vertex.position.x }
-                            : Float2{ vertex.position.x, vertex.position.y };
+    vertex.waterDepth = static_cast<std::uint8_t>((packed.shading >> 24) & 255u);
+    // u runs along the tangent and v against the bitangent of mesh.vert, so that a tile looks upright
+    // and unmirrored from outside, and a normal map made with green up lights correctly. The atlas rows
+    // run downwards. X faces run along z and y, Y faces along z and x, Z faces along x and y.
+    vertex.uv = axis == 0   ? Float2{ -sign * vertex.position.z, -vertex.position.y }
+                : axis == 1 ? Float2{ sign * vertex.position.z, -vertex.position.x }
+                            : Float2{ sign * vertex.position.x, -vertex.position.y };
     return vertex;
 }
 

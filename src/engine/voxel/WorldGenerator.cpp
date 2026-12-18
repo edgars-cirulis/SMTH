@@ -89,19 +89,47 @@ float caveMargin(const TerrainModel& terrain, const Corner& corner, int y)
     return margin;
 }
 
-// Air, water or lava, for a block that a cave has cut out.
-BlockId caveFluid(const OverworldConfig& config, int x, int y, int z)
+// How high the water stands in the caves under a column; a level below the world means dry caves.
+// The level is flat over large areas and changes in a few steps, so most caves are either dry or flooded
+// to one level and the water has a flat top, like a lake in a cave.
+constexpr int kNoCaveWater = WorldMinY - 1;
+int caveWaterLevel(const TerrainModel& terrain, int x, int z)
+{
+    constexpr std::array<int, 4> levels{ -34, -10, 14, 38 };
+    const float n = static_cast<float>(terrain.aquiferNoise(x, z));
+    if (n < 0.12f)
+        return kNoCaveWater;
+    return levels[static_cast<std::size_t>(std::min(3, static_cast<int>((n - 0.12f) / 0.2f)))];
+}
+
+// The water levels of the columns of a block column and of the ring of columns around it.
+struct CaveWaterTable {
+    static constexpr int kSide = ChunkSize + 2;
+    std::array<int, kSide * kSide> level{};
+
+    void build(const TerrainModel& terrain, int firstX, int firstZ)
+    {
+        for (int j = 0; j < kSide; ++j)
+            for (int i = 0; i < kSide; ++i)
+                level[static_cast<std::size_t>(j * kSide + i)] = caveWaterLevel(terrain, firstX + i - 1, firstZ + j - 1);
+    }
+    int at(int localX, int localZ) const { return level[static_cast<std::size_t>((localZ + 1) * kSide + localX + 1)]; }
+};
+
+// Air, water, stone or lava, for a block that a cave has cut out. Water goes where the water of the
+// four neighbouring columns reaches as well, and a block that is under the water of this column but
+// not of a neighbour's becomes stone: a thin dam. So water never hangs over air and never has air
+// beside it, whatever the caves look like, and nothing needs to know about the neighbouring chunk.
+BlockId caveFluid(const CaveWaterTable& table, int localX, int y, int localZ)
 {
     if (y < kLavaLevel)
         return Blocks::Lava;
-    if (y >= config.seaLevel - 2)
+    const int own = table.at(localX, localZ);
+    if (y >= own)
         return Air;
-    // Pools: a cell of 24 x 16 x 24 blocks is flooded up to a level of its own, or not at all.
-    const std::uint32_t cell = hashCoords(config.seed ^ 0xaa91f3u, floorDiv(x, 24), floorDiv(y, 16), floorDiv(z, 24));
-    if (unitFloat(cell) > 0.40f)
-        return Air;
-    const int bottom = floorDiv(y, 16) * 16;
-    return y < bottom + 3 + static_cast<int>(unitFloat(mixBits(cell + 1)) * 13.0f) ? Blocks::Water : Air;
+    const int lowest = std::min(
+        { own, table.at(localX - 1, localZ), table.at(localX + 1, localZ), table.at(localX, localZ - 1), table.at(localX, localZ + 1) });
+    return y < lowest ? Blocks::Water : Blocks::Stone;
 }
 
 struct ColumnWork {
@@ -118,8 +146,10 @@ void fillTerrain(const OverworldConfig& config,
                  WorldGenerationStats& stats)
 {
     static thread_local ColumnWork work;
+    static thread_local CaveWaterTable waterTable;
     const int firstX = buffer.firstX();
     const int firstZ = buffer.firstZ();
+    waterTable.build(terrain, firstX, firstZ);
 
     for (int j = 0; j < kCorners; ++j) {
         for (int i = 0; i < kCorners; ++i) {
@@ -187,7 +217,7 @@ void fillTerrain(const OverworldConfig& config,
                         continue;
                     top = std::max(top, y);
                     if (mix(lowerCave, upperCave, t) > 0.0f) {
-                        buffer.set(x, y, z, caveFluid(config, x, y, z));
+                        buffer.set(x, y, z, caveFluid(waterTable, lx, y, lz));
                         ++stats.caveBlocks;
                     } else {
                         buffer.set(x, y, z, Blocks::Stone);

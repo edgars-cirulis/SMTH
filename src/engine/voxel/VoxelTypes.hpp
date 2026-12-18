@@ -74,6 +74,9 @@ struct Float3 {
     float z = 0.0f;
 };
 
+// Water deeper than this is as deep as the shader needs to know.
+inline constexpr int kWaterDepthCap = 8;
+
 // Chunk-local mesh vertex. The renderer uploads this layout unchanged.
 struct VoxelVertex {
     Float3 position{};
@@ -85,7 +88,10 @@ struct VoxelVertex {
     // scaled by the time of day in the shader; block light is not.
     std::uint8_t skyLight = 255;
     std::uint8_t blockLight = 0;
-    std::uint16_t reserved = 0;
+    // Water only: how many blocks of water lie below the corner, 0 at the shore to kWaterDepthCap. Other
+    // faces carry 0. The water shader tints and fades the surface by it.
+    std::uint8_t waterDepth = 0;
+    std::uint8_t reserved = 0;
 };
 static_assert(sizeof(VoxelVertex) == 44, "Update Pipelines.cpp when the vertex layout changes.");
 

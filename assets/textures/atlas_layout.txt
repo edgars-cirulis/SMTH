@@ -1,10 +1,10 @@
 CSOS Voxel Material Atlas
 Columns: 8
 Rows: 8
-Tile: 32x32
+Tile: 64x64
 Gutter: 16px extruded
-Cell: 64x64
-Atlas: 512x512
+Cell: 96x96
+Atlas: 768x768
 
 0: grass_top
 1: grass_side

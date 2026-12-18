@@ -20,14 +20,6 @@ constexpr float kLightNear = 0.1f;
 
 using Corners = std::array<glm::vec3, 8>;
 
-Corners cornersOf(const Aabb& box)
-{
-    Corners corners;
-    for (std::size_t i = 0; i < corners.size(); ++i)
-        corners[i] = { (i & 1) ? box.max.x : box.min.x, (i & 2) ? box.max.y : box.min.y, (i & 4) ? box.max.z : box.min.z };
-    return corners;
-}
-
 Corners frustumSlice(const CameraView& camera, float nearDepth, float farDepth)
 {
     const glm::vec3 forward = glm::normalize(camera.forward);
@@ -56,6 +48,19 @@ Aabb boundsIn(const glm::mat4& space, const Corners& corners)
         bounds.max = glm::max(bounds.max, point);
     }
     return bounds;
+}
+
+// The bounds of a box after an affine map: the centre goes through the map and the half sizes grow by
+// the absolute values of its rows. The same as taking the eight corners, at a fraction of the work.
+Aabb transformedBounds(const glm::mat4& space, const Aabb& box)
+{
+    const glm::vec3 center = (box.min + box.max) * 0.5f;
+    const glm::vec3 half = (box.max - box.min) * 0.5f;
+    const glm::vec3 mapped{ space * glm::vec4(center, 1.0f) };
+    glm::vec3 reach(0.0f);
+    for (int axis = 0; axis < 3; ++axis)
+        reach += glm::abs(glm::vec3(space[axis])) * half[axis];
+    return { mapped - reach, mapped + reach };
 }
 
 // Rotation invariant, so that turning the camera does not resize the map.
@@ -140,7 +145,7 @@ ShadowCascades fitShadowCascades(const CameraView& camera,
     // Casters outside the view still shadow it: widen the depth range for every
     // box that overlaps one of the footprints.
     for (const Aabb& caster : casters) {
-        const Aabb bounds = boundsIn(lightRotation, cornersOf(caster));
+        const Aabb bounds = transformedBounds(lightRotation, caster);
         const bool overlaps = std::any_of(footprints.begin(), footprints.end(), [&](const Aabb& footprint) {
             return bounds.max.x >= footprint.min.x && bounds.min.x <= footprint.max.x && bounds.max.y >= footprint.min.y &&
                    bounds.min.y <= footprint.max.y;
@@ -168,20 +173,20 @@ ShadowCascades fitShadowCascades(const CameraView& camera,
 
 bool cascadeNeedsCaster(const glm::mat4& cascadeViewProj, const Aabb& box, float margin)
 {
-    // Orthographic: w is 1, so x and y are already clip coordinates.
+    // Orthographic: w is 1, so x and y are already clip coordinates. The box is outside if it lies
+    // beyond one of the four edges, which is when its centre is further from the middle than its reach.
     const float limit = 1.0f + margin;
-    bool allLeft = true;
-    bool allRight = true;
-    bool allBelow = true;
-    bool allAbove = true;
-    for (const glm::vec3& corner : cornersOf(box)) {
-        const glm::vec4 clip = cascadeViewProj * glm::vec4(corner, 1.0f);
-        allLeft = allLeft && clip.x < -limit;
-        allRight = allRight && clip.x > limit;
-        allBelow = allBelow && clip.y < -limit;
-        allAbove = allAbove && clip.y > limit;
+    const glm::vec3 center = (box.min + box.max) * 0.5f;
+    const glm::vec3 half = (box.max - box.min) * 0.5f;
+    for (int row = 0; row < 2; ++row) {
+        const float middle = cascadeViewProj[0][row] * center.x + cascadeViewProj[1][row] * center.y + cascadeViewProj[2][row] * center.z +
+                             cascadeViewProj[3][row];
+        const float reach = std::abs(cascadeViewProj[0][row]) * half.x + std::abs(cascadeViewProj[1][row]) * half.y +
+                            std::abs(cascadeViewProj[2][row]) * half.z;
+        if (middle + reach < -limit || middle - reach > limit)
+            return false;
     }
-    return !(allLeft || allRight || allBelow || allAbove);
+    return true;
 }
 
 }  // namespace Engine::Render

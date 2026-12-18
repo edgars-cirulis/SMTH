@@ -10,6 +10,7 @@ struct VoxelVertex {
     uint tile;
     float occlusion; // 1 is fully open.
     vec2 light;      // Sky and block light, 0 to 1.
+    float waterDepth; // Blocks of water below the corner (water faces only).
 };
 
 VoxelVertex unpackVoxelVertex(uvec2 bits) {
@@ -19,11 +20,16 @@ VoxelVertex unpackVoxelVertex(uvec2 bits) {
     v.normal = vec3(0.0);
     v.normal[axis] = ((bits.x >> 17) & 1u) != 0u ? -1.0 : 1.0;
     v.tile = (bits.x >> 18) & 63u;
-    // Tiles repeat every block, so any whole-number offset gives the same picture:
-    // X faces run along z and y, Y faces along z and x, Z faces along x and y.
-    v.uv = axis == 0u ? v.position.zy : (axis == 1u ? v.position.zx : v.position.xy);
+    // Tiles repeat every block, so any whole-number offset gives the same picture.
+    // u runs along the tangent and v against the bitangent of mesh.vert, so that a tile looks upright
+    // and unmirrored from outside, and a normal map made with green up lights correctly. The atlas rows
+    // run downwards. X faces run along z and y, Y faces along z and x, Z faces along x and y.
+    float facing = v.normal[axis];
+    v.uv = axis == 0u ? vec2(-facing * v.position.z, -v.position.y)
+                      : (axis == 1u ? vec2(facing * v.position.z, -v.position.x) : vec2(facing * v.position.x, -v.position.y));
     v.light = vec2(float(bits.y & 255u), float((bits.y >> 8) & 255u)) / 255.0;
     v.occlusion = float((bits.y >> 16) & 255u) / 255.0;
+    v.waterDepth = float((bits.y >> 24) & 255u);
     return v;
 }
 

@@ -43,43 +43,10 @@ void ChunkRenderer::update(Int3 centerChunk)
     const Voxel::ChunkStreamingStats streaming = world.updateStreaming(centerChunk, viewDistanceChunks, kColumnsPerFrame);
     for (const Int3 coord : streaming.unloadedChunks) {
         remove(coord);
-        meshed.erase(coord);
     }
     uploadCompletedMeshes();
-    completeRadius = findCompleteRadius(centerChunk);
     world.scheduleDirtyMeshes(32);
     uploader.submit();
-}
-
-int ChunkRenderer::findCompleteRadius(Int3 centerChunk) const
-{
-    // Past the world border there are no chunks to wait for.
-    constexpr int kBorderChunks = Voxel::WorldBorderBlocks / Voxel::ChunkSize;
-    const auto columnComplete = [&](int x, int z) {
-        if (std::abs(x) > kBorderChunks || std::abs(z) > kBorderChunks)
-            return true;
-        const int top = world.terrainTopChunk(x, z);
-        if (top < Voxel::TerrainMinChunkY)
-            return false;
-        for (int y = Voxel::TerrainMinChunkY; y <= top; ++y)
-            if (!meshed.contains({ x, y, z }))
-                return false;
-        return true;
-    };
-
-    int radius = -1;
-    for (int r = 0; r <= viewDistanceChunks; ++r) {
-        // The ring of columns at exactly r chunks, in the square sense.
-        for (int i = -r; i <= r; ++i) {
-            const bool edge = std::abs(i) == r;
-            if (!columnComplete(centerChunk.x + i, centerChunk.z - r) || !columnComplete(centerChunk.x + i, centerChunk.z + r))
-                return radius;
-            if (!edge && (!columnComplete(centerChunk.x - r, centerChunk.z + i) || !columnComplete(centerChunk.x + r, centerChunk.z + i)))
-                return radius;
-        }
-        radius = r;
-    }
-    return radius;
 }
 
 std::size_t ChunkRenderer::uploadCompletedMeshes()
@@ -95,7 +62,6 @@ std::size_t ChunkRenderer::uploadCompletedMeshes()
         // Stale results are dropped; the newer revision is still dirty.
         if (!world.markMeshUploaded(result))
             continue;
-        meshed.insert(result.coordinate);
 
         const auto existing = meshes.find(result.coordinate);
         if (existing != meshes.end() && existing->second.revisionToken == result.revisionToken)
@@ -163,12 +129,16 @@ void ChunkRenderer::prepareFrame(Int3 originChunk, const Render::Frustum& camera
     residents.clear();
     residentBounds.clear();
     geometry = {};
+    residents.reserve(meshes.size());
+    residentBounds.reserve(meshes.size());
 
+    // One look at the area for every chunk, instead of one lock for each.
+    const Voxel::ChunkManager::StreamArea area = world.streamArea();
     for (const auto& [coord, mesh] : meshes) {
         const glm::vec3 offset =
             glm::vec3(float(coord.x - originChunk.x), float(coord.y), float(coord.z - originChunk.z)) * float(Voxel::ChunkSize);
         const Render::Aabb box{ mesh.boundsMin + offset, mesh.boundsMax + offset };
-        const bool visible = world.isChunkRenderable(coord) && camera.intersects(box.min, box.max);
+        const bool visible = area.contains(coord) && camera.intersects(box.min, box.max);
         residents.push_back({ &mesh, glm::vec4(offset, 0.0f), box, visible });
         residentBounds.push_back(box);
 
@@ -231,48 +201,60 @@ void ChunkRenderer::buildDrawLists(std::uint32_t slot, std::span<const glm::mat4
     }
 
     reserve(frame, entries);
-    commandScratch.clear();
-    instanceScratch.clear();
-    commandScratch.reserve(entries);
-    instanceScratch.reserve(entries);
 
+    // Lay the commands out by list, then by page, each in resident order: one pass counts how many
+    // there are in every list and page, a second one puts each where it belongs.
+    const std::uint32_t pageSlots = arena.pageSlots();
+    const auto bucket = [pageSlots](std::size_t list, std::uint32_t page) { return list * pageSlots + page; };
+    std::vector<std::uint32_t> counts(kListCount * pageSlots, 0);
+    for (std::size_t i = 0; i < residents.size(); ++i)
+        for (std::size_t list = 0; list < kListCount; ++list)
+            if (membership[i] & (1u << list))
+                ++counts[bucket(list, residents[i].mesh->block.page)];
+
+    commandScratch.resize(entries);
+    instanceScratch.resize(entries);
+    std::vector<std::uint32_t> next(counts.size(), 0);
     geometry.visibleDraws = geometry.waterDraws = geometry.shadowDraws = 0;
+    std::uint32_t running = 0;
     for (std::size_t list = 0; list < kListCount; ++list) {
         std::vector<Run>& runs = frame.runs[list];
         runs.clear();
-        const bool water = list == static_cast<std::size_t>(DrawList::Water);
-        // One run per page, so that a page's buffers are bound once per list.
-        for (std::uint32_t page = 0; page < arena.pageSlots(); ++page) {
-            if (!arena.hasPage(page))
-                continue;
-            const std::uint32_t first = static_cast<std::uint32_t>(commandScratch.size());
-            for (std::size_t i = 0; i < residents.size(); ++i) {
-                if (!(membership[i] & (1u << list)))
-                    continue;
-                const Resident& resident = residents[i];
-                const ChunkMesh& mesh = *resident.mesh;
-                if (mesh.block.page != page)
-                    continue;
-                commandScratch.push_back({ .indexCount = water ? mesh.waterIndexCount : mesh.indexCount,
-                                           .instanceCount = 1,
-                                           .firstIndex = water ? mesh.firstWaterIndex : mesh.firstIndex,
-                                           .vertexOffset = static_cast<std::int32_t>(mesh.firstVertex),
-                                           .firstInstance = static_cast<std::uint32_t>(commandScratch.size()) });
-                instanceScratch.push_back(resident.offset);
-            }
-            const std::uint32_t count = static_cast<std::uint32_t>(commandScratch.size()) - first;
-            if (count > 0)
-                runs.push_back({ page, first, count });
-        }
         std::size_t drawn = 0;
-        for (const Run& run : runs)
-            drawn += run.count;
+        // One run per page, so that a page's buffers are bound once per list.
+        for (std::uint32_t page = 0; page < pageSlots; ++page) {
+            const std::uint32_t count = counts[bucket(list, page)];
+            next[bucket(list, page)] = running;
+            if (count > 0 && arena.hasPage(page)) {
+                runs.push_back({ page, running, count });
+                drawn += count;
+            }
+            running += count;
+        }
         if (list == static_cast<std::size_t>(DrawList::Visible))
             geometry.visibleDraws = drawn;
-        else if (water)
+        else if (list == static_cast<std::size_t>(DrawList::Water))
             geometry.waterDraws = drawn;
         else
             geometry.shadowDraws += drawn;
+    }
+
+    const std::size_t waterList = static_cast<std::size_t>(DrawList::Water);
+    for (std::size_t i = 0; i < residents.size(); ++i) {
+        const Resident& resident = residents[i];
+        const ChunkMesh& mesh = *resident.mesh;
+        for (std::size_t list = 0; list < kListCount; ++list) {
+            if (!(membership[i] & (1u << list)))
+                continue;
+            const bool water = list == waterList;
+            const std::uint32_t slotIndex = next[bucket(list, mesh.block.page)]++;
+            commandScratch[slotIndex] = { .indexCount = water ? mesh.waterIndexCount : mesh.indexCount,
+                                          .instanceCount = 1,
+                                          .firstIndex = water ? mesh.firstWaterIndex : mesh.firstIndex,
+                                          .vertexOffset = static_cast<std::int32_t>(mesh.firstVertex),
+                                          .firstInstance = slotIndex };
+            instanceScratch[slotIndex] = resident.offset;
+        }
     }
 
     if (!commandScratch.empty()) {

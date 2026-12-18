@@ -8,6 +8,7 @@
 #include "block_variation.glsl"
 #include "fog.glsl"
 #include "light.glsl"
+#include "clouds.glsl"
 
 layout(location = 0) in vec3 vNormal;
 layout(location = 1) in vec2 vUv;
@@ -94,6 +95,11 @@ void main() {
     float skyBrightness = lightCurve(skyLevel);
     float blockBrightness = lightCurve(clamp(vLight.y, 0.0, 1.0));
     float exposure = sunExposure(skyLevel);
+    // Clouds throw their shadows on ground that is open to the sky.
+    // Where no sunlight arrives anyway, because the surface faces away or is in the map's shadow, the
+    // product below is zero whatever the cloud shadow is.
+    if (exposure > 0.01 && uFrame.sunDirection.w > 0.02 && NoL > 0.0 && sunVisibility > 0.0)
+        sunVisibility *= cloudShadow(vPosition + uFrame.worldOrigin.xyz, L, uFrame.fogRange.w);
 
     vec3 radiance = uFrame.sunColor.rgb * uFrame.sunDirection.w * exposure;
     vec3 F0 = mix(vec3(0.04), albedo, metallic);

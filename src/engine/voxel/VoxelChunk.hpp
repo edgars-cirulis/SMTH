@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Blocks.hpp"
 #include "VoxelTypes.hpp"
 
 #include <array>
@@ -43,6 +44,7 @@ class VoxelChunk {
         if (target == id)
             return false;
         nonAir += (id != Air) - (target != Air);
+        lightProof += static_cast<int>(stopsLight(id)) - static_cast<int>(stopsLight(target));
         target = id;
         markMeshDirty();
         return true;
@@ -52,11 +54,14 @@ class VoxelChunk {
     void assignBlocks(const BlockId* source) noexcept
     {
         int count = 0;
+        int proof = 0;
         for (std::size_t i = 0; i < blocks.size(); ++i) {
             blocks[i] = source[i];
             count += source[i] != Air;
+            proof += stopsLight(source[i]);
         }
         nonAir = count;
+        lightProof = proof;
         markMeshDirty();
     }
 
@@ -76,8 +81,16 @@ class VoxelChunk {
 
     const std::array<BlockId, ChunkBlockCount>& data() const noexcept { return blocks; }
     std::size_t nonAirCount() const noexcept { return static_cast<std::size_t>(nonAir); }
+    // True if every block stops all light and none gives any off, as in the rock below the ground. The
+    // light of such a section is zero everywhere and needs no work.
+    bool isLightProof() const noexcept { return lightProof == static_cast<int>(ChunkBlockCount); }
 
    private:
+    static constexpr bool stopsLight(BlockId id) noexcept
+    {
+        const BlockDefinition& definition = blockDefinition(id);
+        return definition.lightOpacity >= MaxLight && definition.lightEmission == 0;
+    }
     static constexpr bool inside(int x, int y, int z) noexcept
     {
         return x >= 0 && x < ChunkSize && y >= 0 && y < ChunkSize && z >= 0 && z < ChunkSize;
@@ -91,6 +104,7 @@ class VoxelChunk {
     std::array<std::uint8_t, ChunkBlockCount> lightValues{};
     std::uint64_t revision = 1;
     int nonAir = 0;
+    int lightProof = 0;  // The blocks that stop all light and give none off.
     bool dirty = true;
 };
 

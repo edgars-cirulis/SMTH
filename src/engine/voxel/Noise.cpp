@@ -26,13 +26,38 @@ double lerp(double t, double a, double b) noexcept
     return a + t * (b - a);
 }
 
-// One of the twelve edge directions of a cube (four of them twice, to fill 16).
+// The twelve edge directions of a cube (four of them twice, to fill 16): the factors of x, y and z.
+// With every factor 0, 1 or -1 the products are exact, so the sum is the same as picking two of the
+// coordinates and adding or subtracting them.
+struct Direction {
+    double x;
+    double y;
+    double z;
+};
+constexpr std::array<Direction, 16> kDirections = [] {
+    std::array<Direction, 16> table{};
+    for (int h = 0; h < 16; ++h) {
+        const double signU = (h & 1) == 0 ? 1.0 : -1.0;
+        const double signV = (h & 2) == 0 ? 1.0 : -1.0;
+        Direction direction{ 0.0, 0.0, 0.0 };
+        (h < 8 ? direction.x : direction.y) += signU;
+        (h < 4 ? direction.y : (h == 12 || h == 14 ? direction.x : direction.z)) += signV;
+        table[static_cast<std::size_t>(h)] = direction;
+    }
+    return table;
+}();
+
 double gradient(int hash, double x, double y, double z) noexcept
 {
-    const int h = hash & 15;
-    const double u = h < 8 ? x : y;
-    const double v = h < 4 ? y : (h == 12 || h == 14 ? x : z);
-    return ((h & 1) == 0 ? u : -u) + ((h & 2) == 0 ? v : -v);
+    const Direction& direction = kDirections[static_cast<std::size_t>(hash & 15)];
+    return direction.x * x + direction.y * y + direction.z * z;
+}
+
+// std::floor without the call into the maths library. The coordinates are far below 2^52.
+double floorFast(double value) noexcept
+{
+    const double truncated = static_cast<double>(static_cast<std::int64_t>(value));
+    return truncated > value ? truncated - 1.0 : truncated;
 }
 
 }  // namespace
@@ -58,9 +83,9 @@ double PerlinNoise::sample(double x, double y, double z) const noexcept
     x += offsetX;
     y += offsetY;
     z += offsetZ;
-    const double floorX = std::floor(x);
-    const double floorY = std::floor(y);
-    const double floorZ = std::floor(z);
+    const double floorX = floorFast(x);
+    const double floorY = floorFast(y);
+    const double floorZ = floorFast(z);
     const int cellX = static_cast<int>(static_cast<std::int64_t>(floorX) & 255);
     const int cellY = static_cast<int>(static_cast<std::int64_t>(floorY) & 255);
     const int cellZ = static_cast<int>(static_cast<std::int64_t>(floorZ) & 255);

@@ -5,7 +5,10 @@
 #include "Lighting.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
+#include <limits>
+#include <optional>
 #include <utility>
 
 namespace Engine::Voxel {
@@ -15,6 +18,24 @@ constexpr std::size_t kMaxWorkers = 8;
 // Chunks stay loaded a little beyond the render radius so that walking back and
 // forth across a chunk border does not unload and reload them.
 constexpr int kUnloadMargin = 2;
+// One call of updateStreaming adds finished columns to the world for about this long. Adding a column
+// copies its sections and lights it, which is the part of terrain loading that cannot run on a worker.
+constexpr std::chrono::milliseconds kIntegrationBudget{ 4 };
+
+// The column offsets within the radius, nearest first, so that the ground under the player and what
+// they look at arrives before the edge of the view distance.
+std::vector<std::pair<int, int>> nearestFirst(int radius)
+{
+    std::vector<std::pair<int, int>> offsets;
+    offsets.reserve(static_cast<std::size_t>((2 * radius + 1) * (2 * radius + 1)));
+    for (int dz = -radius; dz <= radius; ++dz)
+        for (int dx = -radius; dx <= radius; ++dx)
+            offsets.emplace_back(dx, dz);
+    std::stable_sort(offsets.begin(), offsets.end(), [](const auto& a, const auto& b) {
+        return a.first * a.first + a.second * a.second < b.first * b.first + b.second * b.second;
+    });
+    return offsets;
+}
 
 // Sections of a column are kept without gaps, so that the sky light of an edit
 // high above the terrain reaches the ground through real sections.
@@ -53,6 +74,7 @@ ChunkManager::~ChunkManager()
         std::lock_guard lock(jobsMutex);
         stopping = true;
         jobs.clear();
+        generationJobs.clear();
     }
     jobsCv.notify_all();
     for (std::thread& worker : workers)
@@ -64,8 +86,10 @@ StarterWorldStats ChunkManager::initializeStarterWorld(std::uint32_t seed, World
     std::lock_guard worldLock(worldMutex);
     {
         std::lock_guard jobsLock(jobsMutex);
-        ++worldGeneration;  // Also rejects meshes that are being built right now.
+        ++worldGeneration;  // Also rejects meshes and columns that are being built right now.
         jobs.clear();
+        generationJobs.clear();
+        generatedColumns.clear();
         completed.clear();
         inFlight.clear();
     }
@@ -73,13 +97,14 @@ StarterWorldStats ChunkManager::initializeStarterWorld(std::uint32_t seed, World
 
     world.clear();
     cachedChunks.clear();
+    cachedColumns.clear();
     editedChunks.clear();
-    terrainTops.clear();
+    pendingColumns.clear();
+    streamingSettled = false;
+    areaChanged = true;
     const StarterPlan plan = planStarterWorld({ .seed = seed });
     worldConfig = plan.config;
     const StarterWorldStats stats = buildStarterWorld(world, plan);
-    for (const Int3& coord : world.chunkCoordinates())
-        recordTerrainTop(coord.x, coord.z, coord.y);
     changes = std::move(savedEdits);
     changeCount = 0;
     // The starting columns exist already; the rest get theirs when generated.
@@ -94,6 +119,8 @@ StarterWorldStats ChunkManager::initializeStarterWorld(std::uint32_t seed, World
 // Every cached section of the column, including edits above the terrain.
 bool ChunkManager::restoreColumn(int x, int z, ChunkStreamingStats& stats)
 {
+    if (cachedColumns.erase(columnKey(x, z)) == 0)
+        return false;
     bool restored = false;
     for (int y = WorldMinChunkY; y <= WorldMaxChunkY; ++y) {
         const Int3 coord{ x, y, z };
@@ -128,17 +155,35 @@ bool ChunkManager::hasTerrain(int x, int z) const
     return world.findChunk({ x, TerrainMinChunkY, z }) != nullptr;
 }
 
-void ChunkManager::recordTerrainTop(int x, int z, int chunkY)
+bool ChunkManager::integrateColumn(GeneratedColumn& column)
 {
-    int& top = terrainTops.try_emplace(columnKey(x, z), WorldMinChunkY - 1).first->second;
-    top = std::max(top, chunkY);
+    if (column.worldGeneration != worldGeneration)
+        return false;  // Made for a world that does not exist any more.
+    pendingColumns.erase(columnKey(column.x, column.z));
+    // The player may have moved on while the column was made.
+    const int keepRadius = renderRadius + kUnloadMargin;
+    if (std::abs(column.x - streamCenter.x) > keepRadius || std::abs(column.z - streamCenter.z) > keepRadius)
+        return false;
+
+    bool inserted = false;
+    for (auto& [coord, chunk] : column.chunks)
+        inserted |= world.insertChunk(coord, std::move(chunk));
+    if (!inserted)
+        return false;
+    applyEdits(column.x, column.z);
+    Lighting::lightColumn(world, column.x, column.z);
+    return true;
 }
 
-int ChunkManager::terrainTopChunk(int x, int z) const
+void ChunkManager::dropDistantColumnJobs()
 {
-    std::lock_guard lock(worldMutex);
-    const auto found = terrainTops.find(columnKey(x, z));
-    return found == terrainTops.end() ? WorldMinChunkY - 1 : found->second;
+    std::lock_guard lock(jobsMutex);
+    std::erase_if(generationJobs, [this](const GenerationJob& job) {
+        if (std::abs(job.x - streamCenter.x) <= renderRadius && std::abs(job.z - streamCenter.z) <= renderRadius)
+            return false;
+        pendingColumns.erase(columnKey(job.x, job.z));
+        return true;
+    });
 }
 
 ChunkStreamingStats ChunkManager::updateStreaming(Int3 centerChunk, int radius, std::size_t maxGeneratedColumns)
@@ -150,39 +195,103 @@ ChunkStreamingStats ChunkManager::updateStreaming(Int3 centerChunk, int radius, 
 
     const int minChunk = floorDiv(-WorldBorderBlocks, ChunkSize);
     const int maxChunk = floorDiv(WorldBorderBlocks, ChunkSize);
-    renderRadius = std::clamp(radius, 1, 32);
-    streamCenter = { std::clamp(centerChunk.x, minChunk, maxChunk), 0, std::clamp(centerChunk.z, minChunk, maxChunk) };
+    const int newRadius = std::clamp(radius, 1, 32);
+    const Int3 newCenter{ std::clamp(centerChunk.x, minChunk, maxChunk), 0, std::clamp(centerChunk.z, minChunk, maxChunk) };
+    if (newRadius != renderRadius || newCenter.x != streamCenter.x || newCenter.z != streamCenter.z) {
+        renderRadius = newRadius;
+        streamCenter = newCenter;
+        streamingSettled = false;
+        areaChanged = true;
+        dropDistantColumnJobs();
+    }
 
-    for (int z = std::max(streamCenter.z - renderRadius, minChunk); z <= std::min(streamCenter.z + renderRadius, maxChunk); ++z) {
-        for (int x = std::max(streamCenter.x - renderRadius, minChunk); x <= std::min(streamCenter.x + renderRadius, maxChunk); ++x) {
+    // Add the columns the workers have finished since the last call.
+    const auto started = std::chrono::steady_clock::now();
+    while (stats.generatedColumns < maxGeneratedColumns) {
+        GeneratedColumn column;
+        {
+            std::lock_guard jobsLock(jobsMutex);
+            if (generatedColumns.empty())
+                break;
+            column = std::move(generatedColumns.front());
+            generatedColumns.pop_front();
+        }
+        if (integrateColumn(column)) {
+            ++stats.generatedColumns;
+            streamingSettled = false;
+        }
+        if (std::chrono::steady_clock::now() - started >= kIntegrationBudget)
+            break;
+    }
+
+    if (!streamingSettled) {
+        if (columnOrderRadius != renderRadius) {
+            columnOrder = nearestFirst(renderRadius);
+            columnOrderRadius = renderRadius;
+        }
+        // Enough columns are queued to keep every worker busy; more would only be out of date sooner.
+        const std::size_t maxPending = std::max<std::size_t>(8, workers.size() * 4);
+        std::vector<GenerationJob> queued;
+        bool complete = true;
+        for (const auto& [dx, dz] : columnOrder) {
+            const int x = streamCenter.x + dx;
+            const int z = streamCenter.z + dz;
+            if (x < minChunk || x > maxChunk || z < minChunk || z > maxChunk)
+                continue;
             if (restoreColumn(x, z, stats))
                 Lighting::lightColumn(world, x, z);
-            if (stats.generatedColumns >= maxGeneratedColumns || hasTerrain(x, z))
+            if (hasTerrain(x, z))
                 continue;
-            generateColumn(world, worldConfig, x, z);
-            for (int y = WorldMaxChunkY; y >= TerrainMinChunkY; --y) {
-                if (world.findChunk({ x, y, z })) {
-                    recordTerrainTop(x, z, y);
-                    break;
-                }
-            }
-            applyEdits(x, z);
-            Lighting::lightColumn(world, x, z);
-            ++stats.generatedColumns;
+            complete = false;
+            if (maxGeneratedColumns == 0 || pendingColumns.size() >= maxPending || pendingColumns.contains(columnKey(x, z)))
+                continue;
+            pendingColumns.insert(columnKey(x, z));
+            queued.push_back({ x, z, worldConfig, worldGeneration });
         }
+        if (!queued.empty()) {
+            {
+                std::lock_guard jobsLock(jobsMutex);
+                for (GenerationJob& job : queued)
+                    generationJobs.push_back(std::move(job));
+            }
+            jobsCv.notify_all();
+        }
+        streamingSettled = complete && maxGeneratedColumns != 0;
     }
 
-    // The cache is never evicted, so returning to an area does not regenerate it.
-    const int keepRadius = renderRadius + kUnloadMargin;
-    for (const auto& [coord, chunk] : world.allChunks())
-        if (std::abs(coord.x - streamCenter.x) > keepRadius || std::abs(coord.z - streamCenter.z) > keepRadius)
-            stats.unloadedChunks.push_back(coord);
-    for (const Int3& coord : stats.unloadedChunks) {
-        editedChunks.erase(coord);
-        if (auto chunk = world.extractChunk(coord))
-            cachedChunks.insert_or_assign(coord, std::move(*chunk));
+    if (areaChanged) {
+        areaChanged = false;
+        // The cache is never evicted, so returning to an area does not regenerate it.
+        const int keepRadius = renderRadius + kUnloadMargin;
+        for (const auto& [coord, chunk] : world.allChunks())
+            if (std::abs(coord.x - streamCenter.x) > keepRadius || std::abs(coord.z - streamCenter.z) > keepRadius)
+                stats.unloadedChunks.push_back(coord);
+        for (const Int3& coord : stats.unloadedChunks) {
+            editedChunks.erase(coord);
+            if (auto chunk = world.extractChunk(coord)) {
+                cachedChunks.insert_or_assign(coord, std::move(*chunk));
+                cachedColumns.insert(columnKey(coord.x, coord.z));
+            }
+        }
     }
+    stats.pendingColumns = pendingColumns.size();
     return stats;
+}
+
+ChunkStreamingStats ChunkManager::loadAround(Int3 centerChunk, int radius)
+{
+    ChunkStreamingStats total{};
+    for (;;) {
+        ChunkStreamingStats step = updateStreaming(centerChunk, radius, std::numeric_limits<std::size_t>::max());
+        total.generatedColumns += step.generatedColumns;
+        total.restoredChunks += step.restoredChunks;
+        total.unloadedChunks.insert(total.unloadedChunks.end(), step.unloadedChunks.begin(), step.unloadedChunks.end());
+        total.pendingColumns = step.pendingColumns;
+        if (step.pendingColumns == 0)
+            return total;
+        std::unique_lock lock(jobsMutex);
+        idleCv.wait(lock, [this] { return !generatedColumns.empty() || (generationJobs.empty() && activeGenerations == 0); });
+    }
 }
 
 std::size_t ChunkManager::scheduleDirtyMeshes(std::size_t maxJobs)
@@ -318,10 +427,15 @@ bool ChunkManager::isSolidBlock(int x, int y, int z) const
     return blockDefinition(getBlock(x, y, z)).solid;
 }
 
-bool ChunkManager::isChunkRenderable(Int3 coord) const
+ChunkManager::StreamArea ChunkManager::streamArea() const
 {
     std::lock_guard lock(worldMutex);
-    return std::abs(coord.x - streamCenter.x) <= renderRadius && std::abs(coord.z - streamCenter.z) <= renderRadius;
+    return { streamCenter, renderRadius };
+}
+
+bool ChunkManager::isChunkRenderable(Int3 coord) const
+{
+    return streamArea().contains(coord);
 }
 
 ChunkManagerDebugStats ChunkManager::debugStats() const
@@ -339,22 +453,57 @@ ChunkManagerDebugStats ChunkManager::debugStats() const
     stats.completedMeshJobs = completed.size();
     stats.runningMeshJobs = activeWorkers;
     stats.inFlightMeshJobs = inFlight.size();
+    stats.pendingColumns = pendingColumns.size();
     stats.workerCount = workers.size();
     return stats;
+}
+
+void ChunkManager::generate(GenerationJob job)
+{
+    GeneratedColumn column{ job.x, job.z, job.worldGeneration, {} };
+    try {
+        // Made apart from the world, which is in use by the main thread, and moved in afterwards.
+        VoxelWorld scratch;
+        generateColumn(scratch, job.config, job.x, job.z);
+        for (const Int3& coord : scratch.chunkCoordinates())
+            if (auto chunk = scratch.extractChunk(coord))
+                column.chunks.emplace_back(coord, std::move(*chunk));
+    } catch (...) {
+        // Exceptions must not leave the thread. The column has no terrain and is queued again.
+        column.chunks.clear();
+    }
+    {
+        std::lock_guard lock(jobsMutex);
+        generatedColumns.push_back(std::move(column));
+        --activeGenerations;
+    }
+    idleCv.notify_all();
 }
 
 void ChunkManager::workerLoop()
 {
     for (;;) {
+        std::optional<GenerationJob> generation;
         MeshJob job{};
         {
             std::unique_lock lock(jobsMutex);
-            jobsCv.wait(lock, [this] { return stopping || !jobs.empty(); });
+            jobsCv.wait(lock, [this] { return stopping || !generationJobs.empty() || !jobs.empty(); });
             if (stopping)
                 return;
-            job = std::move(jobs.front());
-            jobs.pop_front();
-            ++activeWorkers;
+            // Terrain comes first: there is nothing to mesh, and nothing to see, without it.
+            if (!generationJobs.empty()) {
+                generation = std::move(generationJobs.front());
+                generationJobs.pop_front();
+                ++activeGenerations;
+            } else {
+                job = std::move(jobs.front());
+                jobs.pop_front();
+                ++activeWorkers;
+            }
+        }
+        if (generation) {
+            generate(std::move(*generation));
+            continue;
         }
 
         ChunkMeshBuildResult result{ job.snapshot.coordinate, job.snapshot.revisionToken, job.worldGeneration, {}, true };

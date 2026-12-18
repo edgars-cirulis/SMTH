@@ -1,10 +1,14 @@
-# CSOS Voxel Texture Pack V3
+# CSOS Voxel Texture Pack V4
+
+Pixel art in the style of Minecraft's block textures. Every tile is painted pixel by pixel at its real size of 64 x 64, so a
+block shows 64 hard pixels across when `texture_filter = pixelated` (the default). The art is original, made by
+`tools/make_vanilla_atlas.py`; each tile also carries a light relief (normal and occlusion maps) made from its height map.
 
 - Material layout: 8 columns x 8 rows (64 materials; tile index = row * 8 + column).
-- Tile interior: 32 x 32 pixels.
+- Tile interior: 64 x 64 painted pixels.
 - Extruded gutter: 16 pixels on every side.
-- Atlas cell: 64 x 64 pixels.
-- Runtime atlas: 512 x 512 pixels, uncompressed 32-bit RGBA TGA, top-left origin.
+- Atlas cell: 96 x 96 pixels.
+- Runtime atlas: 768 x 768 pixels, uncompressed 32-bit RGBA TGA, top-left origin.
 - Colour space: base colour uses sRGB; normal, metal/roughness and occlusion use linear UNORM.
 
 ## Tile indices
@@ -26,7 +30,7 @@
 | 12 | Clay |
 | 13 | Autumn foliage |
 | 14 | Pine foliage |
-| 15 | Dark stone |
+| 15 | Dark stone (no block uses it now) |
 | 16 | Birch bark |
 | 17 | Pine bark |
 | 18 | Cobblestone |
@@ -79,13 +83,14 @@
 ## Texture maps
 
 - `voxel_atlas_basecolor.tga`: albedo and alpha cutouts for the broadleaf, autumn, pine, cherry and dark oak foliage.
-- `voxel_atlas_normal.tga`: subtle tangent-space normal map.
+- `voxel_atlas_normal.tga`: tangent-space normal map (green up in the image) made from each tile's height map, at a low strength: pits,
+  mortar, bark grooves and ore clumps catch the sun a little. Water, lava, ice, terracotta and the sheet-like blocks stay flat.
 - `voxel_atlas_metalrough.tga`: roughness in G and metallic in B.
-- `voxel_atlas_occlusion.tga`: material occlusion in R.
+- `voxel_atlas_occlusion.tga`: material occlusion in R, darker in the low pixels (gaps between stones and bricks, pits).
 - `voxel_atlas_preview.png`: tile-interior preview without the runtime gutters.
 - `atlas_layout.txt`: stable material-to-tile mapping.
 
-Foliage alpha (broadleaf, autumn, pine, cherry and dark oak) uses deterministic clustered masks with approximately 93–94% coverage. Transparent texels retain nearby leaf RGB to prevent dark bilinear fringes. The visible material and directional-shadow passes sample the same alpha mask.
+Foliage alpha (broadleaf, autumn, pine, cherry and dark oak) uses scattered single-pixel holes (about 8 to 12% of the pixels, never more than two touching). Transparent texels keep the average leaf RGB to prevent dark bilinear fringes. The visible material and directional-shadow passes sample the same alpha mask.
 
 ## Mipmaps and streaming
 
@@ -98,7 +103,7 @@ The runtime builds five mip levels per map using colour-space-aware filtering:
 
 The four shared atlas maps use a shared resident mip tail. Hardware trilinear filtering selects among resident mip levels from screen-space texture derivatives. The current residency policy is global because the engine uses one shared atlas for every chunk; it is not per-chunk virtual texturing. Replacing the resident mip tail waits for the Vulkan device, so a residency transition can cause a small hitch.
 
-Tile 20 (glowstone) was added to the original four-row maps with `tools/add_glowstone_tile.py`, and tiles 21 to 63 with
-`tools/add_terrain_tiles.py`, which also grew the atlas from 5 x 5 to 8 x 8 cells and wrote `voxel_atlas_preview.png`
-(both need Python 3 and NumPy). The checked-in maps already contain the result. The script that first generated the
-other 20 tiles is not part of this repository.
+All 64 tiles come from `python tools/make_vanilla_atlas.py assets/textures src/engine/render/Hud.cpp` (Python 3 and
+NumPy). The script paints every tile from fixed seeds, writes the four maps and `voxel_atlas_preview.png`, and rewrites the
+tile colours of the hotbar in `Hud.cpp`. Running it again gives the same files. Change a palette or a pattern there and
+run it again to restyle a block.

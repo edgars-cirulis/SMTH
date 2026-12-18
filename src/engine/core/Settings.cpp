@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -90,11 +91,16 @@ class Reader {
    public:
     Reader(GraphicsSettings& settings, std::vector<std::string>& warnings) : settings(settings), warnings(warnings) {}
 
+    int version = 1;
+    bool setFilter = false;
+
     void line(int index, std::string_view key, const std::string& value)
     {
         lineNumber = index;
         currentKey = key;
-        if (key == "view_distance")
+        if (key == "settings_version")
+            integer(value, version, 1, kSettingsVersion);
+        else if (key == "view_distance")
             integer(value, settings.viewDistanceChunks, kMinViewDistanceChunks, kMaxViewDistanceChunks);
         else if (key == "msaa")
             choice(value, settings.msaaSamples, { 1, 2, 4, 8 });
@@ -106,17 +112,18 @@ class Reader {
             real(value, settings.renderScale, 0.5f, 2.0f);
         else if (key == "anisotropy")
             choice(value, settings.anisotropy, { 1, 2, 4, 8, 16 });
-        else if (key == "texture_filter")
+        else if (key == "texture_filter") {
+            setFilter = true;
             filter(value);
-        else if (key == "bloom")
+        } else if (key == "bloom")
             flag(value, settings.bloom);
         else if (key == "bloom_strength")
             real(value, settings.bloomStrength, 0.0f, 1.0f);
         else if (key == "vignette")
             real(value, settings.vignette, 0.0f, 1.0f);
-        else if (key == "far_terrain")
-            flag(value, settings.farTerrain);
-        else
+        else if (key == "far_terrain") {
+            // The distant terrain was removed; files written by older versions may still have the line.
+        } else
             warn("unknown setting '" + std::string(key) + "'");
     }
 
@@ -260,6 +267,10 @@ SettingsParseResult parseSettings(std::string_view text)
         const std::string value = lower(trim(line.substr(equals + 1)));
         reader.line(lineNumber, key, value);
     }
+    if (reader.version < kSettingsVersion && reader.setFilter) {
+        result.settings.textureFilter = GraphicsSettings{}.textureFilter;
+        result.upgraded = true;
+    }
     return result;
 }
 
@@ -268,6 +279,10 @@ std::string formatSettings(const GraphicsSettings& s)
     std::ostringstream out;
     out << "# CSOS graphics settings. Edit, save and restart the game.\n"
            "# Delete a line to get its default. Lines starting with # are ignored.\n\n"
+           "# The version of this file's format. Leave it as it is.\n"
+           "settings_version = "
+        << kSettingsVersion
+        << "\n\n"
            "# Chunks of 16 blocks loaded in every direction (2 to 32). The biggest cost in speed and memory.\n"
         << "view_distance = " << s.viewDistanceChunks
         << "\n\n# Samples per pixel for smooth edges: 1 (off), 2, 4 or 8. The nearest one your GPU supports is used.\n"
@@ -279,13 +294,12 @@ std::string formatSettings(const GraphicsSettings& s)
         << "\n\n# Resolution of the 3D scene relative to the window (0.5 to 2.0). Below 1 is faster, above 1 is sharper.\n"
         << "render_scale = " << number(s.renderScale) << "\n\n# Texture sharpness at a slant: 1 (off), 2, 4, 8 or 16.\n"
         << "anisotropy = " << s.anisotropy
-        << "\n\n# smooth: close-up blocks are blurred between texels. pixelated: hard texel edges, like Minecraft.\n"
+        << "\n\n# pixelated: hard texel edges up close, like Minecraft. smooth: close-up blocks are blurred between texels.\n"
         << "texture_filter = " << (s.textureFilter == TextureFilter::Smooth ? "smooth" : "pixelated")
         << "\n\n# Glow around very bright light (the sun, glowstone, glints on water): on or off, and how strong (0 to 1).\n"
         << "bloom = " << (s.bloom ? "on" : "off") << "\nbloom_strength = " << number(s.bloomStrength)
         << "\n\n# Darkening of the screen corners (0 to 1).\n"
-        << "vignette = " << number(s.vignette) << "\n\n# Terrain beyond the loaded chunks, drawn from the height map alone: on or off.\n"
-        << "far_terrain = " << (s.farTerrain ? "on" : "off") << "\n";
+        << "vignette = " << number(s.vignette) << "\n";
     return out.str();
 }
 
@@ -301,7 +315,18 @@ SettingsParseResult loadSettingsFile(const std::string& path)
     }
     std::ostringstream text;
     text << file.rdbuf();
-    return parseSettings(text.str());
+    file.close();
+    SettingsParseResult result = parseSettings(text.str());
+    if (result.upgraded) {
+        // Best effort, like the file above: keep the old file and write one with the new format.
+        std::error_code ignored;
+        std::filesystem::rename(path, path + ".old", ignored);
+        if (!ignored) {
+            if (std::ofstream out(path, std::ios::binary); out)
+                out << formatSettings(result.settings);
+        }
+    }
+    return result;
 }
 
 }  // namespace Engine

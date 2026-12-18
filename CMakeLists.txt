@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project("NULL Voxel Engine" LANGUAGES C CXX)
+project("CSOS Voxel Engine" LANGUAGES C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -12,7 +12,7 @@ if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
   set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS Debug Release RelWithDebInfo MinSizeRel)
 endif()
 
-option(NULL_BUILD_GAME "Build the Vulkan client and compile its shaders" ON)
+option(CSOS_BUILD_GAME "Build the Vulkan client and compile its shaders" ON)
 option(LTO "Enable LTO for the Vulkan client in Release/RelWithDebInfo (Clang)" ON)
 option(ASAN "Enable AddressSanitizer for the Vulkan client in Debug (Clang)" OFF)
 
@@ -29,7 +29,7 @@ function(csos_configure_target target)
   target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wno-missing-field-initializers>)
   target_compile_definitions(${target} PRIVATE
     NOMINMAX WIN32_LEAN_AND_MEAN
-    $<$<CONFIG:Debug,RelWithDebInfo>:NULL_DIAGNOSTICS>
+    $<$<CONFIG:Debug,RelWithDebInfo>:CSOS_DIAGNOSTICS>
   )
   target_include_directories(${target} PUBLIC src)
   target_compile_features(${target} PUBLIC cxx_std_23)
@@ -46,7 +46,6 @@ add_library(voxel_core STATIC
   src/engine/voxel/Biomes.cpp
   src/engine/voxel/Features.cpp
   src/engine/voxel/WorldGenerator.cpp
-  src/engine/voxel/FarTerrainMesh.cpp
   src/engine/voxel/DungeonBuilder.cpp
   src/engine/voxel/StarterWorld.cpp
   src/engine/voxel/ChunkManager.cpp
@@ -82,7 +81,7 @@ endif()
 
 # --- Vulkan client -----------------------------------------------------------
 
-if (NULL_BUILD_GAME)
+if (CSOS_BUILD_GAME)
   # Source archives carry the submodule declarations but not their contents.
   if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glfw/CMakeLists.txt")
     message(FATAL_ERROR
@@ -103,7 +102,6 @@ if (NULL_BUILD_GAME)
 
   add_library(engine STATIC
     src/engine/gfx/ChunkRenderer.cpp
-    src/engine/gfx/FarTerrainRenderer.cpp
     src/engine/gfx/GpuTimer.cpp
     src/engine/gfx/PostProcess.cpp
     src/engine/gfx/MaterialAtlas.cpp
@@ -123,17 +121,17 @@ if (NULL_BUILD_GAME)
   # Keeps GLFW from pulling in OpenGL headers.
   target_compile_definitions(engine PUBLIC GLFW_INCLUDE_NONE)
 
-  add_executable(NULL
+  add_executable(CSOS
     src/game/App.cpp
     src/game/main.cpp
   )
-  csos_configure_target(NULL)
-  target_link_libraries(NULL PRIVATE engine)
-  set_target_properties(NULL PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:NULL>")
+  csos_configure_target(CSOS)
+  target_link_libraries(CSOS PRIVATE engine)
+  set_target_properties(CSOS PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:CSOS>")
 
   if (MSVC)
     target_compile_options(engine PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:/Gy /Gw>)
-    target_link_options(NULL PRIVATE
+    target_link_options(CSOS PRIVATE
       $<$<CONFIG:Debug,RelWithDebInfo>:/DEBUG:FULL>
       $<$<CONFIG:Release,RelWithDebInfo>:/OPT:REF /OPT:ICF /INCREMENTAL:NO>
     )
@@ -144,13 +142,13 @@ if (NULL_BUILD_GAME)
     if (LTO)
       target_compile_options(engine PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:-flto>)
       if (NOT MSVC)
-        target_link_options(NULL PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:-flto>)
+        target_link_options(CSOS PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:-flto>)
       endif()
     endif()
     if (ASAN)
       target_compile_options(engine PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
       if (NOT MSVC)
-        target_link_options(NULL PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
+        target_link_options(CSOS PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
       endif()
     endif()
   endif()
@@ -182,22 +180,13 @@ if (NULL_BUILD_GAME)
     list(APPEND SPIRV_FILES ${output})
   endforeach()
 
-  add_custom_target(NULLRuntimeFiles
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${SHADER_OUT} "$<TARGET_FILE_DIR:NULL>/shaders"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets "$<TARGET_FILE_DIR:NULL>/assets"
+  add_custom_target(CSOSRuntimeFiles
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${SHADER_OUT} "$<TARGET_FILE_DIR:CSOS>/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets "$<TARGET_FILE_DIR:CSOS>/assets"
     DEPENDS ${SPIRV_FILES}
     VERBATIM
   )
-  add_dependencies(NULL NULLRuntimeFiles)
-endif()
-
-# --- Tools -------------------------------------------------------------------
-
-option(NULL_BUILD_TOOLS "Build the terrain preview tool" ON)
-if (NULL_BUILD_TOOLS)
-  add_executable(terrain_preview tools/terrain_preview.cpp)
-  csos_configure_target(terrain_preview)
-  target_link_libraries(terrain_preview PRIVATE voxel_core)
+  add_dependencies(CSOS CSOSRuntimeFiles)
 endif()
 
 # --- Tests -------------------------------------------------------------------
@@ -224,7 +213,6 @@ if (BUILD_TESTING)
   csos_add_test(range_allocator_smoke engine_core)
   csos_add_test(settings_smoke engine_core)
   csos_add_test(packed_vertex_smoke voxel_core)
-  csos_add_test(far_terrain_smoke voxel_core)
   if (TARGET game_core)
     csos_add_test(atmosphere_smoke game_core)
     csos_add_test(shadow_cascades_smoke game_core)

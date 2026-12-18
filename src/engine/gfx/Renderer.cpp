@@ -16,9 +16,8 @@ namespace {
 // The overlay needs roughly 90k vertices.
 constexpr std::size_t kOverlayVertexCapacity = 128 * 1024;
 constexpr float kWorldStatsInterval = 0.25f;
-// Distance fog reaches full strength shortly before the edge of what is drawn, so that neither
-// the edge of the loaded chunks nor the end of the distant terrain shows. Underwater the shaders
-// use their own, shorter range.
+// Distance fog reaches full strength shortly before the edge of the loaded chunks, so that the edge
+// does not show. Underwater the shaders use their own, shorter range.
 constexpr float kFogEndFraction = 0.94f;
 constexpr float kMinFogEnd = 48.0f;
 constexpr float kMinFogStart = 40.0f;
@@ -34,7 +33,6 @@ Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world, const Gra
     , settings(settings)
     , uploader(context)
     , chunks(context, uploader, world, settings)
-    , farTerrain(context, uploader, chunks.meshArena(), settings)
     , atlas(context, uploader, settings)
     , shadowMap(context, static_cast<std::uint32_t>(settings.shadowResolution))
     , post(context, settings)
@@ -104,7 +102,7 @@ void Renderer::createFrameResources()
               .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
               .pImageInfo = &shadows },
         } };
-        vkUpdateDescriptorSets(device, writes.size(), writes.data(), 0, nullptr);
+        vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 }
 
@@ -131,7 +129,6 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
 
     const Render::CameraView& camera = scene.camera;
     chunks.update(scene.originChunk);
-    farTerrain.update(world.overworldConfig(), scene.originChunk);
     chunks.prepareFrame(scene.originChunk, Render::Frustum(camera.proj * camera.view));
     atlas.stream(chunks.nearestDistance(camera.position), scene.timeSeconds);
 
@@ -174,9 +171,9 @@ void Renderer::writeUniforms(const FrameResources& resources,
     uniforms.skyZenith = glm::vec4(sky.zenith, sky.starVisibility);
     uniforms.skyHorizon = glm::vec4(sky.horizon, sky.twilight);
     uniforms.fogColor = glm::vec4(sky.fog, sky.underwater);
-    const float fogEnd = std::max(kMinFogEnd, kFogEndFraction * farTerrain.visibleBlocks());
-    const float fogStart =
-        std::max(kMinFogStart, std::min(kFogStartEndFraction * fogEnd, kFogStartLoadedFraction * farTerrain.loadedBlocks()));
+    const float loadedBlocks = float(settings.viewDistanceChunks * Voxel::ChunkSize);
+    const float fogEnd = std::max(kMinFogEnd, kFogEndFraction * loadedBlocks);
+    const float fogStart = std::max(kMinFogStart, std::min(kFogStartEndFraction * fogEnd, kFogStartLoadedFraction * loadedBlocks));
     uniforms.fogRange = glm::vec4(fogStart, fogEnd, sky.dayAmount, scene.timeSeconds);
     uniforms.ambientSky = glm::vec4(sky.ambientSky, 0.0f);
     uniforms.ambientGround = glm::vec4(sky.ambientGround, 0.0f);
@@ -245,9 +242,19 @@ void Renderer::recordScene(const Frame& frame, const Render::RenderScene& scene)
 {
     const VkCommandBuffer cmd = frame.cmd;
     post.beginScene(cmd, kClearColor);
-
-    context.beginLabel(cmd, "sky");
     const Render::CameraView& camera = scene.camera;
+
+    context.beginLabel(cmd, "voxels");
+    const std::array<VkDescriptorSet, 2> sets{ frames[frame.slot].set, atlas.set() };
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.voxel.get());
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.voxel.get(), 0, static_cast<uint32_t>(sets.size()), sets.data(),
+                            0, nullptr);
+    chunks.draw(cmd, frame.slot, DrawList::Visible);
+    context.endLabel(cmd);
+
+    // The sky comes after the chunks and fills what is left: a cloud layer is too costly to march for the pixels
+    // that the ground hides. Its layout has other push constants, so the sets are bound again for what follows.
+    context.beginLabel(cmd, "sky");
     const Render::SkyPush sky{ .forward = camera.forward,
                                .tanHalfFov = std::tan(camera.fovRadians * 0.5f),
                                .right = camera.right,
@@ -264,28 +271,14 @@ void Renderer::recordScene(const Frame& frame, const Render::RenderScene& scene)
                                .underwaterColor = Render::underwaterFogColor(scene.atmosphere.dayAmount),
                                .underwater = scene.atmosphere.underwater };
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.sky.get());
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.sky.get(), 0, static_cast<uint32_t>(sets.size()), sets.data(), 0,
+                            nullptr);
     vkCmdPushConstants(cmd, layouts.sky.get(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(sky), &sky);
     vkCmdDraw(cmd, 3, 1, 0, 0);
     context.endLabel(cmd);
 
-    context.beginLabel(cmd, "voxels");
-    const std::array<VkDescriptorSet, 2> sets{ frames[frame.slot].set, atlas.set() };
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.voxel.get());
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.voxel.get(), 0, sets.size(), sets.data(), 0, nullptr);
-    chunks.draw(cmd, frame.slot, DrawList::Visible);
-    context.endLabel(cmd);
-
-    // The terrain beyond the chunks. It comes after them so that their pixels are drawn first
-    // and the depth test spares the hidden ones.
-    context.beginLabel(cmd, "distant terrain");
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.distant.get());
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.distant.get(), 0, sets.size(), sets.data(), 0, nullptr);
-    farTerrain.draw(cmd, layouts.distant.get(), Render::Frustum(camera.proj * camera.view), scene.originChunk,
-                    chunks.completeRadiusChunks());
-    context.endLabel(cmd);
-    // The distant terrain has push constants of its own, which makes its layout incompatible with
-    // the one the chunks use: the sets have to be bound again for the layout that follows.
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.voxel.get(), 0, sets.size(), sets.data(), 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.voxel.get(), 0, static_cast<uint32_t>(sets.size()), sets.data(),
+                            0, nullptr);
 
     // Water last: it blends with everything that is already drawn.
     context.beginLabel(cmd, "water");
@@ -337,12 +330,7 @@ void Renderer::recordComposite(const Frame& frame, const Render::RenderScene& sc
 
 Render::GeometryStats Renderer::geometryStats() const
 {
-    Render::GeometryStats stats = chunks.stats();
-    const FarTerrainRenderer::Stats& distant = farTerrain.stats();
-    stats.distantTiles = distant.tiles;
-    stats.distantDrawn = distant.drawn;
-    stats.distantBytes = distant.bytes;
-    return stats;
+    return chunks.stats();
 }
 
 Render::GpuTimings Renderer::gpuTimings() const

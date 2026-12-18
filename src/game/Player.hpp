@@ -74,7 +74,7 @@ class Player {
     bool sneaking() const noexcept { return isSneaking; }
     bool sprinting() const noexcept { return isSprinting; }
     // How far the body moved in the last tick, in blocks per second.
-    float horizontalSpeed() const { return std::hypot(moved.x, moved.z) / kTickSeconds; }
+    float horizontalSpeed() const { return static_cast<float>(std::hypot(moved.x, moved.z)) / kTickSeconds; }
     float verticalSpeed() const noexcept { return static_cast<float>(moved.y) / kTickSeconds; }
     // True if the body overlaps that block cell.
     bool occupies(Engine::Voxel::Int3 cell) const;

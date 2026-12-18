@@ -51,12 +51,14 @@ int main()
             vertex.ambientOcclusion = float(random() % 256) / 255.0f;
             vertex.skyLight = static_cast<std::uint8_t>(random() % 256);
             vertex.blockLight = static_cast<std::uint8_t>(random() % 256);
+            vertex.waterDepth = static_cast<std::uint8_t>(random() % 256);
 
             const VoxelVertex back = unpackVertex(packVertex(vertex));
             assert(back.position.x == vertex.position.x && back.position.y == vertex.position.y && back.position.z == vertex.position.z);
             assert(back.normal.x == vertex.normal.x && back.normal.y == vertex.normal.y && back.normal.z == vertex.normal.z);
             assert(back.textureTile == vertex.textureTile && back.ambientOcclusion == vertex.ambientOcclusion);
             assert(back.skyLight == vertex.skyLight && back.blockLight == vertex.blockLight);
+            assert(back.waterDepth == vertex.waterDepth);
         }
     }
 
@@ -104,6 +106,7 @@ int main()
                 assert(back.normal.x == original.normal.x && back.normal.y == original.normal.y && back.normal.z == original.normal.z);
                 assert(back.textureTile == original.textureTile && back.ambientOcclusion == original.ambientOcclusion);
                 assert(back.skyLight == original.skyLight && back.blockLight == original.blockLight);
+                assert(back.waterDepth == original.waterDepth);
                 assert(wholeNumber(back.uv.x - original.uv.x) && wholeNumber(back.uv.y - original.uv.y));
                 ++vertices;
             }

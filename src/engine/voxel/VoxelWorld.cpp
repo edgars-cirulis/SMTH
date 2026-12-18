@@ -119,25 +119,43 @@ VoxelChunkSnapshot VoxelWorld::snapshotChunk(Int3 coord) const
                 sections[static_cast<std::size_t>((dx + 1) + 3 * ((dy + 1) + 3 * (dz + 1)))] =
                     findChunk({ coord.x + dx, coord.y + dy, coord.z + dz });
 
+    // Row by row: the middle of a row comes from one section and its two ends from the sections beside it.
     const auto sectionOffset = [](int local) { return local < 0 ? -1 : (local >= ChunkSize ? 1 : 0); };
     for (int y = -1; y <= ChunkSize; ++y) {
+        const int dy = sectionOffset(y);
+        const bool inBounds = coord.y * ChunkSize + y >= WorldMinY && coord.y * ChunkSize + y <= WorldMaxY;
         for (int z = -1; z <= ChunkSize; ++z) {
-            for (int x = -1; x <= ChunkSize; ++x) {
-                const int dx = sectionOffset(x);
-                const int dy = sectionOffset(y);
-                const int dz = sectionOffset(z);
-                const VoxelChunk* section = sections[static_cast<std::size_t>((dx + 1) + 3 * ((dy + 1) + 3 * (dz + 1)))];
-                const std::size_t at = VoxelChunkSnapshot::index(x, y, z);
-                const bool inBounds = coord.y * ChunkSize + y >= WorldMinY && coord.y * ChunkSize + y <= WorldMaxY;
-                if (!section || !inBounds) {
+            const int dz = sectionOffset(z);
+            const std::size_t first = VoxelChunkSnapshot::index(-1, y, z);
+            const auto sectionAt = [&](int dx) { return sections[static_cast<std::size_t>((dx + 1) + 3 * ((dy + 1) + 3 * (dz + 1)))]; };
+            const VoxelChunk* middle = inBounds ? sectionAt(0) : nullptr;
+            const VoxelChunk* before = inBounds ? sectionAt(-1) : nullptr;
+            const VoxelChunk* after = inBounds ? sectionAt(1) : nullptr;
+            const int localY = y - dy * ChunkSize;
+            const int localZ = z - dz * ChunkSize;
+
+            const auto copyCell = [&](std::size_t at, const VoxelChunk* section, int localX) {
+                if (!section) {
                     snapshot.blocks[at] = Air;
                     snapshot.light[at] = kUnknownLight;
-                    continue;
+                    return;
                 }
-                const std::size_t local = VoxelChunk::indexOf(x - dx * ChunkSize, y - dy * ChunkSize, z - dz * ChunkSize);
+                const std::size_t local = VoxelChunk::indexOf(localX, localY, localZ);
                 snapshot.blocks[at] = section->data()[local];
                 snapshot.light[at] = section->lightData()[local];
+            };
+            copyCell(first, before, ChunkSize - 1);
+            if (middle) {
+                const std::size_t local = VoxelChunk::indexOf(0, localY, localZ);
+                std::copy_n(middle->data().begin() + static_cast<std::ptrdiff_t>(local), ChunkSize,
+                            snapshot.blocks.begin() + static_cast<std::ptrdiff_t>(first + 1));
+                std::copy_n(middle->lightData().begin() + static_cast<std::ptrdiff_t>(local), ChunkSize,
+                            snapshot.light.begin() + static_cast<std::ptrdiff_t>(first + 1));
+            } else {
+                std::fill_n(snapshot.blocks.begin() + static_cast<std::ptrdiff_t>(first + 1), ChunkSize, Air);
+                std::fill_n(snapshot.light.begin() + static_cast<std::ptrdiff_t>(first + 1), ChunkSize, kUnknownLight);
             }
+            copyCell(first + ChunkSize + 1, after, 0);
         }
     }
     return snapshot;

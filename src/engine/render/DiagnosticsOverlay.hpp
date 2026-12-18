@@ -25,10 +25,6 @@ struct GeometryStats {
     std::size_t visibleDraws = 0;
     std::size_t waterDraws = 0;
     std::size_t shadowDraws = 0;  // All cascades together.
-    // Terrain beyond the chunks.
-    std::size_t distantTiles = 0;
-    std::size_t distantDrawn = 0;
-    std::size_t distantBytes = 0;
 };
 
 // Milliseconds the GPU spent on each part of an earlier frame, from timestamp queries.

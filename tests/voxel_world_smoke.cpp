@@ -110,12 +110,40 @@ int main()
         }
     }
     const auto poolMesh = GreedyMesher::build(pool, { 0, 0, 0 });
-    assert(poolMesh.waterIndices.size() == 5 * 6);
+    // The four walls are one rectangle each. The surface keeps a unit quad along the shore, where the
+    // depth changes from corner to corner, and merges everywhere else: 4 x 4 in the middle and 20 around.
+    assert(poolMesh.waterIndices.size() == (4 + 1 + 20) * 6);
     assert(!poolMesh.indices.empty() && poolMesh.indices.size() % 3 == 0);
     for (const std::uint32_t index : poolMesh.waterIndices)
         assert(poolMesh.vertices[index].textureTile == static_cast<std::uint32_t>(BlockTile::Water));
     for (const std::uint32_t index : poolMesh.indices)
         assert(poolMesh.vertices[index].textureTile != static_cast<std::uint32_t>(BlockTile::Water));
+
+    // The water surface knows how deep the water is below each corner: 0 where it touches the shore, the
+    // full depth in the middle, and the cap on the walls so those still merge.
+    VoxelWorld basin;
+    for (int z = 0; z < 3; ++z) {
+        for (int x = 0; x < 3; ++x) {
+            basin.setBlock(x, 0, z, Blocks::Sand);
+            for (int y = 1; y <= 3; ++y)
+                basin.setBlock(x, y, z, Blocks::Water);
+        }
+    }
+    const auto basinMesh = GreedyMesher::build(basin, { 0, 0, 0 });
+    int surfaceVertices = 0;
+    for (const std::uint32_t index : basinMesh.waterIndices) {
+        const VoxelVertex& vertex = basinMesh.vertices[index];
+        if (vertex.normal.y > 0.5f) {
+            assert(vertex.position.y == 4.0f);
+            const bool shore =
+                vertex.position.x == 0.0f || vertex.position.x == 3.0f || vertex.position.z == 0.0f || vertex.position.z == 3.0f;
+            assert(vertex.waterDepth == (shore ? 0 : 3));
+            ++surfaceVertices;
+        } else {
+            assert(vertex.waterDepth == kWaterDepthCap);
+        }
+    }
+    assert(surfaceVertices > 0);
 
     // Edits on a chunk border invalidate an already-existing neighbouring mesh.
     VoxelWorld dirtyWorld;

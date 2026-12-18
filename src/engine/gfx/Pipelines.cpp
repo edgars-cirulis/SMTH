@@ -4,7 +4,6 @@
 #include "VulkanContext.hpp"
 #include "engine/render/DebugText.hpp"
 #include "engine/render/ShaderInterface.hpp"
-#include "engine/voxel/FarTerrainMesh.hpp"
 #include "engine/voxel/PackedVertex.hpp"
 
 #include <array>
@@ -121,7 +120,7 @@ UniquePipeline createPipeline(const VulkanContext& context, const PipelineDesc& 
 
     constexpr std::array<VkDynamicState, 2> dynamicStates{ VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
     const VkPipelineDynamicStateCreateInfo dynamic{ .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-                                                    .dynamicStateCount = dynamicStates.size(),
+                                                    .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
                                                     .pDynamicStates = dynamicStates.data() };
     const VkPipelineRenderingCreateInfo rendering{ .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
                                                    .colorAttachmentCount = colorCount,
@@ -130,7 +129,7 @@ UniquePipeline createPipeline(const VulkanContext& context, const PipelineDesc& 
 
     const VkGraphicsPipelineCreateInfo info{ .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                                              .pNext = &rendering,
-                                             .stageCount = stages.size(),
+                                             .stageCount = static_cast<uint32_t>(stages.size()),
                                              .pStages = stages.data(),
                                              .pVertexInputState = &vertexInput,
                                              .pInputAssemblyState = &inputAssembly,
@@ -163,12 +162,10 @@ PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout fra
 {
     const std::array<VkDescriptorSetLayout, 2> voxelSets{ frameSet, atlasSet };
     return {
-        .sky = createLayout(device, {}, { VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Render::SkyPush) }),
+        .sky = createLayout(device, voxelSets, { VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Render::SkyPush) }),
         .voxel = createLayout(device, voxelSets, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::VoxelPush) }),
         .overlay = createLayout(device, {}, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::OverlayPush) }),
         .outline = createLayout(device, {}, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::OutlinePush) }),
-        .distant =
-            createLayout(device, voxelSets, { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Render::FarPush) }),
     };
 }
 
@@ -192,13 +189,6 @@ Pipelines createPipelines(const VulkanContext& context,
         { 0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Render::OverlayVertex, x) },
         { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Render::OverlayVertex, color) },
     } };
-    const std::array<VkVertexInputBindingDescription, 1> distantBindings{ { { 0, sizeof(Voxel::FarTerrainVertex),
-                                                                              VK_VERTEX_INPUT_RATE_VERTEX } } };
-    const std::array<VkVertexInputAttributeDescription, 3> distantAttributes{ {
-        { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Voxel::FarTerrainVertex, x) },
-        { 1, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Voxel::FarTerrainVertex, color) },
-        { 2, 0, VK_FORMAT_R16G16_SNORM, offsetof(Voxel::FarTerrainVertex, normalX) },
-    } };
     const VkFormat scene = targets.sceneFormat;
     const VkSampleCountFlagBits samples = targets.sceneSamples;
 
@@ -208,6 +198,9 @@ Pipelines createPipelines(const VulkanContext& context,
                                          .layout = layouts.sky.get(),
                                          .colorFormat = scene,
                                          .depthFormat = kDepthFormat,
+                                         // Drawn after the terrain, at the far plane: only the pixels that no geometry covers.
+                                         .depthTest = true,
+                                         .depthWrite = false,
                                          .samples = samples }),
         .voxel = createPipeline(context, { .vertexShader = "mesh.vert",
                                            .fragmentShader = "mesh.frag",
@@ -255,16 +248,6 @@ Pipelines createPipelines(const VulkanContext& context,
                                              .depthFormat = kDepthFormat,
                                              .depthTest = true,
                                              .samples = samples }),
-        .distant = createPipeline(context, { .vertexShader = "far.vert",
-                                             .fragmentShader = "far.frag",
-                                             .layout = layouts.distant.get(),
-                                             .bindings = distantBindings,
-                                             .attributes = distantAttributes,
-                                             .colorFormat = scene,
-                                             .depthFormat = kDepthFormat,
-                                             .depthTest = true,
-                                             .samples = samples,
-                                             .writeAlpha = false }),
     };
 }
 

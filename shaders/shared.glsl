@@ -31,13 +31,13 @@ layout(set = 1, binding = 1) uniform sampler2D tNormal;
 layout(set = 1, binding = 2) uniform sampler2D tMetalRough;
 layout(set = 1, binding = 3) uniform sampler2D tOcclusion;
 
-// Keep in sync with src/engine/voxel/Blocks.hpp. Each 32px tile sits in a 64px
+// Keep in sync with src/engine/voxel/Blocks.hpp. Each 64px tile sits in a 96px
 // cell with 16px edge-extruded gutters for mip filtering.
 const uint ATLAS_COLUMNS = 8u;
-const float ATLAS_CELL_SIZE = 64.0;
+const float ATLAS_CELL_SIZE = 96.0;
 const float ATLAS_GUTTER = 16.0;
-const float ATLAS_TILE_SIZE = 32.0;
-const vec2 ATLAS_SIZE = vec2(512.0, 512.0);
+const float ATLAS_TILE_SIZE = 64.0;
+const vec2 ATLAS_SIZE = vec2(768.0, 768.0);
 
 // Set when the texture filter is "pixelated" (settings.ini). The sampler then picks the nearest
 // texel up close, which needs every texel to be the same size on the block.

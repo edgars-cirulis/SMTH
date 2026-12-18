@@ -2,6 +2,9 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "color.glsl"
+#include "shared.glsl"
+#include "sky_common.glsl"
+#include "clouds.glsl"
 
 // Mirrors Engine::Render::SkyPush.
 layout(push_constant) uniform SkyPush {
@@ -67,7 +70,7 @@ float starHash(ivec2 cell, int face, uint salt) {
 }
 
 const float STAR_GRID = 56.0;      // Cells per cube face edge.
-const float STAR_DENSITY = 0.065;  // Share of cells holding a star.
+const float STAR_DENSITY = 0.075;  // Share of cells holding a star at the middle of a cube face.
 
 // Stars are Gaussian dots as wide as a pixel is. A dot narrower than that jumps from pixel to pixel
 // when the camera turns, which reads as shimmering; a dot as wide as the pixel glides instead.
@@ -91,7 +94,11 @@ vec4 stars(vec3 dir, float pixelAngle) {
     for (int dy = -1; dy <= 1; ++dy) {
         for (int dx = -1; dx <= 1; ++dx) {
             ivec2 cell = base + ivec2(dx, dy);
-            if (starHash(cell, faceId, 0u) > STAR_DENSITY)
+            // A cube face covers less of the sphere towards its corners; thin the stars out there to
+            // keep their density even over the sky.
+            vec2 cellFace = (vec2(cell) + 0.5) / STAR_GRID;
+            float density = STAR_DENSITY * pow(1.0 + dot(cellFace, cellFace), -1.5) * 1.7;
+            if (starHash(cell, faceId, 0u) > density)
                 continue;
             vec2 center = vec2(cell) + 0.15 + 0.7 * vec2(starHash(cell, faceId, 1u), starHash(cell, faceId, 2u));
             vec2 delta = grid - center;
@@ -106,6 +113,76 @@ vec4 stars(vec3 dir, float pixelAngle) {
     return vec4(tint / max(energy, 1e-4), energy);
 }
 
+// The moon with a phase: a lit ball with dark seas, seen from the earth. phase 0 is new, 0.5 is full.
+vec3 moonColor(vec3 dir, vec3 moonDir, float phase) {
+    float moonDot = dot(dir, moonDir);
+    if (moonDot < 0.8)
+        return vec3(0.0);
+    vec3 side = normalize(cross(moonDir, vec3(0.0, 1.0, 0.1)));
+    vec3 up = cross(side, moonDir);
+    const float radius = 0.036;
+    vec2 p = vec2(dot(dir, side), dot(dir, up)) / radius;
+    float r2 = dot(p, p);
+
+    // A soft glow around the moon, lit as much as the moon is.
+    float phaseAngle = phase * 6.2831853;
+    float lit = 0.5 - 0.5 * cos(phaseAngle);
+    float halo = pow(max(moonDot, 0.0), 90.0) * 0.16 + max(pow(max(moonDot, 0.0), 14.0) - 0.044, 0.0) * 0.020;
+    vec3 glow = vec3(0.60, 0.70, 1.0) * halo * (0.25 + 0.75 * lit);
+    if (r2 >= 1.0)
+        return glow;
+
+    float z = sqrt(1.0 - r2);
+    vec3 normal = vec3(p, z);
+    vec3 toLight = vec3(sin(phaseAngle), 0.0, -cos(phaseAngle));
+    float shade = smoothstep(-0.04, 0.10, dot(normal, toLight));
+    float seas = fbm(p * 1.9 + 4.0);
+    float craters = noise(p * 11.0 + 2.0);
+    float albedo = 0.60 + 0.40 * smoothstep(0.38, 0.66, seas);
+    albedo *= 0.90 + 0.18 * craters;
+    float limb = 0.80 + 0.20 * z;
+    vec3 surface = vec3(0.92, 0.94, 1.0) * albedo * limb * (shade * 2.2 + 0.045);
+    float edge = smoothstep(1.0, 0.90, r2);
+    return glow * (1.0 - edge) + surface * edge;
+}
+
+// Stars, rotating with the sky, and a faint Milky Way across them.
+vec3 nightSky(vec3 dir, vec3 sunDir, float pixelAngle) {
+    // Faded out below the horizon (see the last line).
+    if (dir.y <= 0.0)
+        return vec3(0.0);
+    float angle = atan(sunDir.y, sunDir.x);
+    float c = cos(angle);
+    float s = sin(angle);
+    vec3 turned = vec3(c * dir.x + s * dir.y, -s * dir.x + c * dir.y, dir.z);
+
+    vec4 star = stars(turned, pixelAngle);
+    vec3 color = star.rgb * star.a * 1.25;
+
+    vec3 galaxyNormal = normalize(vec3(0.35, 0.55, 0.75));
+    float distance = dot(turned, galaxyNormal);
+    float band = exp(-distance * distance / (2.0 * 0.13 * 0.13));
+    float cloudy = cloudNoise(turned * 5.5) * 0.55 + cloudNoise(turned * 12.0 + 3.7) * 0.30 + cloudNoise(turned * 27.0 + 8.1) * 0.15;
+    float lanes = smoothstep(0.30, 0.62, cloudy);
+    color += mix(vec3(0.40, 0.46, 0.70), vec3(0.75, 0.62, 0.55), cloudy) * band * (0.25 + 0.75 * lanes) * 0.085;
+    return color * smoothstep(0.0, 0.18, dir.y);
+}
+
+// High, thin streaks of cloud that never cast a shadow.
+vec4 cirrus(vec3 ro, vec3 dir, float time, vec3 sunDir) {
+    if (dir.y < 0.03)
+        return vec4(0.0);
+    const float altitude = 420.0;
+    vec3 hit = ro + dir * ((altitude - ro.y) / dir.y);
+    vec2 q = (hit.xz + vec2(7.0, 2.5) * time) * vec2(0.00085, 0.0032);
+    float n = fbm(q) * 0.75 + fbm(q * 2.7 + 3.0) * 0.25;
+    float amount = smoothstep(0.52, 0.80, n) * smoothstep(0.03, 0.18, dir.y) * 0.42;
+    vec3 sunRadiance = uFrame.sunColor.rgb * uFrame.sunDirection.w;
+    float forward = 0.45 + 0.55 * pow(max(dot(dir, sunDir), 0.0), 6.0);
+    vec3 color = sunRadiance * 0.30 * forward + uFrame.ambientSky.rgb * 0.20;
+    return vec4(color, amount);
+}
+
 void main() {
     vec2 uv = vec2(vNdc.x, -vNdc.y);
     vec3 dir = normalize(
@@ -113,6 +190,7 @@ void main() {
         uv.x * pc.right * (pc.tanHalfFov * pc.aspect) +
         uv.y * pc.up * pc.tanHalfFov
     );
+    float exposure = max(uFrame.sunColor.w, 0.0001);
 
     // Under the surface the sky is not visible at all.
     if (pc.underwater > 0.5) {
@@ -126,56 +204,39 @@ void main() {
 
     vec3 sdir = normalize(pc.sunDirection);
     vec3 mdir = normalize(pc.moonDirection);
-    float h = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 sky = mix(pc.horizon, pc.zenith, pow(h, 1.55));
+    vec3 ro = uFrame.cameraPosition.xyz + uFrame.worldOrigin.xyz;
 
-    // Sunrise and sunset glow on the side of the horizon where the sun is.
-    float sunDot = clamp(dot(dir, sdir), 0.0, 1.0);
-    vec2 flatDir = normalize(dir.xz + 1e-5);
-    vec2 flatSun = normalize(sdir.xz + 1e-5);
-    float towardSun = pow(clamp(dot(flatDir, flatSun), 0.0, 1.0), 3.0);
-    float lowBand = 1.0 - smoothstep(0.0, 0.55, max(dir.y, 0.0));
-    sky += vec3(1.05, 0.38, 0.12) * pc.twilight * towardSun * lowBand * 0.7;
-    sky += vec3(0.30, 0.09, 0.05) * pc.twilight * pow(sunDot, 6.0);
+    vec3 sky = skyBaseColor(dir, sdir);
 
-    // Stars, hidden by daylight and near the horizon.
-    float pixelAngle = tanHalfFovPerPixel * pow(dot(dir, normalize(pc.forward)), 2.0);
-    vec4 star = stars(dir, pixelAngle);
-    sky += star.rgb * star.a * pc.starVisibility * smoothstep(0.0, 0.18, dir.y) * 1.25;
+    // The sun: a hot disc, a bright glow around it and a wide warm haze.
+    float sunDot = dot(dir, sdir);
+    float sunVisible = smoothstep(-0.07, 0.03, sdir.y);
+    vec3 sunTint = mix(vec3(1.0, 0.50, 0.22), vec3(1.0, 0.92, 0.78), smoothstep(0.0, 0.35, sdir.y));
+    float sunAngle = acos(clamp(sunDot, -1.0, 1.0));
+    const float sunRadius = 0.040;
+    float disc = 1.0 - smoothstep(sunRadius * 0.92, sunRadius, sunAngle);
+    float limb = 1.0 - 0.28 * pow(clamp(sunAngle / sunRadius, 0.0, 1.0), 2.0);
+    float glow = exp(-sunAngle * 16.0) * 0.40 + exp(-sunAngle * 3.2) * 0.10 + max(sunDot, 0.0) * max(sunDot, 0.0) * 0.015;
+    vec3 sunLight = sunTint * (disc * limb * 14.0 + glow) * sunVisible;
 
-    float sunCore = smoothstep(0.99935, 1.0, sunDot);
-    float sunHalo = smoothstep(0.975, 1.0, sunDot) * 0.22;
-    vec3 sunTint = mix(vec3(1.0, 0.55, 0.28), vec3(1.0, 0.90, 0.72), smoothstep(0.0, 0.3, sdir.y));
-    float sunVisible = smoothstep(-0.06, 0.02, sdir.y);
-    vec3 sunCol = sunTint * (sunCore * 3.2 + sunHalo) * sunVisible;
-    sky += vec3(0.16, 0.12, 0.075) * pow(sunDot, 28.0) * sunVisible;
+    // Night: stars, the Milky Way and the moon.
+    vec3 night = vec3(0.0);
+    if (pc.starVisibility > 0.002) {
+        float pixelAngle = tanHalfFovPerPixel * pow(dot(dir, normalize(pc.forward)), 2.0);
+        night += nightSky(dir, sdir, pixelAngle) * pc.starVisibility;
+    }
+    float moonPhase = fract(pc.time / 9600.0 + 0.62);
+    night += moonColor(dir, mdir, moonPhase) * smoothstep(-0.04, 0.06, mdir.y);
 
-    // The moon is a disc with a soft glow and a few darker patches.
-    float moonDot = clamp(dot(dir, mdir), 0.0, 1.0);
-    float moonDisc = smoothstep(0.99955, 0.99975, moonDot);
-    vec3 moonSide = normalize(cross(mdir, vec3(0.0, 1.0, 0.1)));
-    vec3 moonUp = cross(moonSide, mdir);
-    vec2 moonUv = vec2(dot(dir, moonSide), dot(dir, moonUp)) * 38.0;
-    float patches = 0.78 + 0.22 * smoothstep(0.35, 0.7, fbm(moonUv * 2.3 + 4.0));
-    vec3 moonCol = vec3(0.85, 0.9, 1.0) * (moonDisc * 2.1 * patches + pow(moonDot, 90.0) * 0.12 + pow(moonDot, 12.0) * 0.015);
-    sky += moonCol * smoothstep(-0.03, 0.05, mdir.y);
+    vec3 behind = sky + sunLight + night;
 
-    // Clouds only in a band above the horizon.
-    float cloudMask = smoothstep(0.04, 0.20, dir.y) * (1.0 - smoothstep(0.68, 0.86, dir.y));
-    vec2 p = dir.xz / max(0.22, dir.y + 0.30);
-    p *= 0.38;
-    p += vec2(pc.time * 0.01, pc.time * 0.006);
-    float n = fbm(p);
-    float clouds = smoothstep(0.58, 0.80, n) * cloudMask;
+    // Thin high cloud, then the cumulus layer in front of everything.
+    vec4 high = cirrus(ro, dir, pc.time, sdir);
+    behind = mix(behind, high.rgb, high.a);
 
-    float light = 0.62 + 0.38 * pow(clamp(dot(normalize(vec3(dir.x, 0.35, dir.z)), sdir), 0.0, 1.0), 8.0);
-    vec3 cloudCol = mix(vec3(0.72, 0.80, 0.89), vec3(0.94, 0.91, 0.84), light);
-    cloudCol = mix(cloudCol, vec3(1.0, 0.55, 0.34), pc.twilight * towardSun * 0.55);
-    // At night they are only a faint silhouette against the stars.
-    cloudCol *= mix(0.045, 1.0, pc.dayAmount);
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec4 clouds = cloudLayer(ro, dir, pc.time, 16, true, jitter);
+    vec3 col = behind * clouds.a + clouds.rgb;
 
-    vec3 col = mix(sky, cloudCol, clouds * 0.72);
-    col += sunCol;
-
-    outColor = vec4(toScene(col), 1.0);
+    outColor = vec4(toScene(col * exposure), 1.0);
 }

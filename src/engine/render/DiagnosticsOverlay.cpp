@@ -115,8 +115,6 @@ void drawDiagnosticsOverlay(OverlayCanvas& canvas, const DiagnosticsData& data)
     line(kMuted,
          std::format("MESH MEMORY {:.2f} MB IN {} BUFFERS OF {:.0f} MB", static_cast<double>(geometry.residentBytes) / (1024.0 * 1024.0),
                      geometry.arenaPages, static_cast<double>(geometry.arenaBytes) / (1024.0 * 1024.0)));
-    line(kMuted, std::format("DISTANT TERRAIN {} TILES, {} DRAWN, {:.2f} MB", geometry.distantTiles, geometry.distantDrawn,
-                             static_cast<double>(geometry.distantBytes) / (1024.0 * 1024.0)));
     if (data.gpu.valid) {
         line(kMuted,
              std::format("GPU MS TOTAL {:.2f}   SHADOW {:.2f}   SCENE {:.2f}", data.gpu.totalMs, data.gpu.shadowMs, data.gpu.sceneMs));

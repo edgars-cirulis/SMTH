@@ -85,8 +85,8 @@ void testEditedChunksJumpTheQueue()
 
 void moveAwayAndBack(ChunkManager& manager, Int3 home)
 {
-    manager.updateStreaming({ home.x + 20, 0, home.z + 20 }, 2, 64);
-    manager.updateStreaming(home, 2, 64);
+    manager.loadAround({ home.x + 20, 0, home.z + 20 }, 2);
+    manager.loadAround(home, 2);
 }
 
 void testPersistence(const std::filesystem::path& file)
@@ -116,7 +116,7 @@ void testPersistence(const std::filesystem::path& file)
 
         // A column outside the starter area.
         const Int3 away{ floorDiv(originX, ChunkSize) + 10, 0, floorDiv(originZ, ChunkSize) };
-        manager.updateStreaming(away, 1, 64);
+        manager.loadAround(away, 1);
         assert(manager.setBlock(originX + 165, 120, originZ + 5, Blocks::Sand));
 
         // Unloading and returning keeps the edits.
@@ -135,7 +135,7 @@ void testPersistence(const std::filesystem::path& file)
     assert(manager.getBlock(originX + 8, groundY, originZ + 8) == Air);
     assert(manager.getBlock(originX + 8, 200, originZ + 8) == Blocks::Brick);
     assert(manager.getBlock(originX + 165, 120, originZ + 5) == Air);  // Not generated yet.
-    manager.updateStreaming({ floorDiv(originX, ChunkSize) + 10, 0, floorDiv(originZ, ChunkSize) }, 1, 64);
+    manager.loadAround({ floorDiv(originX, ChunkSize) + 10, 0, floorDiv(originZ, ChunkSize) }, 1);
     assert(manager.getBlock(originX + 165, 120, originZ + 5) == Blocks::Sand);
     assert(manager.edits().size() == 3);  // Still there for the next save.
 }

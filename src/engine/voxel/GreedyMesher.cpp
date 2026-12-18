@@ -3,6 +3,7 @@
 #include "Blocks.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdlib>
 
 namespace Engine::Voxel {
@@ -14,6 +15,9 @@ using CornerAo = std::array<std::uint8_t, 4>;
 // Smooth light per corner, 0 to 255, in the same corner order.
 using CornerLight = std::array<std::uint8_t, 4>;
 
+// Water depth per corner in blocks, in the same corner order.
+using CornerDepth = std::array<std::uint8_t, 4>;
+
 // One cell of the 2D face mask for a slice.
 struct Face {
     BlockId block = Air;  // Air means no face.
@@ -21,12 +25,13 @@ struct Face {
     CornerAo ao{};
     CornerLight sky{};
     CornerLight block_light{};
+    CornerDepth depth{};
 
     // Merged quads share one set of corner values, so only flat faces merge.
     bool uniform() const
     {
         const auto same = [](const auto& values) { return values[0] == values[1] && values[1] == values[2] && values[2] == values[3]; };
-        return same(ao) && same(sky) && same(block_light);
+        return same(ao) && same(sky) && same(block_light) && same(depth);
     }
     friend bool operator==(const Face&, const Face&) = default;
 };
@@ -141,10 +146,54 @@ CornerAo faceAmbientOcclusion(const VoxelChunkSnapshot& snapshot, const std::arr
     return cornerAmbientOcclusion(snapshot, block, axis, sign);
 }
 
+// Blocks of water below the top of the column at (x, z), counted from the water block at height y and
+// capped. Land, air or a lower water level beside it count 0: that is where the shore is. Water that
+// runs below the snapshot is as deep as the cap.
+int columnWaterDepth(const VoxelChunkSnapshot& snapshot, int x, int y, int z)
+{
+    if (snapshot.get(x, y, z) != Blocks::Water)
+        return 0;
+    int depth = 0;
+    for (int level = y; depth < kWaterDepthCap; --level, ++depth) {
+        if (level < -1)
+            return kWaterDepthCap;
+        if (snapshot.get(x, level, z) != Blocks::Water)
+            break;
+    }
+    return depth;
+}
+
+// The depth of the water under each corner of a face, as the shallowest of the four columns that meet
+// there: a corner on the shore reads 0 and the depth grows over the first blocks into the water. Only
+// the top of the water is looked at in the shader; other faces get the cap so they still merge.
+CornerDepth cornerWaterDepth(const VoxelChunkSnapshot& snapshot, const std::array<int, 3>& block, BlockId id, int axis, int sign)
+{
+    constexpr auto cap = static_cast<std::uint8_t>(kWaterDepthCap);
+    if (id != Blocks::Water)
+        return {};
+    if (axis != 1 || sign < 0)
+        return { cap, cap, cap, cap };
+
+    // For a face on the y axis u runs along z and v along x (see emitQuad).
+    constexpr std::array<int, 4> uDirection{ -1, 1, 1, -1 };
+    constexpr std::array<int, 4> vDirection{ -1, -1, 1, 1 };
+    const auto depthAt = [&](int dx, int dz) { return columnWaterDepth(snapshot, block[0] + dx, block[1], block[2] + dz); };
+
+    CornerDepth result{};
+    for (std::size_t corner = 0; corner < result.size(); ++corner) {
+        const int dz = uDirection[corner];
+        const int dx = vDirection[corner];
+        const int shallowest = std::min(std::min(depthAt(0, 0), depthAt(dx, 0)), std::min(depthAt(0, dz), depthAt(dx, dz)));
+        result[corner] = static_cast<std::uint8_t>(shallowest);
+    }
+    return result;
+}
+
 Face makeFace(const VoxelChunkSnapshot& snapshot, const std::array<int, 3>& block, BlockId id, int axis, int sign)
 {
     const FaceLight light = cornerLight(snapshot, block, axis, sign);
-    return { id, sign, faceAmbientOcclusion(snapshot, block, id, axis, sign), light.sky, light.block };
+    return { id,        sign,        faceAmbientOcclusion(snapshot, block, id, axis, sign),
+             light.sky, light.block, cornerWaterDepth(snapshot, block, id, axis, sign) };
 }
 
 // The face, if any, between cell (slice) and cell (slice + 1) along `axis`.
@@ -194,14 +243,23 @@ void emitQuad(VoxelMeshData& mesh, const Face& face, const Quad& quad)
     const float h = float(quad.height);
     const std::array<Float3, 4> positions{ position(0, 0), position(quad.width, 0), position(quad.width, quad.height),
                                            position(0, quad.height) };
-    // On X faces the u axis is vertical, so swap UVs to keep textures upright.
-    const std::array<Float2, 4> uvs = quad.axis == 0 ? std::array<Float2, 4>{ { { 0, 0 }, { 0, w }, { h, w }, { h, 0 } } }
-                                                     : std::array<Float2, 4>{ { { 0, 0 }, { w, 0 }, { w, h }, { 0, h } } };
+    // u runs along the tangent and v against the bitangent of mesh.vert (see voxel_vertex.glsl), so a tile
+    // looks upright and unmirrored from outside. X faces: u is vertical and v runs along z. Z faces: u runs
+    // along x and v is vertical. Y faces: u runs along z and v along x. Keep in sync with PackedVertex.hpp and
+    // shaders/voxel_vertex.glsl, which derive the same coordinates from the position.
+    const float facing = float(face.sign);
+    std::array<Float2, 4> uvs;
+    if (quad.axis == 0)
+        uvs = { { { 0, 0 }, { 0, -w }, { -facing * h, -w }, { -facing * h, 0 } } };
+    else if (quad.axis == 2)
+        uvs = { { { 0, 0 }, { facing * w, 0 }, { facing * w, -h }, { 0, -h } } };
+    else
+        uvs = { { { 0, 0 }, { facing * w, 0 }, { facing * w, -h }, { 0, -h } } };
 
     const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
     for (std::size_t i = 0; i < 4; ++i)
         mesh.vertices.push_back({ positions[i], normal, uvs[i], static_cast<std::uint32_t>(tile), float(face.ao[i]) / 255.0f, face.sky[i],
-                                  face.block_light[i], 0 });
+                                  face.block_light[i], face.depth[i], 0 });
 
     // Split along the diagonal whose corners are most alike to hide shading seams.
     const auto brightness = [&](std::size_t corner) {
@@ -229,11 +287,11 @@ void emitSlice(VoxelMeshData& mesh, std::array<Face, ChunkSize * ChunkSize>& mas
 
     for (int j = 0; j < n; ++j) {
         for (int i = 0; i < n;) {
-            const Face face = at(i, j);
-            if (face.block == Air) {
+            if (at(i, j).block == Air) {
                 ++i;
                 continue;
             }
+            const Face face = at(i, j);
 
             int width = 1;
             int height = 1;
@@ -273,22 +331,40 @@ VoxelMeshData GreedyMesher::build(const VoxelChunkSnapshot& snapshot)
     if (!snapshot.hasCenterChunk)
         return mesh;
 
+    // The mask is empty between slices: emitSlice clears every face it takes, and that is all of them.
     std::array<Face, ChunkSize * ChunkSize> mask{};
+    // Distance between neighbouring cells along x, y and z in the snapshot.
+    constexpr auto distance = [](int x, int y, int z) {
+        return static_cast<std::ptrdiff_t>(VoxelChunkSnapshot::index(x, y, z)) -
+               static_cast<std::ptrdiff_t>(VoxelChunkSnapshot::index(0, 0, 0));
+    };
+    constexpr std::array<std::ptrdiff_t, 3> stride{ distance(1, 0, 0), distance(0, 1, 0), distance(0, 0, 1) };
     for (int axis = 0; axis < 3; ++axis) {
         const int u = (axis + 1) % 3;
         const int v = (axis + 2) % 3;
         // Slice -1 and slice ChunkSize-1 are the two chunk borders.
         for (int slice = -1; slice < ChunkSize; ++slice) {
+            std::size_t faces = 0;
+            const std::ptrdiff_t sliceStart = static_cast<std::ptrdiff_t>(VoxelChunkSnapshot::index(0, 0, 0)) + slice * stride[axis];
             for (int j = 0; j < ChunkSize; ++j) {
                 for (int i = 0; i < ChunkSize; ++i) {
+                    // Most cells have the same block on both sides, and then there is no face.
+                    const auto lowerIndex = static_cast<std::size_t>(sliceStart + i * stride[u] + j * stride[v]);
+                    if (snapshot.blocks[lowerIndex] == snapshot.blocks[lowerIndex + static_cast<std::size_t>(stride[axis])])
+                        continue;
                     std::array<int, 3> lower{};
                     lower[axis] = slice;
                     lower[u] = i;
                     lower[v] = j;
-                    mask[static_cast<std::size_t>(i + ChunkSize * j)] = faceBetween(snapshot, axis, lower, slice);
+                    const Face face = faceBetween(snapshot, axis, lower, slice);
+                    if (face.block == Air)
+                        continue;
+                    mask[static_cast<std::size_t>(i + ChunkSize * j)] = face;
+                    ++faces;
                 }
             }
-            emitSlice(mesh, mask, axis, slice + 1);
+            if (faces > 0)
+                emitSlice(mesh, mask, axis, slice + 1);
         }
     }
     return mesh;

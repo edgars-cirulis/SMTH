@@ -237,7 +237,7 @@ void breakingARoofLetsTheLightIn()
 {
     ChunkManager manager(1);
     manager.initializeStarterWorld(0x1234u);
-    manager.updateStreaming({ 0, 0, 0 }, 3, 64);
+    manager.loadAround({ 0, 0, 0 }, 3);
 
     // Build a closed box high above the ground, so that nothing around it is in the way.
     const int x0 = 4;

@@ -47,7 +47,6 @@ struct PipelineLayouts {
     UniquePipelineLayout voxel;  // Set 0: frame, set 1: atlas. Used by the mesh, water and shadow pipelines.
     UniquePipelineLayout overlay;
     UniquePipelineLayout outline;
-    UniquePipelineLayout distant;  // Set 0: frame, set 1: atlas. The terrain beyond the loaded chunks.
 };
 
 PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout frameSet, VkDescriptorSetLayout atlasSet);
@@ -59,7 +58,6 @@ struct Pipelines {
     UniquePipeline shadow;
     UniquePipeline overlay;
     UniquePipeline outline;
-    UniquePipeline distant;  // The terrain beyond the loaded chunks.
 };
 
 // What the pipelines draw into.

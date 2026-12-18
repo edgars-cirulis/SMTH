@@ -18,7 +18,7 @@ namespace Engine::Gfx {
 
 namespace {
 
-constexpr const char* kApplicationName = "NULL";
+constexpr const char* kApplicationName = "CSOS";
 constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
 // Compiled pipelines, kept between runs. Next to the executable, like the shaders.
 constexpr const char* kPipelineCachePath = "pipeline_cache.bin";
