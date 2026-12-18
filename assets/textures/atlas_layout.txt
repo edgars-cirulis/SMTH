@@ -1,10 +1,11 @@
-CSOS Voxel Material Atlas
+ARKVION Voxel Material Atlas
+Tile count: 69 populated materials
 Columns: 8
-Rows: 8
+Rows: 9
 Tile: 64x64
 Gutter: 16px extruded
 Cell: 96x96
-Atlas: 768x768
+Atlas: 768x864
 
 0: grass_top
 1: grass_side
@@ -70,3 +71,12 @@ Atlas: 768x768
 61: dark_oak_bark
 62: calcite
 63: deepslate
+
+64: coarse_dirt
+65: oak_planks
+66: dark_oak_planks
+67: snowy_grass
+68: aether_crystal_ore
+69: reserved
+70: reserved
+71: reserved

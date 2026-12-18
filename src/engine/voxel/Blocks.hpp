@@ -7,7 +7,7 @@
 
 namespace Engine::Voxel {
 
-// Tiles of the 8x8 voxel texture atlas, row by row. Painted by tools/make_vanilla_atlas.py.
+// Tiles of the 8-column voxel texture atlas, row by row. See assets/textures/atlas_layout.txt.
 enum class BlockTile : std::uint8_t {
     GrassTop,
     GrassSide,
@@ -73,12 +73,17 @@ enum class BlockTile : std::uint8_t {
     DarkOakBark,
     Calcite,
     Deepslate,
+    CoarseDirt,
+    OakPlanks,
+    DarkOakPlanks,
+    SnowyGrass,
+    AetherCrystalOre,
 };
 
-// Keep in sync with shaders/shared.glsl and tools/make_vanilla_atlas.py.
+// Keep in sync with shaders/shared.glsl and tools/build_arkvion_atlas.py.
 // Every tile sits in a larger cell with edge-extruded gutters for mip filtering.
 inline constexpr std::uint32_t kAtlasColumns = 8;
-inline constexpr std::uint32_t kAtlasRows = 8;
+inline constexpr std::uint32_t kAtlasRows = 9;
 inline constexpr std::uint32_t kAtlasTileSize = 64;
 inline constexpr std::uint32_t kAtlasGutter = 16;
 inline constexpr std::uint32_t kAtlasCellSize = kAtlasTileSize + 2 * kAtlasGutter;
@@ -151,7 +156,12 @@ inline constexpr BlockId DeepRedstoneOre = 55;
 inline constexpr BlockId DarkOakLeaves = 56;
 inline constexpr BlockId DarkOakLog = 57;
 inline constexpr BlockId Calcite = 58;
-inline constexpr BlockId LastBlock = Calcite;
+inline constexpr BlockId CoarseDirt = 59;
+inline constexpr BlockId OakPlanks = 60;
+inline constexpr BlockId DarkOakPlanks = 61;
+inline constexpr BlockId SnowyGrass = 62;
+inline constexpr BlockId AetherCrystalOre = 63;
+inline constexpr BlockId LastBlock = AetherCrystalOre;
 }  // namespace Blocks
 
 struct BlockDefinition {
@@ -257,8 +267,25 @@ inline constexpr std::array kBlockTable{
     foliage("dark_oak_leaves", BlockTile::DarkOakLeaves),
     log("dark_oak_log", BlockTile::DarkOakBark),
     cube("calcite", BlockTile::Calcite),
+    cube("coarse_dirt", BlockTile::CoarseDirt),
+    cube("oak_planks", BlockTile::OakPlanks),
+    cube("dark_oak_planks", BlockTile::DarkOakPlanks),
+    BlockDefinition{ "snowy_grass", true, true, BlockTile::SnowyGrass, BlockTile::SnowyGrass, BlockTile::Dirt },
+    emitter("aether_crystal_ore", BlockTile::AetherCrystalOre, 7),
 };
 static_assert(kBlockTable.size() == Blocks::LastBlock + 1);
+
+constexpr bool blockTexturesFitAtlas()
+{
+    constexpr std::uint32_t tileCount = kAtlasColumns * kAtlasRows;
+    for (const BlockDefinition& block : kBlockTable) {
+        if (static_cast<std::uint32_t>(block.top) >= tileCount || static_cast<std::uint32_t>(block.side) >= tileCount ||
+            static_cast<std::uint32_t>(block.bottom) >= tileCount)
+            return false;
+    }
+    return true;
+}
+static_assert(blockTexturesFitAtlas(), "Every registered block face must reference a material in the runtime atlas.");
 }  // namespace detail
 
 constexpr bool isRegisteredBlock(BlockId id)

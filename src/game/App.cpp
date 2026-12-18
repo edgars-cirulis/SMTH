@@ -16,6 +16,7 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
+#include <string>
 
 namespace Game {
 
@@ -74,7 +75,10 @@ App::App()
         saved = Engine::Voxel::loadWorld(kSaveFile, Engine::Voxel::kDefaultWorldSeed);
     } catch (const Engine::Voxel::OutdatedWorldSave&) {
         // The terrain changed since that world was saved, so its edits no longer fit. Keep the file.
-        const std::filesystem::path backup = std::string(kSaveFile) + ".old";
+        std::filesystem::path backup = std::string(kSaveFile) + ".old";
+        // Never overwrite an earlier recovery copy (and keep Windows rename semantics happy).
+        for (std::size_t suffix = 1; std::filesystem::exists(backup); ++suffix)
+            backup = std::string(kSaveFile) + ".old." + std::to_string(suffix);
         std::filesystem::rename(kSaveFile, backup);
         std::fprintf(stderr, "%s was made for older terrain; it is kept as %s and a new world is started.\n", kSaveFile,
                      backup.string().c_str());

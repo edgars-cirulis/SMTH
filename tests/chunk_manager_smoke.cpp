@@ -13,6 +13,7 @@
 #include <iostream>
 #include <limits>
 #include <thread>
+#include <vector>
 
 using namespace Engine::Voxel;
 
@@ -194,8 +195,14 @@ int main()
     assert(resetManager.initializeStarterWorld(0xC05F05u).blocks > 0);
     assert(resetManager.scheduleDirtyMeshes(8) > 0);
     resetManager.waitForMeshingIdle();
-    const auto oldWorldMeshes = resetManager.takeCompletedMeshResults();
-    assert(!oldWorldMeshes.empty());
+    const auto firstMeshBatch = resetManager.takeCompletedMeshResults(1);
+    const auto remainingMeshBatch = resetManager.takeCompletedMeshResults();
+    assert(firstMeshBatch.size() == 1);
+    assert(!remainingMeshBatch.empty());
+    std::vector<ChunkMeshBuildResult> oldWorldMeshes;
+    oldWorldMeshes.reserve(firstMeshBatch.size() + remainingMeshBatch.size());
+    oldWorldMeshes.insert(oldWorldMeshes.end(), firstMeshBatch.begin(), firstMeshBatch.end());
+    oldWorldMeshes.insert(oldWorldMeshes.end(), remainingMeshBatch.begin(), remainingMeshBatch.end());
     for (const auto& result : oldWorldMeshes)
         assert(resetManager.isResultCurrent(result));
 

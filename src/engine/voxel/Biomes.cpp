@@ -191,6 +191,8 @@ void landSurface(ColumnInfo& info, double patch, int altitude)
             info.topBlock = patch > 0.15 ? Blocks::Podzol : Blocks::Grass;
             break;
         case Biome::SnowyTaiga:
+            info.topBlock = Blocks::SnowyGrass;
+            break;
         case Biome::SnowyPlains:
         case Biome::IceSpikes:
             info.topBlock = Blocks::Snow;

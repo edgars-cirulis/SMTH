@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project("CSOS Voxel Engine" LANGUAGES C CXX)
+project(ARKVION LANGUAGES C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -12,14 +12,14 @@ if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
   set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS Debug Release RelWithDebInfo MinSizeRel)
 endif()
 
-option(CSOS_BUILD_GAME "Build the Vulkan client and compile its shaders" ON)
+option(ARKVION_BUILD_GAME "Build the Vulkan client and compile its shaders" ON)
 option(LTO "Enable LTO for the Vulkan client in Release/RelWithDebInfo (Clang)" ON)
 option(ASAN "Enable AddressSanitizer for the Vulkan client in Debug (Clang)" OFF)
 
 find_package(Threads REQUIRED)
 
 # Settings for our own targets; third-party dependencies do not inherit them.
-function(csos_configure_target target)
+function(arkvion_configure_target target)
   if (MSVC)
     target_compile_options(${target} PRIVATE /W4 /permissive- /Zc:__cplusplus /Zc:inline)
   else()
@@ -29,7 +29,7 @@ function(csos_configure_target target)
   target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang>:-Wno-missing-field-initializers>)
   target_compile_definitions(${target} PRIVATE
     NOMINMAX WIN32_LEAN_AND_MEAN
-    $<$<CONFIG:Debug,RelWithDebInfo>:CSOS_DIAGNOSTICS>
+    $<$<CONFIG:Debug,RelWithDebInfo>:ARKVION_DIAGNOSTICS>
   )
   target_include_directories(${target} PUBLIC src)
   target_compile_features(${target} PUBLIC cxx_std_23)
@@ -52,18 +52,18 @@ add_library(voxel_core STATIC
   src/engine/voxel/GravityBlocks.cpp
   src/engine/voxel/WorldSave.cpp
 )
-csos_configure_target(voxel_core)
+arkvion_configure_target(voxel_core)
 target_link_libraries(voxel_core PUBLIC Threads::Threads)
 
 add_library(texture_core STATIC src/engine/gfx/TextureMipChain.cpp src/engine/gfx/TgaImage.cpp)
-csos_configure_target(texture_core)
+arkvion_configure_target(texture_core)
 
 # Settings file and GPU memory bookkeeping: plain C++, no GPU needed.
 add_library(engine_core STATIC
   src/engine/core/Settings.cpp
   src/engine/gfx/RangeAllocator.cpp
 )
-csos_configure_target(engine_core)
+arkvion_configure_target(engine_core)
 
 # Camera, shadow, overlay and player code: needs GLM but no GPU or window.
 if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
@@ -75,14 +75,14 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
     src/engine/render/ShadowCascades.cpp
     src/game/Player.cpp
   )
-  csos_configure_target(game_core)
+  arkvion_configure_target(game_core)
   target_include_directories(game_core SYSTEM PUBLIC external/glm)
   target_link_libraries(game_core PUBLIC voxel_core)
 endif()
 
 # --- Vulkan client -----------------------------------------------------------
 
-if (CSOS_BUILD_GAME)
+if (ARKVION_BUILD_GAME)
   # Source archives carry the submodule declarations but not their contents.
   if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glfw/CMakeLists.txt")
     message(FATAL_ERROR
@@ -116,22 +116,22 @@ if (CSOS_BUILD_GAME)
     src/engine/platform/Input.cpp
     src/engine/platform/Window.cpp
   )
-  csos_configure_target(engine)
+  arkvion_configure_target(engine)
   target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw game_core texture_core engine_core)
   # Keeps GLFW from pulling in OpenGL headers.
   target_compile_definitions(engine PUBLIC GLFW_INCLUDE_NONE)
 
-  add_executable(CSOS
+  add_executable(ARKVION
     src/game/App.cpp
     src/game/main.cpp
   )
-  csos_configure_target(CSOS)
-  target_link_libraries(CSOS PRIVATE engine)
-  set_target_properties(CSOS PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:CSOS>")
+  arkvion_configure_target(ARKVION)
+  target_link_libraries(ARKVION PRIVATE engine)
+  set_target_properties(ARKVION PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:ARKVION>")
 
   if (MSVC)
     target_compile_options(engine PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:/Gy /Gw>)
-    target_link_options(CSOS PRIVATE
+    target_link_options(ARKVION PRIVATE
       $<$<CONFIG:Debug,RelWithDebInfo>:/DEBUG:FULL>
       $<$<CONFIG:Release,RelWithDebInfo>:/OPT:REF /OPT:ICF /INCREMENTAL:NO>
     )
@@ -142,13 +142,13 @@ if (CSOS_BUILD_GAME)
     if (LTO)
       target_compile_options(engine PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:-flto>)
       if (NOT MSVC)
-        target_link_options(CSOS PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:-flto>)
+        target_link_options(ARKVION PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:-flto>)
       endif()
     endif()
     if (ASAN)
       target_compile_options(engine PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
       if (NOT MSVC)
-        target_link_options(CSOS PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
+        target_link_options(ARKVION PRIVATE $<$<CONFIG:Debug>:-fsanitize=address>)
       endif()
     endif()
   endif()
@@ -180,13 +180,13 @@ if (CSOS_BUILD_GAME)
     list(APPEND SPIRV_FILES ${output})
   endforeach()
 
-  add_custom_target(CSOSRuntimeFiles
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${SHADER_OUT} "$<TARGET_FILE_DIR:CSOS>/shaders"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets "$<TARGET_FILE_DIR:CSOS>/assets"
+  add_custom_target(ARKVIONRuntimeFiles
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${SHADER_OUT} "$<TARGET_FILE_DIR:ARKVION>/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/assets "$<TARGET_FILE_DIR:ARKVION>/assets"
     DEPENDS ${SPIRV_FILES}
     VERBATIM
   )
-  add_dependencies(CSOS CSOSRuntimeFiles)
+  add_dependencies(ARKVION ARKVIONRuntimeFiles)
 endif()
 
 # --- Tests -------------------------------------------------------------------
@@ -195,31 +195,33 @@ include(CTest)
 if (BUILD_TESTING)
   # Tests undefine NDEBUG before including <cassert>, so they also check in
   # Release builds.
-  function(csos_add_test name library)
+  function(arkvion_add_test name library)
     add_executable(${name} tests/${name}.cpp)
-    csos_configure_target(${name})
+    arkvion_configure_target(${name})
     target_link_libraries(${name} PRIVATE ${library})
     add_test(NAME ${name} COMMAND ${name})
   endfunction()
 
-  csos_add_test(voxel_world_smoke voxel_core)
-  csos_add_test(terrain_generator_smoke voxel_core)
-  csos_add_test(voxel_chunk_mesh_smoke voxel_core)
-  csos_add_test(voxel_ao_smoke voxel_core)
-  csos_add_test(chunk_manager_smoke voxel_core)
-  csos_add_test(block_editing_smoke voxel_core)
-  csos_add_test(lighting_smoke voxel_core)
-  csos_add_test(gravity_blocks_smoke voxel_core)
-  csos_add_test(texture_mip_streaming_smoke texture_core)
-  csos_add_test(tga_image_smoke texture_core)
-  csos_add_test(range_allocator_smoke engine_core)
-  csos_add_test(settings_smoke engine_core)
-  csos_add_test(packed_vertex_smoke voxel_core)
+  arkvion_add_test(voxel_world_smoke voxel_core)
+  arkvion_add_test(terrain_generator_smoke voxel_core)
+  arkvion_add_test(voxel_chunk_mesh_smoke voxel_core)
+  arkvion_add_test(voxel_ao_smoke voxel_core)
+  arkvion_add_test(chunk_manager_smoke voxel_core)
+  arkvion_add_test(block_editing_smoke voxel_core)
+  arkvion_add_test(lighting_smoke voxel_core)
+  arkvion_add_test(gravity_blocks_smoke voxel_core)
+  arkvion_add_test(texture_mip_streaming_smoke texture_core)
+  arkvion_add_test(tga_image_smoke texture_core)
+  arkvion_add_test(range_allocator_smoke engine_core)
+  arkvion_add_test(settings_smoke engine_core)
+  arkvion_add_test(packed_vertex_smoke voxel_core)
+  arkvion_add_test(arkvion_texture_coverage_smoke texture_core)
+  set_tests_properties(arkvion_texture_coverage_smoke PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
   if (TARGET game_core)
-    csos_add_test(atmosphere_smoke game_core)
-    csos_add_test(shadow_cascades_smoke game_core)
-    csos_add_test(shadow_cull_smoke game_core)
-    csos_add_test(player_smoke game_core)
-    csos_add_test(hud_layout_smoke game_core)
+    arkvion_add_test(atmosphere_smoke game_core)
+    arkvion_add_test(shadow_cascades_smoke game_core)
+    arkvion_add_test(shadow_cull_smoke game_core)
+    arkvion_add_test(player_smoke game_core)
+    arkvion_add_test(hud_layout_smoke game_core)
   endif()
 endif()

@@ -50,6 +50,8 @@ constexpr std::array kOres{
     OreType{ Blocks::RedstoneOre, Blocks::DeepRedstoneOre, 8, 1.3f, -64, 15, false },
     OreType{ Blocks::LapisOre, Blocks::DeepLapisOre, 7, 0.7f, -32, 32, true },
     OreType{ Blocks::DiamondOre, Blocks::DeepDiamondOre, 6, 1.1f, -64, 16, false },
+    // Very rare crystalline veins in the deep stone layers.
+    OreType{ Blocks::AetherCrystalOre, Blocks::AetherCrystalOre, 4, 0.035f, -64, -20, true },
     // Larger patches of other kinds of rock.
     OreType{ Blocks::Granite, 0, 40, 0.15f, 0, 64, false },
     OreType{ Blocks::Diorite, 0, 40, 0.15f, 0, 64, false },
@@ -241,7 +243,8 @@ bool groundSuits(TreeKind kind, BlockId ground) noexcept
             return ground == Blocks::Snow;
         case TreeKind::Spruce:
         case TreeKind::TallSpruce:
-            return ground == Blocks::Grass || ground == Blocks::Podzol || ground == Blocks::Snow || ground == Blocks::Dirt;
+            return ground == Blocks::Grass || ground == Blocks::Podzol || ground == Blocks::Snow || ground == Blocks::SnowyGrass ||
+                   ground == Blocks::Dirt;
         case TreeKind::Acacia:
             return ground == Blocks::DryGrass || ground == Blocks::Grass;
         default:

@@ -277,7 +277,7 @@ SettingsParseResult parseSettings(std::string_view text)
 std::string formatSettings(const GraphicsSettings& s)
 {
     std::ostringstream out;
-    out << "# CSOS graphics settings. Edit, save and restart the game.\n"
+    out << "# ARKVION graphics settings. Edit, save and restart the game.\n"
            "# Delete a line to get its default. Lines starting with # are ignored.\n\n"
            "# The version of this file's format. Leave it as it is.\n"
            "settings_version = "

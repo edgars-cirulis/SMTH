@@ -37,7 +37,7 @@ const uint ATLAS_COLUMNS = 8u;
 const float ATLAS_CELL_SIZE = 96.0;
 const float ATLAS_GUTTER = 16.0;
 const float ATLAS_TILE_SIZE = 64.0;
-const vec2 ATLAS_SIZE = vec2(768.0, 768.0);
+const vec2 ATLAS_SIZE = vec2(768.0, 864.0);
 
 // Set when the texture filter is "pixelated" (settings.ini). The sampler then picks the nearest
 // texel up close, which needs every texel to be the same size on the block.
@@ -59,7 +59,7 @@ vec2 voxelAtlasUv(vec2 repeatingUv, uint tileIndex) {
 
 // Glowstone gives off its own light and is drawn without shading.
 bool isEmissiveTile(uint tileIndex) {
-    return tileIndex == 20u;
+    return tileIndex == 20u || tileIndex == 68u;
 }
 
 // Leaves have alpha holes: oak (7), autumn (13), pine (14), cherry (39) and dark oak (60).

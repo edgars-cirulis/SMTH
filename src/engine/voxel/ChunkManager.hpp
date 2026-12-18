@@ -3,8 +3,10 @@
 #include "StarterWorld.hpp"
 #include "WorldSave.hpp"
 
+#include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -39,6 +41,7 @@ struct ChunkStreamingStats {
     std::size_t generatedColumns = 0;  // Finished columns that were added to the world by this call.
     std::size_t restoredChunks = 0;
     std::size_t pendingColumns = 0;    // Waiting for a worker, being generated, or finished but not yet added.
+    std::size_t failedColumns = 0;     // Generation failures seen by this call; retry is delayed.
     std::vector<Int3> unloadedChunks;  // Moved to the cache by this call.
 };
 
@@ -69,11 +72,12 @@ class ChunkManager {
     // and tests; the totals of all the steps are returned.
     ChunkStreamingStats loadAround(Int3 centerChunk, int renderRadius);
 
-    // Chunks changed by setBlock go to the front of the queue and are not held
-    // back by maxJobs, so an edit shows up even while terrain is still loading.
+    // Chunks changed by setBlock are scheduled first. maxJobs caps the total snapshots
+    // made per call, so a bulk edit cannot monopolize the worker queue or main thread.
     std::size_t scheduleDirtyMeshes(std::size_t maxJobs = 8);
     void waitForMeshingIdle();
-    std::vector<ChunkMeshBuildResult> takeCompletedMeshResults();
+    // Takes up to maxResults completed meshes; unreturned results stay queued and keep their in-flight reservations.
+    std::vector<ChunkMeshBuildResult> takeCompletedMeshResults(std::size_t maxResults = std::numeric_limits<std::size_t>::max());
     // False if the chunk changed or was unloaded after the mesh was built.
     bool isResultCurrent(const ChunkMeshBuildResult& result) const;
     // Marks the chunk clean. Returns false, and leaves it dirty, for a stale result.
@@ -141,7 +145,8 @@ class ChunkManager {
         int x = 0;
         int z = 0;
         std::uint64_t worldGeneration = 0;
-        std::vector<std::pair<Int3, VoxelChunk>> chunks;  // Empty if generating failed.
+        std::vector<std::pair<Int3, VoxelChunk>> chunks;
+        bool buildSucceeded = true;
     };
     struct InFlightMesh {
         std::uint64_t worldGeneration = 0;
@@ -155,6 +160,7 @@ class ChunkManager {
     bool integrateColumn(GeneratedColumn& column);
     // Drops the queued columns that are out of range now.
     void dropDistantColumnJobs();
+    void evictCachedColumns();
     // Returns true if the column got sections back from the cache.
     bool restoreColumn(int x, int z, ChunkStreamingStats& stats);
     bool hasTerrain(int x, int z) const;
@@ -166,12 +172,15 @@ class ChunkManager {
     VoxelWorld world;
     std::unordered_map<Int3, VoxelChunk, Int3Hash> cachedChunks;
     std::unordered_set<std::uint64_t> cachedColumns;  // The columns that have sections in cachedChunks.
+    std::deque<std::uint64_t> cachedColumnOrder;      // FIFO order; cache capacity is bounded by whole columns.
     OverworldConfig worldConfig{};
     WorldEdits changes;
     std::uint64_t changeCount = 0;
-    std::unordered_set<Int3, Int3Hash> editedChunks;   // Not yet re-meshed after an edit.
-    std::vector<Int3> unlitEdits;                      // Blocks set with LightUpdate::Later.
-    std::unordered_set<std::uint64_t> pendingColumns;  // By column: queued, running or finished but not added yet.
+    std::unordered_set<Int3, Int3Hash> editedChunks;          // Not yet re-meshed after an edit.
+    std::unordered_set<Int3, Int3Hash> directlyEditedChunks;  // Chunk containing a block edited by the player.
+    std::vector<Int3> unlitEdits;                             // Blocks set with LightUpdate::Later.
+    std::unordered_set<std::uint64_t> pendingColumns;         // By column: queued, running or finished but not added yet.
+    std::unordered_map<std::uint64_t, std::chrono::steady_clock::time_point> generationRetryAfter;
     Int3 streamCenter{};
     int renderRadius = 2;
     // True once a scan found every column of the area in place, so that the next call has nothing to do
@@ -194,6 +203,7 @@ class ChunkManager {
     std::unordered_map<Int3, InFlightMesh, Int3Hash> inFlight;
     std::size_t activeWorkers = 0;
     bool stopping = false;
+    bool preferGenerationJobs = true;  // Worker fairness when generation and meshing are both queued.
 
     std::vector<std::thread> workers;
 };

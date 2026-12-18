@@ -13,14 +13,14 @@ namespace Engine::Render {
 namespace {
 
 constexpr Color kShade{ 0.0f, 0.0f, 0.0f, 0.65f };
-constexpr Color kSlot{ 0.018f, 0.025f, 0.040f, 0.80f };
-constexpr Color kSelected{ 1.0f, 1.0f, 1.0f, 1.0f };
-constexpr Color kText{ 0.92f, 0.95f, 1.0f, 1.0f };
+constexpr Color kSlot{ 0.020f, 0.035f, 0.060f, 0.88f };
+constexpr Color kSelected{ 0.96f, 0.68f, 0.27f, 1.0f };
+constexpr Color kText{ 0.88f, 0.95f, 1.0f, 1.0f };
 constexpr Color kAlert{ 1.0f, 0.39f, 0.36f, 1.0f };
-constexpr Color kDim{ 0.0f, 0.0f, 0.0f, 0.55f };
-constexpr Color kPanel{ 0.030f, 0.036f, 0.052f, 0.94f };
-constexpr Color kPanelEdge{ 0.20f, 0.23f, 0.30f, 1.0f };
-constexpr Color kHover{ 1.0f, 1.0f, 1.0f, 0.22f };
+constexpr Color kDim{ 0.006f, 0.014f, 0.030f, 0.68f };
+constexpr Color kPanel{ 0.018f, 0.035f, 0.060f, 0.96f };
+constexpr Color kPanelEdge{ 0.12f, 0.62f, 0.82f, 1.0f };
+constexpr Color kHover{ 0.12f, 0.72f, 0.96f, 0.24f };
 
 // Sizes at scale 1, in pixels.
 constexpr float kSlotSize = 48.0f;
@@ -52,7 +52,9 @@ constexpr Color kTileColors[]{
     { 0.49f, 0.39f, 0.23f }, { 0.40f, 0.40f, 0.40f }, { 0.51f, 0.48f, 0.46f }, { 0.49f, 0.46f, 0.43f }, { 0.52f, 0.49f, 0.42f },
     { 0.44f, 0.52f, 0.52f }, { 0.40f, 0.44f, 0.51f }, { 0.50f, 0.41f, 0.41f }, { 0.27f, 0.27f, 0.29f }, { 0.38f, 0.35f, 0.35f },
     { 0.36f, 0.34f, 0.32f }, { 0.39f, 0.37f, 0.30f }, { 0.31f, 0.39f, 0.41f }, { 0.27f, 0.31f, 0.40f }, { 0.38f, 0.27f, 0.29f },
-    { 0.21f, 0.44f, 0.14f }, { 0.20f, 0.13f, 0.08f }, { 0.88f, 0.88f, 0.87f }, { 0.29f, 0.29f, 0.32f },
+    { 0.21f, 0.44f, 0.14f }, { 0.20f, 0.13f, 0.08f }, { 0.88f, 0.88f, 0.87f }, { 0.29f, 0.29f, 0.32f }, { 0.34f, 0.24f, 0.15f },
+    { 0.60f, 0.37f, 0.19f }, { 0.25f, 0.15f, 0.11f }, { 0.78f, 0.84f, 0.92f }, { 0.10f, 0.72f, 0.96f }, { 0.30f, 0.30f, 0.33f },
+    { 0.30f, 0.30f, 0.33f }, { 0.30f, 0.30f, 0.33f },
 };
 static_assert(std::size(kTileColors) == Voxel::kAtlasColumns * Voxel::kAtlasRows);
 
@@ -134,6 +136,18 @@ void drawHotbar(OverlayCanvas& canvas, const HudState& hud, std::uint32_t width,
     }
 }
 
+void drawBrandMark(OverlayCanvas& canvas, float scale)
+{
+    const float x = 12.0f * scale;
+    const float y = 12.0f * scale;
+    const float width = 196.0f * scale;
+    const float height = 38.0f * scale;
+    canvas.rect(x, y, width, height, kPanel);
+    canvas.rect(x, y, 3.0f * scale, height, kPanelEdge);
+    canvas.text(x + 12.0f * scale, y + 5.0f * scale, "ARKVION", 2.0f * scale, kSelected);
+    canvas.text(x + 84.0f * scale, y + 9.0f * scale, "A UNIVERSE WITHOUT LIMITS", 0.72f * scale, kPanelEdge);
+}
+
 void drawInventory(OverlayCanvas& canvas, const HudState& hud, std::uint32_t width, std::uint32_t height)
 {
     const float scale = hudScale(height);
@@ -143,7 +157,7 @@ void drawInventory(OverlayCanvas& canvas, const HudState& hud, std::uint32_t wid
     const float edge = 2.0f * scale;
     canvas.rect(panel.x - edge, panel.y - edge, panel.width + 2.0f * edge, panel.height + 2.0f * edge, kPanelEdge);
     canvas.rect(panel.x, panel.y, panel.width, panel.height, kPanel);
-    canvas.text(panel.x + kInventoryPadding * scale, panel.y + 10.0f * scale, "CREATIVE INVENTORY", kTextScale * scale, kText);
+    canvas.text(panel.x + kInventoryPadding * scale, panel.y + 10.0f * scale, "ARKVION  /  CREATIVE INVENTORY", kTextScale * scale, kText);
 
     const std::optional<std::size_t> hovered = inventorySlotAt(hud.cursorX, hud.cursorY, width, height);
     for (std::size_t i = 0; i < Voxel::kCreativeBlocks.size(); ++i) {
@@ -228,6 +242,7 @@ void drawHud(OverlayCanvas& canvas, const HudState& hud, std::uint32_t width, st
 {
     const float scale = hudScale(height);
     const float centerX = std::floor(static_cast<float>(width) * 0.5f);
+    drawBrandMark(canvas, scale);
     if (hud.inventoryOpen)
         drawInventory(canvas, hud, width, height);
     else

@@ -1,15 +1,19 @@
-# CSOS Voxel Texture Pack V4
+# ARKVION Voxel Texture Pack V1
 
 Pixel art in the style of Minecraft's block textures. Every tile is painted pixel by pixel at its real size of 64 x 64, so a
-block shows 64 hard pixels across when `texture_filter = pixelated` (the default). The art is original, made by
-`tools/make_vanilla_atlas.py`; each tile also carries a light relief (normal and occlusion maps) made from its height map.
+block shows 64 hard pixels across when `texture_filter = pixelated` (the default). The art is original, created for ARKVION and imported by
+`tools/build_arkvion_atlas.py`. The added starter materials currently use neutral normal maps and conservative roughness values; the original atlas materials retain their authored PBR detail.
 
-- Material layout: 8 columns x 8 rows (64 materials; tile index = row * 8 + column).
+- Material layout: 8 columns x 9 rows (72 atlas cells; tile index = row * 8 + column).
 - Tile interior: 64 x 64 painted pixels.
 - Extruded gutter: 16 pixels on every side.
 - Atlas cell: 96 x 96 pixels.
-- Runtime atlas: 768 x 768 pixels, uncompressed 32-bit RGBA TGA, top-left origin.
+- Runtime atlas: 768 x 864 pixels, uncompressed 32-bit RGBA TGA, top-left origin.
 - Colour space: base colour uses sRGB; normal, metal/roughness and occlusion use linear UNORM.
+
+## ARKVION additions
+
+The 16 original ARKVION starter source textures are kept as individual 64x64 PNG files in `arkvion_blocks/`. Running `python tools/build_arkvion_atlas.py` imports them into the runtime atlas and exports all 69 populated atlas tile interiors as standalone 64x64 PNG files in `material_tiles/tile_00.png` through `tile_68.png`. The `material_tiles` exports include the legacy materials required by existing block definitions, while `arkvion_blocks` contains the editable ARKVION starter sources. Existing material indices 0-63 are preserved. The imported art updates matching terrain materials, while new materials occupy indices 64-68: coarse dirt, oak planks, dark oak planks, snowy grass and Aether crystal ore. The atlas now has 8 columns and 9 rows (768x864). New material maps use a neutral tangent normal and high roughness by default; Aether crystal and copper ore receive modest metalness.
 
 ## Tile indices
 
@@ -79,14 +83,19 @@ block shows 64 hard pixels across when `texture_filter = pixelated` (the default
 | 61 | Dark oak bark |
 | 62 | Calcite |
 | 63 | Deepslate |
+| 64 | Coarse dirt |
+| 65 | Oak planks |
+| 66 | Dark oak planks |
+| 67 | Snowy grass |
+| 68 | Aether crystal ore |
+| 69-71 | Reserved |
 
 ## Texture maps
 
 - `voxel_atlas_basecolor.tga`: albedo and alpha cutouts for the broadleaf, autumn, pine, cherry and dark oak foliage.
-- `voxel_atlas_normal.tga`: tangent-space normal map (green up in the image) made from each tile's height map, at a low strength: pits,
-  mortar, bark grooves and ore clumps catch the sun a little. Water, lava, ice, terracotta and the sheet-like blocks stay flat.
+- `voxel_atlas_normal.tga`: tangent-space normal map (green up in the image). Existing atlas materials retain their authored normal detail; newly imported ARKVION starter tiles use a neutral flat normal because the starter pack supplies albedo images only.
 - `voxel_atlas_metalrough.tga`: roughness in G and metallic in B.
-- `voxel_atlas_occlusion.tga`: material occlusion in R, darker in the low pixels (gaps between stones and bricks, pits).
+- `voxel_atlas_occlusion.tga`: material occlusion in R. Existing atlas materials retain their authored occlusion; newly imported ARKVION starter tiles use neutral white occlusion pending dedicated AO authoring.
 - `voxel_atlas_preview.png`: tile-interior preview without the runtime gutters.
 - `atlas_layout.txt`: stable material-to-tile mapping.
 
@@ -103,7 +112,4 @@ The runtime builds five mip levels per map using colour-space-aware filtering:
 
 The four shared atlas maps use a shared resident mip tail. Hardware trilinear filtering selects among resident mip levels from screen-space texture derivatives. The current residency policy is global because the engine uses one shared atlas for every chunk; it is not per-chunk virtual texturing. Replacing the resident mip tail waits for the Vulkan device, so a residency transition can cause a small hitch.
 
-All 64 tiles come from `python tools/make_vanilla_atlas.py assets/textures src/engine/render/Hud.cpp` (Python 3 and
-NumPy). The script paints every tile from fixed seeds, writes the four maps and `voxel_atlas_preview.png`, and rewrites the
-tile colours of the hotbar in `Hud.cpp`. Running it again gives the same files. Change a palette or a pattern there and
-run it again to restyle a block.
+The ARKVION additions are rebuilt with `python tools/build_arkvion_atlas.py` (Python 3 and Pillow). The import is deterministic and preserves the existing 64 material indices. The original source PNGs remain in `arkvion_blocks/`.

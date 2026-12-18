@@ -102,7 +102,7 @@ class ChunkRenderer {
     };
 
     // Returns how many mesh jobs had failed.
-    std::size_t uploadCompletedMeshes();
+    std::size_t uploadCompletedMeshes(std::size_t maxResults = 8);
     ChunkMesh upload(const Voxel::VoxelMeshData& data);
     void remove(Voxel::Int3 coord);
     void reserve(FrameDraws& frame, std::size_t entries);

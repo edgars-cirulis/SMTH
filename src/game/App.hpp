@@ -52,7 +52,7 @@ class App {
     static Engine::GraphicsSettings readSettings();
 
     // Construction order matters; destruction runs in reverse.
-    Engine::Platform::Window window{ 1280, 720, "CSOS — Voxel Engine" };
+    Engine::Platform::Window window{ 1280, 720, "ARKVION — A Universe Without Limits" };
     Engine::Platform::Input input{ window.handle() };
     Engine::GraphicsSettings settings = readSettings();
     Engine::Gfx::VulkanContext vulkan{ window, settings };

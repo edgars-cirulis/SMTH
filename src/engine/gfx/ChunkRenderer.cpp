@@ -32,7 +32,7 @@ void ChunkRenderer::uploadAll()
 {
     world.scheduleDirtyMeshes(std::numeric_limits<std::size_t>::max());
     world.waitForMeshingIdle();
-    if (uploadCompletedMeshes() != 0 || meshes.empty())
+    if (uploadCompletedMeshes(std::numeric_limits<std::size_t>::max()) != 0 || meshes.empty())
         throw std::runtime_error("Unable to build the chunk meshes of the starter world");
     uploader.submit();
 }
@@ -41,6 +41,8 @@ void ChunkRenderer::update(Int3 centerChunk)
 {
     arena.collect();
     const Voxel::ChunkStreamingStats streaming = world.updateStreaming(centerChunk, viewDistanceChunks, kColumnsPerFrame);
+    if (streaming.failedColumns != 0)
+        logInfo("{} terrain column(s) failed to generate; retry is delayed", streaming.failedColumns);
     for (const Int3 coord : streaming.unloadedChunks) {
         remove(coord);
     }
@@ -49,10 +51,11 @@ void ChunkRenderer::update(Int3 centerChunk)
     uploader.submit();
 }
 
-std::size_t ChunkRenderer::uploadCompletedMeshes()
+std::size_t ChunkRenderer::uploadCompletedMeshes(std::size_t maxResults)
 {
     std::size_t failures = 0;
-    for (const Voxel::ChunkMeshBuildResult& result : world.takeCompletedMeshResults()) {
+    // Limit per-frame GPU mesh uploads; a fast worker burst must not turn into one long render-thread upload.
+    for (const Voxel::ChunkMeshBuildResult& result : world.takeCompletedMeshResults(maxResults)) {
         // A failed chunk stays dirty, so it is meshed again later.
         if (!result.buildSucceeded) {
             logInfo("Meshing failed for chunk ({}, {}, {})", result.coordinate.x, result.coordinate.y, result.coordinate.z);

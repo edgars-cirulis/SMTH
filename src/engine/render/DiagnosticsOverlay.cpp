@@ -12,11 +12,11 @@ namespace Engine::Render {
 
 namespace {
 
-constexpr Color kPanel{ 0.018f, 0.025f, 0.040f, 0.88f };
-constexpr Color kHeader{ 0.045f, 0.085f, 0.125f, 0.96f };
+constexpr Color kPanel{ 0.012f, 0.028f, 0.052f, 0.92f };
+constexpr Color kHeader{ 0.025f, 0.18f, 0.27f, 0.98f };
 constexpr Color kGraphBackground{ 0.045f, 0.060f, 0.078f, 0.98f };
 constexpr Color kGraphGuide{ 0.50f, 0.66f, 0.95f, 0.72f };
-constexpr Color kSection{ 0.30f, 0.82f, 0.95f, 1.0f };
+constexpr Color kSection{ 0.28f, 0.83f, 1.0f, 1.0f };
 constexpr Color kBody{ 0.86f, 0.91f, 0.96f, 1.0f };
 constexpr Color kMuted{ 0.56f, 0.66f, 0.75f, 1.0f };
 constexpr Color kGood{ 0.40f, 0.92f, 0.62f, 1.0f };
@@ -89,7 +89,7 @@ void drawDiagnosticsOverlay(OverlayCanvas& canvas, const DiagnosticsData& data)
 
     canvas.rect(kPanelX, kPanelY, kPanelWidth, kPanelHeight, kPanel);
     canvas.rect(kPanelX, kPanelY, kPanelWidth, 28.0f, kHeader);
-    canvas.text(kPanelX + kPadding, kPanelY + 8.0f, "CSOS VOXEL ENGINE | LIVE DIAGNOSTICS", kTextScale, kSection);
+    canvas.text(kPanelX + kPadding, kPanelY + 8.0f, "ARKVION  |  LIVE DIAGNOSTICS", kTextScale, kSection);
     canvas.text(kPanelX + kPanelWidth - 68.0f, kPanelY + 8.0f, "F3 HIDE", kTextScale, kMuted);
 
     float lineY = kPanelY + 39.0f;
