@@ -9,6 +9,7 @@
 #include "fog.glsl"
 #include "light.glsl"
 #include "clouds.glsl"
+#include "caustics.glsl"
 
 layout(location = 0) in vec3 vNormal;
 layout(location = 1) in vec2 vUv;
@@ -17,6 +18,7 @@ layout(location = 3) in vec3 vTangent;
 layout(location = 4) flat in uint vTextureTile;
 layout(location = 5) in float vVoxelAo;
 layout(location = 6) in vec2 vLight;
+layout(location = 7) flat in float vSubmerged;  // 0, or 1 + the blocks of water over the face (see VoxelVertex).
 
 layout(location = 0) out vec4 outColor;
 
@@ -102,6 +104,16 @@ void main() {
         sunVisibility *= cloudShadow(vPosition + uFrame.worldOrigin.xyz, L, uFrame.fogRange.w);
 
     vec3 radiance = uFrame.sunColor.rgb * uFrame.sunDirection.w * exposure;
+    // Under water the sun is dimmed, and tinted green-blue, by the water over it, and the waves of the surface
+    // gather what is left into moving bright nets. The pattern is the one on the surface along the sunbeam.
+    // (The derivatives are taken outside the branch: they are only defined where every pixel of a quad runs them.)
+    float water = max(vSubmerged - 1.0, 0.0);
+    vec2 onSurface = vPosition.xz + uFrame.worldOrigin.xz + L.xz / max(L.y, 0.25) * water;
+    float causticFootprint = max(length(dFdx(onSurface)), length(dFdy(onSurface)));
+    if (vSubmerged > 0.5 && NoL > 0.0 && sunVisibility > 0.0) {
+        float net = causticLight(onSurface, uFrame.fogRange.w, causticFootprint);
+        radiance *= exp(-water * vec3(0.26, 0.10, 0.07)) * mix(1.0, net, 1.0 - 0.12 * water);
+    }
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
     vec3 F = fresnelSchlick(VoH, F0);
     vec3 specular = distributionGGX(N, H, roughness) * geometrySmith(NoV, NoL, roughness) * F /
@@ -124,9 +136,12 @@ void main() {
     color += (albedo / PI) * irradiance * (occlusion * voxelAo);
     color += F0 * 0.022 * (occlusion * mix(1.0, voxelAo, 0.20)) * max(skyBrightness, blockBrightness);
 
-    // Glowstone is its own light source.
-    if (isEmissiveTile(vTextureTile))
-        color = albedo * (2.4 + 0.5 * occlusion);
+    // Glowstone is its own light source. Aether crystal ore glows only where the crystals are (the bright cyan
+    // texels); the stone around them is lit like any other stone.
+    if (isEmissiveTile(vTextureTile)) {
+        float glow = vTextureTile == 68u ? smoothstep(0.04, 0.22, min(albedo.g, albedo.b) - albedo.r) : 1.0;
+        color = mix(color, albedo * (2.4 + 0.5 * occlusion), glow);
+    }
 
     // Fog is applied to linear HDR colour, before exposure and tone mapping (the latter
     // happens in composite.frag). Under

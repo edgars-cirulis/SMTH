@@ -84,6 +84,10 @@ struct Float3 {
 // Water deeper than this is as deep as the shader needs to know.
 inline constexpr int kWaterDepthCap = 8;
 
+// A solid face that stands in water carries 1 plus the blocks of water above it, up to this many: the sun
+// is gone below a few blocks of water, so the shader has no use for more.
+inline constexpr int kSubmergedCap = 4;
+
 // Chunk-local mesh vertex. The renderer uploads this layout unchanged.
 struct VoxelVertex {
     Float3 position{};
@@ -95,10 +99,14 @@ struct VoxelVertex {
     // scaled by the time of day in the shader; block light is not.
     std::uint8_t skyLight = 255;
     std::uint8_t blockLight = 0;
-    // Water only: how many blocks of water lie below the corner, 0 at the shore to kWaterDepthCap. Other
-    // faces carry 0. The water shader tints and fades the surface by it.
+    // Water faces: how many blocks of water lie below the corner, 0 at the shore to kWaterDepthCap. The water
+    // shader tints and fades the surface by it. Solid faces: 0 when dry; when the face stands in water, 1 plus
+    // the blocks of water above it (to kSubmergedCap), so that the shader can light the bed with caustics.
     std::uint8_t waterDepth = 0;
-    std::uint8_t reserved = 0;
+    // Which corner of its quad the vertex is, in the two axes along the face: bit 0 is set on the far side
+    // along the first axis, bit 1 along the second (the axes after the normal's, see emitQuad). The vertex
+    // shader grows solid quads by a hair on these sides so that no gap opens between neighbouring quads.
+    std::uint8_t corner = 0;
 };
 static_assert(sizeof(VoxelVertex) == 44, "Update Pipelines.cpp when the vertex layout changes.");
 

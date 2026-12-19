@@ -195,6 +195,22 @@ CornerDepth cornerWaterDepth(const VoxelChunkSnapshot& snapshot, const std::arra
     return result;
 }
 
+// The depth value of a solid face (see VoxelVertex::waterDepth): 0 when the cell in front of it is not water,
+// otherwise 1 plus the blocks of water from that cell upwards, to kSubmergedCap. The same for all four corners,
+// so that faces in the same water still merge.
+CornerDepth submergedDepth(const VoxelChunkSnapshot& snapshot, const std::array<int, 3>& block, int axis, int sign)
+{
+    std::array<int, 3> front = block;
+    front[axis] += sign;
+    if (!isWater(snapshot.get(front[0], front[1], front[2])))
+        return {};
+    int above = 0;
+    while (above < kSubmergedCap && isWater(snapshot.get(front[0], front[1] + above, front[2])))
+        ++above;
+    const auto value = static_cast<std::uint8_t>(1 + above);
+    return { value, value, value, value };
+}
+
 // The drop of the corners of a water face (see CornerDrop): the water surface at each top corner of the block,
 // which slopes between blocks of different levels. Faces that are not at the top of the block are not lowered.
 CornerDrop cornerWaterDrop(const VoxelChunkSnapshot& snapshot, const std::array<int, 3>& block, BlockId id, int axis, int sign)
@@ -234,7 +250,7 @@ Face makeFace(const VoxelChunkSnapshot& snapshot, const std::array<int, 3>& bloc
              faceAmbientOcclusion(snapshot, block, id, axis, sign),
              light.sky,
              light.block,
-             cornerWaterDepth(snapshot, block, id, axis, sign),
+             isWater(id) ? cornerWaterDepth(snapshot, block, id, axis, sign) : submergedDepth(snapshot, block, axis, sign),
              cornerWaterDrop(snapshot, block, id, axis, sign) };
 }
 
@@ -302,8 +318,10 @@ void emitQuad(VoxelMeshData& mesh, const Face& face, const Quad& quad)
         // The surface of water is lowered at the corners: whole sixteenths, which a vertex can hold.
         Float3 where = positions[i];
         where.y -= float(face.drop[i]) / float(kFullWaterHeight);
+        // The corners run (0, 0), (w, 0), (w, h), (0, h): far along u for 1 and 2, far along v for 2 and 3.
+        const std::uint8_t corner = static_cast<std::uint8_t>((i == 1 || i == 2 ? 1 : 0) | (i >= 2 ? 2 : 0));
         mesh.vertices.push_back({ where, normal, uvs[i], static_cast<std::uint32_t>(tile), float(face.ao[i]) / 255.0f, face.sky[i],
-                                  face.block_light[i], face.depth[i], 0 });
+                                  face.block_light[i], face.depth[i], corner });
     }
 
     // Split along the diagonal whose corners are most alike to hide shading seams.

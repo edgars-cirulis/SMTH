@@ -235,6 +235,32 @@ int main()
     }
     assert(surfaceVertices > 0);
 
+    // A bed under water is marked for the shader (caustics): 1 plus the blocks of water over it. The sand
+    // under three blocks of water reads 4, and a dry face reads 0.
+    int bedVertices = 0;
+    for (const std::uint32_t index : basinMesh.indices) {
+        const VoxelVertex& vertex = basinMesh.vertices[index];
+        if (vertex.normal.y > 0.5f) {
+            assert(vertex.waterDepth == 1 + 3);
+            ++bedVertices;
+        } else {
+            // The sand's sides: the outer ones face air, the inner ones are hidden by the neighbouring sand.
+            assert(vertex.waterDepth == 0);
+        }
+    }
+    assert(bedVertices > 0);
+    {
+        VoxelWorld deep;
+        for (int y = 0; y < 8; ++y)
+            deep.setBlock(0, y, 0, y == 0 ? Blocks::Sand : Blocks::Water);
+        const auto deepMesh = GreedyMesher::build(deep, { 0, 0, 0 });
+        for (const std::uint32_t index : deepMesh.indices) {
+            const VoxelVertex& vertex = deepMesh.vertices[index];
+            if (vertex.normal.y > 0.5f)
+                assert(vertex.waterDepth == 1 + kSubmergedCap);  // Deeper than the cap is as deep as the cap.
+        }
+    }
+
     // Edits on a chunk border invalidate an already-existing neighbouring mesh.
     VoxelWorld dirtyWorld;
     auto& dirtyLeft = dirtyWorld.ensureChunk({ 0, 0, 0 });

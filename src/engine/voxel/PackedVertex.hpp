@@ -20,6 +20,7 @@ namespace Engine::Voxel {
 //                  17      1 if the normal points down its axis
 //                  18..25  texture tile (8 bits; supports up to 256 atlas entries)
 //                  26..29  y, sixteenths of a block more (the surface of water is lower than its block)
+//                  30..31  corner of the quad along the two axes of the face (see VoxelVertex::corner)
 //   shading:  bits  0..7   sky light      0 to 255
 //                   8..15  block light
 //                  16..23  corner occlusion, 255 is fully open
@@ -72,10 +73,13 @@ inline PackedVoxelVertex packVertex(const VoxelVertex& vertex)
         throw std::logic_error("Mesh vertex is off the chunk grid");
     const auto height = static_cast<std::uint32_t>(roundedHeight);
 
+    if (vertex.corner > 3)
+        throw std::logic_error("Quad corner does not fit a packed vertex");
+
     PackedVoxelVertex packed;
     packed.geometry = coordinate(vertex.position.x) | ((height >> 4) << 5) | (coordinate(vertex.position.z) << 10) |
                       (static_cast<std::uint32_t>(axis) << 15) | ((normal[axis] < 0.0f ? 1u : 0u) << 17) | (vertex.textureTile << 18) |
-                      ((height & 15u) << 26);
+                      ((height & 15u) << 26) | (std::uint32_t(vertex.corner) << 30);
     packed.shading = std::uint32_t(vertex.skyLight) | (std::uint32_t(vertex.blockLight) << 8) |
                      (static_cast<std::uint32_t>(occlusion) << 16) | (std::uint32_t(vertex.waterDepth) << 24);
     return packed;
@@ -92,6 +96,7 @@ inline VoxelVertex unpackVertex(const PackedVoxelVertex& packed)
     const float sign = ((packed.geometry >> 17) & 1u) ? -1.0f : 1.0f;
     vertex.normal = { axis == 0 ? sign : 0.0f, axis == 1 ? sign : 0.0f, axis == 2 ? sign : 0.0f };
     vertex.textureTile = (packed.geometry >> 18) & 255u;
+    vertex.corner = static_cast<std::uint8_t>(packed.geometry >> 30);
     vertex.skyLight = static_cast<std::uint8_t>(packed.shading & 255u);
     vertex.blockLight = static_cast<std::uint8_t>((packed.shading >> 8) & 255u);
     vertex.ambientOcclusion = float((packed.shading >> 16) & 255u) / 255.0f;

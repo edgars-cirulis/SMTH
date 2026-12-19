@@ -25,7 +25,8 @@ ATLAS_SIZE = (COLUMNS * CELL, ROWS * CELL)
 # 64x64 ARKVION source images -> stable BlockTile index in Blocks.hpp.
 TILES = {
     "grass_top": 0,
-    "dirt": 2,
+    "grass_side": 1,  # The picture that used to be called dirt.png: a grass fringe over earth.
+    "dirt": 2,        # Plain earth, built from grass_side by tools/make_plain_dirt.py.
     "stone": 3,
     "sand": 4,
     "oak_bark": 5,

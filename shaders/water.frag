@@ -55,6 +55,30 @@ vec2 waveSlope(vec2 p, float t, float footprint) {
     return slope;
 }
 
+// Streaks of foam carried along a stream: stretched along the flow and drifting with it. Two copies of the
+// pattern run a half period apart and fade into each other, so it never stretches however long it runs.
+float flowStreaks(vec2 p, vec2 direction, float t, float footprint) {
+    vec2 across = vec2(-direction.y, direction.x);
+    float along = dot(p, direction);
+    float side = dot(p, across);
+    float phase0 = fract(t * 0.60);
+    float phase1 = fract(t * 0.60 + 0.5);
+    float weight0 = 1.0 - abs(2.0 * phase0 - 1.0);
+    float a = valueNoise2(vec2(along * 0.45 - phase0 * 1.6, side * 1.5));
+    float b = valueNoise2(vec2(along * 0.45 - phase1 * 1.6 + 7.3, side * 1.5 + 3.1));
+    float n = mix(b, a, weight0);
+    // Streaks narrower than a pixel only shimmer, so they fade out with distance.
+    return smoothstep(0.55, 0.85, n) * (1.0 - smoothstep(0.20, 0.55, footprint * 1.5));
+}
+
+// Water falling down a wall: streaks that run downwards, one coarse and one fine. The scroll is the same
+// everywhere, so neighbouring faces line up. `across` is the position along the wall.
+float fallingStreaks(float across, float height, float t) {
+    float coarse = valueNoise2(vec2(across * 2.6, height * 0.65 + t * 3.0));
+    float fine = valueNoise2(vec2(across * 6.5 + 4.1, height * 1.8 + t * 5.2));
+    return smoothstep(0.50, 0.80, coarse * 0.65 + fine * 0.35);
+}
+
 void main() {
     float time = uFrame.fogRange.w;
     float dayAmount = uFrame.fogRange.z;
@@ -71,9 +95,22 @@ void main() {
 
     // Only the surface ripples; waves fade out with distance so they do not shimmer.
     bool surface = abs(faceNormal.y) > 0.9;
+    float footprint = max(length(dFdx(worldPosition)), length(dFdy(worldPosition)));
+    bool wall = abs(faceNormal.y) < 0.5;
     vec3 N = faceNormal;
+    // A sloped surface is water running downhill: which way and how steeply is read off the triangle.
+    // (The derivatives are taken for every pixel, so that they are defined at the edges too.)
+    vec3 slopeNormal = normalize(cross(dFdx(vPosition), dFdy(vPosition)));
+    if (slopeNormal.y < 0.0)
+        slopeNormal = -slopeNormal;
+    vec2 downhill = surface ? slopeNormal.xz / max(slopeNormal.y, 0.2) : vec2(0.0);
+    float runs = smoothstep(0.03, 0.16, length(downhill));
+    // Water in a voxel world runs along an axis or a diagonal, so the direction is snapped to the nearest of
+    // eight. Read straight off the triangle it would jitter by a fraction of a percent from pixel to pixel,
+    // and the streaks, which multiply it by the position, would turn into noise.
+    float flowAngle = floor(atan(downhill.y, downhill.x) * (4.0 / 3.14159265) + 0.5) * (3.14159265 / 4.0);
+    vec2 flowDirection = vec2(cos(flowAngle), sin(flowAngle));
     if (surface) {
-        float footprint = max(length(dFdx(worldPosition.xz)), length(dFdy(worldPosition.xz)));
         vec2 slope = waveSlope(worldPosition.xz, time, footprint);
         N = normalize(vec3(-slope.x * WAVE_STRENGTH, faceNormal.y, -slope.y * WAVE_STRENGTH));
     }
@@ -130,7 +167,13 @@ void main() {
     // A broad sheen plus a sharp glint of the light.
     vec3 H = normalize(V + L);
     float NoH = max(dot(N, H), 0.0);
-    vec3 glint = radiance * (pow(NoH, 700.0) * 4.0 + pow(NoH, 60.0) * 0.20) * sunVisibility;
+    // Where the normal turns faster than a pixel can follow (far away, or on steep ripples) the sharp glint would
+    // flicker pixel by pixel; it is widened by the variance of the normal over the pixel, and dimmed to keep its
+    // energy, so that sparkle softens into sheen instead.
+    float normalVariance = min(0.5 * (dot(dFdx(N), dFdx(N)) + dot(dFdy(N), dFdy(N))), 0.2);
+    float glintAlpha2 = 2.0 / (700.0 + 2.0) + normalVariance;
+    float glintPower = 2.0 / glintAlpha2 - 2.0;
+    vec3 glint = radiance * (pow(NoH, glintPower) * 4.0 * (glintPower + 2.0) / 702.0 + pow(NoH, 60.0) * 0.20) * sunVisibility;
 
     vec3 color = mix(body, reflection, fresnel) + glint * (0.2 + fresnel);
 
@@ -143,6 +186,16 @@ void main() {
         float reach = 0.55 + 0.35 * lap;
         foam = (1.0 - smoothstep(reach - 0.30, reach + 0.10, vDepth + (lace - 0.5) * 0.9)) * smoothstep(0.25, 0.60, lace + 0.15);
         foam *= 1.0 - smoothstep(30.0, 90.0, distanceToCamera);
+    }
+    // Streams show their flow in streaks of foam, and falling water in streaks that run down it.
+    if (runs > 0.0) {
+        float streaks = flowStreaks(worldPosition.xz, flowDirection, time, footprint) * runs;
+        foam = max(foam, streaks * 0.55);
+    }
+    if (wall) {
+        float across = abs(faceNormal.x) > 0.5 ? worldPosition.z : worldPosition.x;
+        float falling = fallingStreaks(across, worldPosition.y, time) * (1.0 - smoothstep(0.30, 0.8, footprint * 2.0));
+        foam = max(foam, falling * 0.80);
     }
     vec3 foamColor = vec3(0.92, 0.96, 1.0) * (ambient * 0.9 + radiance * sunVisibility * 0.28);
     color = mix(color, foamColor, foam * 0.85);

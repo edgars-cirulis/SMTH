@@ -168,21 +168,6 @@ vec3 nightSky(vec3 dir, vec3 sunDir, float pixelAngle) {
     return color * smoothstep(0.0, 0.18, dir.y);
 }
 
-// High, thin streaks of cloud that never cast a shadow.
-vec4 cirrus(vec3 ro, vec3 dir, float time, vec3 sunDir) {
-    if (dir.y < 0.03)
-        return vec4(0.0);
-    const float altitude = 420.0;
-    vec3 hit = ro + dir * ((altitude - ro.y) / dir.y);
-    vec2 q = (hit.xz + vec2(7.0, 2.5) * time) * vec2(0.00085, 0.0032);
-    float n = fbm(q) * 0.75 + fbm(q * 2.7 + 3.0) * 0.25;
-    float amount = smoothstep(0.52, 0.80, n) * smoothstep(0.03, 0.18, dir.y) * 0.42;
-    vec3 sunRadiance = uFrame.sunColor.rgb * uFrame.sunDirection.w;
-    float forward = 0.45 + 0.55 * pow(max(dot(dir, sunDir), 0.0), 6.0);
-    vec3 color = sunRadiance * 0.30 * forward + uFrame.ambientSky.rgb * 0.20;
-    return vec4(color, amount);
-}
-
 void main() {
     vec2 uv = vec2(vNdc.x, -vNdc.y);
     vec3 dir = normalize(
@@ -195,6 +180,19 @@ void main() {
     // Under the surface the sky is not visible at all.
     if (pc.underwater > 0.5) {
         vec3 deep = pc.underwaterColor * (0.55 + 0.45 * clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
+        // Shafts of sunlight fan out from where the sun stands: water bends its beams towards the vertical.
+        // Rays are noise around the beam's axis, so they stay put as the camera turns and ripple with time.
+        vec3 sunDirection = normalize(pc.sunDirection);
+        vec3 beam = normalize(vec3(sunDirection.x * 0.75, max(sunDirection.y, 0.15), sunDirection.z * 0.75));
+        float alongBeam = dot(dir, beam);
+        if (alongBeam > 0.0 && pc.dayAmount > 0.01) {
+            vec3 sideways = dir - beam * alongBeam;
+            vec3 e1 = normalize(cross(beam, vec3(0.0, 0.0, 1.0)));
+            float angle = atan(dot(sideways, cross(beam, e1)), dot(sideways, e1));
+            float rays = noise(vec2(angle * 4.0, pc.time * 0.08)) * 0.6 + noise(vec2(angle * 11.0 + 3.0, pc.time * 0.13)) * 0.4;
+            float shaft = (0.25 + 0.75 * smoothstep(0.30, 0.85, rays)) * pow(alongBeam, 5.0) * smoothstep(-0.07, 0.03, normalize(pc.sunDirection).y);
+            deep += pc.underwaterColor * (0.55 * shaft + 0.9 * pow(alongBeam, 40.0)) * pc.dayAmount;
+        }
         outColor = vec4(toScene(deep * 0.88), 1.0);
         return;
     }
@@ -230,10 +228,8 @@ void main() {
 
     vec3 behind = sky + sunLight + night;
 
-    // Thin high cloud, then the cumulus layer in front of everything.
-    vec4 high = cirrus(ro, dir, pc.time, sdir);
-    behind = mix(behind, high.rgb, high.a);
-
+    // The one cloud layer (clouds.glsl) in front of everything: the same clouds that shade the ground and
+    // show in the water.
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     vec4 clouds = cloudLayer(ro, dir, pc.time, 16, true, jitter);
     vec3 col = behind * clouds.a + clouds.rgb;

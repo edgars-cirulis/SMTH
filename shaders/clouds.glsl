@@ -33,7 +33,7 @@ float cloudNoise(vec3 x) {
 
 // How much of the sky is covered, drifting slowly: 1 is a heavy cover.
 float cloudThreshold(float time) {
-    return 0.488 + 0.030 * sin(time * 0.0031) + 0.02 * sin(time * 0.0097 + 1.3);
+    return 0.462 + 0.030 * sin(time * 0.0031) + 0.02 * sin(time * 0.0097 + 1.3);
 }
 
 // The large patches, 0 to 1.

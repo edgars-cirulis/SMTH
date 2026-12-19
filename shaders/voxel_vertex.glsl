@@ -11,6 +11,8 @@ struct VoxelVertex {
     float occlusion; // 1 is fully open.
     vec2 light;      // Sky and block light, 0 to 1.
     float waterDepth; // Blocks of water below the corner (water faces only).
+    uint axis;       // Of the normal.
+    uvec2 corner;    // 1 on the far side of the quad along the two axes after the normal's, otherwise 0.
 };
 
 VoxelVertex unpackVoxelVertex(uvec2 bits) {
@@ -31,7 +33,24 @@ VoxelVertex unpackVoxelVertex(uvec2 bits) {
     v.light = vec2(float(bits.y & 255u), float((bits.y >> 8) & 255u)) / 255.0;
     v.occlusion = float((bits.y >> 16) & 255u) / 255.0;
     v.waterDepth = float((bits.y >> 24) & 255u);
+    v.axis = axis;
+    v.corner = uvec2(bits.x >> 30 & 1u, bits.x >> 31);
     return v;
+}
+
+// Greedy meshing leaves T-junctions: the edge of a long quad runs past the corners of several short ones,
+// and the rasteriser can leave hairline gaps there that show whatever is far behind (white specks in a
+// dark cave). Solid quads are grown by a hair along their own plane so that neighbours overlap instead.
+// Not for water: it is blended, and the overlap would be drawn twice.
+const float QUAD_SEAL = 0.005;
+
+vec3 sealedPosition(VoxelVertex v) {
+    vec3 p = v.position;
+    uint u = (v.axis + 1u) % 3u;
+    uint w = (v.axis + 2u) % 3u;
+    p[u] += v.corner.x != 0u ? QUAD_SEAL : -QUAD_SEAL;
+    p[w] += v.corner.y != 0u ? QUAD_SEAL : -QUAD_SEAL;
+    return p;
 }
 
 #endif

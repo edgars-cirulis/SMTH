@@ -14,5 +14,5 @@ void main() {
     VoxelVertex v = unpackVoxelVertex(inVertex);
     vUv = v.uv;
     vTextureTile = v.tile;
-    gl_Position = pc.shadowViewProj * vec4(v.position + inChunkOffset.xyz, 1.0);
+    gl_Position = pc.shadowViewProj * vec4(sealedPosition(v) + inChunkOffset.xyz, 1.0);
 }
