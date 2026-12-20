@@ -11,12 +11,11 @@ layout(location = 1) in vec4 inChunkOffset;
 layout(location = 0) out vec3 vNormal;
 layout(location = 1) out vec2 vUv;
 layout(location = 2) centroid out vec3 vPosition;
-layout(location = 3) out vec3 vTangent;
-layout(location = 4) flat out uint vTextureTile;
-layout(location = 5) centroid out float vVoxelAo;
-layout(location = 6) centroid out vec2 vLight;
-layout(location = 7) flat out float vSubmerged;
-layout(location = 8) centroid out vec2 vUvInside;
+layout(location = 3) flat out uint vTextureTile;
+layout(location = 4) centroid out float vVoxelAo;
+layout(location = 5) centroid out vec2 vLight;
+layout(location = 6) flat out float vSubmerged;
+layout(location = 7) out vec3 vPixelPosition;
 
 uint hashCell(ivec2 cell) {
     uint h = uint(cell.x) * 0x27d4eb2du ^ uint(cell.y) * 0x165667b1u;
@@ -53,11 +52,9 @@ void main() {
     vec3 block = v.plant ? plantPosition(v, inChunkOffset.xyz) : v.position;
     float seal = sealFor(length(v.position + inChunkOffset.xyz - uFrame.cameraPosition.xyz));
     vPosition = (v.plant ? block : sealedPosition(v, seal)) + inChunkOffset.xyz;
+    vPixelPosition = vPosition + uFrame.worldOrigin.xyz;
     vNormal = v.normal;
-    vec3 helper = abs(v.normal.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    vTangent = normalize(cross(helper, v.normal));
     vUv = v.uv;
-    vUvInside = v.uv;
     vTextureTile = v.tile;
     vVoxelAo = v.occlusion;
     vLight = v.light;

@@ -88,7 +88,7 @@ class Reader {
     Reader(GraphicsSettings& settings, std::vector<std::string>& warnings) : settings(settings), warnings(warnings) {}
 
     int version = 1;
-    bool setFilter = false;
+    bool retiredTextureKey = false;
 
     void line(int index, std::string_view key, const std::string& value)
     {
@@ -106,12 +106,9 @@ class Reader {
             present(value);
         else if (key == "render_scale")
             real(value, settings.renderScale, 0.5f, 2.0f);
-        else if (key == "anisotropy")
-            choice(value, settings.anisotropy, { 1, 2, 4, 8, 16 });
-        else if (key == "texture_filter") {
-            setFilter = true;
-            filter(value);
-        } else if (key == "cave_culling")
+        else if (key == "anisotropy" || key == "texture_filter")
+            retiredTextureKey = true;
+        else if (key == "cave_culling")
             flag(value, settings.caveCulling);
         else if (key == "shadow_stagger")
             flag(value, settings.shadowStagger);
@@ -216,16 +213,6 @@ class Reader {
             warn("present_mode must be vsync, mailbox or immediate, got '" + value + "'");
     }
 
-    void filter(const std::string& value)
-    {
-        if (value == "smooth")
-            settings.textureFilter = TextureFilter::Smooth;
-        else if (value == "pixelated")
-            settings.textureFilter = TextureFilter::Pixelated;
-        else
-            warn("texture_filter must be smooth or pixelated, got '" + value + "'");
-    }
-
     void weather(const std::string& value)
     {
         if (value == "auto")
@@ -325,10 +312,8 @@ SettingsParseResult parseSettings(std::string_view text)
         const std::string value = lower(trim(line.substr(equals + 1)));
         reader.line(lineNumber, key, value);
     }
-    if (reader.version < kSettingsVersion && reader.setFilter) {
-        result.settings.textureFilter = GraphicsSettings{}.textureFilter;
+    if (reader.version < kSettingsVersion && reader.retiredTextureKey)
         result.upgraded = true;
-    }
     return result;
 }
 
@@ -350,10 +335,7 @@ std::string formatSettings(const GraphicsSettings& s)
            "# immediate: fastest, may tear.\n"
         << "present_mode = " << presentName(s.presentMode)
         << "\n\n# Resolution of the 3D scene relative to the window (0.5 to 2.0). Below 1 is faster, above 1 is sharper.\n"
-        << "render_scale = " << number(s.renderScale) << "\n\n# Texture sharpness at a slant: 1 (off), 2, 4, 8 or 16.\n"
-        << "anisotropy = " << s.anisotropy
-        << "\n\n# pixelated: hard texel edges up close, like Minecraft. smooth: close-up blocks are blurred between texels.\n"
-        << "texture_filter = " << (s.textureFilter == TextureFilter::Smooth ? "smooth" : "pixelated")
+        << "render_scale = " << number(s.renderScale)
         << "\n\n# Skip chunks that are hidden behind terrain, like the rock under the ground: on or off. Faster in caves and hills.\n"
         << "cave_culling = " << (s.caveCulling ? "on" : "off")
         << "\n\n# Draw the two far shadow maps less often while you stand still or turn slowly: on or off.\n"

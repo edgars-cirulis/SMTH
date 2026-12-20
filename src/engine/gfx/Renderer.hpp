@@ -3,7 +3,7 @@
 #include "BiomeTintMap.hpp"
 #include "ChunkRenderer.hpp"
 #include "GpuTimer.hpp"
-#include "MaterialAtlas.hpp"
+#include "MaterialBuffer.hpp"
 #include "NoiseTexture.hpp"
 #include "Pipelines.hpp"
 #include "PostProcess.hpp"
@@ -55,7 +55,7 @@ class Renderer {
     GraphicsSettings settings;
     Uploader uploader;
     ChunkRenderer chunks;
-    MaterialAtlas atlas;
+    MaterialBuffer materials;
     NoiseTexture noise;
     BiomeTintMap biomeTint;
     PrecipitationMap precipitation;

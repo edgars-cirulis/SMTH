@@ -81,49 +81,6 @@ void Uploader::toBuffer(VkBuffer destination, VkDeviceSize offset, std::span<con
     vkCmdCopyBuffer(staged.cmd, staged.buffer, destination, 1, &region);
 }
 
-void Uploader::toImage(VkImage image, std::span<const TextureMipLevel> levels)
-{
-    VkDeviceSize total = 0;
-    for (const TextureMipLevel& level : levels)
-        total += level.pixels.size();
-    const Staged staged = stage(total);
-
-    std::vector<VkBufferImageCopy> regions;
-    VkDeviceSize written = 0;
-    for (std::uint32_t mip = 0; mip < levels.size(); ++mip) {
-        const TextureMipLevel& level = levels[mip];
-        std::memcpy(staged.data + written, level.pixels.data(), level.pixels.size());
-        regions.push_back({ .bufferOffset = staged.offset + written,
-                            .imageSubresource = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = mip, .layerCount = 1 },
-                            .imageExtent = { level.width, level.height, 1 } });
-        written += level.pixels.size();
-    }
-
-    VkImageMemoryBarrier2 barrier{ .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                                   .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
-                                   .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                   .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-                                   .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                   .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                   .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                   .image = image,
-                                   .subresourceRange = { .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                                                         .levelCount = static_cast<std::uint32_t>(levels.size()),
-                                                         .layerCount = 1 } };
-    context.barrier(staged.cmd, { &barrier, 1 });
-
-    vkCmdCopyBufferToImage(staged.cmd, staged.buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                           static_cast<std::uint32_t>(regions.size()), regions.data());
-
-    barrier.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-    barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    barrier.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-    barrier.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
-    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    context.barrier(staged.cmd, { &barrier, 1 });
-}
-
 void Uploader::toVolume(VkImage image, std::uint32_t width, std::uint32_t height, std::uint32_t depth, std::span<const std::byte> pixels)
 {
     const Staged staged = stage(pixels.size());

@@ -45,11 +45,6 @@ UniquePipeline createPipeline(const VulkanContext& context, const PipelineDesc& 
     const VkDevice device = context.device();
     const UniqueShaderModule vertex = loadShader(device, desc.vertexShader);
     const UniqueShaderModule fragment = loadShader(device, desc.fragmentShader);
-    const VkBool32 pixelated = desc.pixelatedTextures ? VK_TRUE : VK_FALSE;
-    const VkSpecializationMapEntry pixelatedEntry{ .constantID = 0, .offset = 0, .size = sizeof(VkBool32) };
-    const VkSpecializationInfo specialization{
-        .mapEntryCount = 1, .pMapEntries = &pixelatedEntry, .dataSize = sizeof(pixelated), .pData = &pixelated
-    };
     const std::array<VkPipelineShaderStageCreateInfo, 2> stages{ {
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
           .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -58,8 +53,7 @@ UniquePipeline createPipeline(const VulkanContext& context, const PipelineDesc& 
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
           .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
           .module = fragment.get(),
-          .pName = "main",
-          .pSpecializationInfo = &specialization },
+          .pName = "main" },
     } };
 
     const VkPipelineVertexInputStateCreateInfo vertexInput{ .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -152,9 +146,9 @@ UniquePipelineLayout createLayout(VkDevice device, std::span<const VkDescriptorS
     return { device, layout };
 }
 
-PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout frameSet, VkDescriptorSetLayout atlasSet)
+PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout frameSet, VkDescriptorSetLayout materialSet)
 {
-    const std::array<VkDescriptorSetLayout, 2> voxelSets{ frameSet, atlasSet };
+    const std::array<VkDescriptorSetLayout, 2> voxelSets{ frameSet, materialSet };
     return {
         .sky = createLayout(device, voxelSets, { VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Render::SkyPush) }),
         .voxel = createLayout(device, voxelSets, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::VoxelPush) }),
@@ -163,10 +157,7 @@ PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout fra
     };
 }
 
-Pipelines createPipelines(const VulkanContext& context,
-                          const PipelineLayouts& layouts,
-                          const PipelineTargets& targets,
-                          bool pixelatedTextures)
+Pipelines createPipelines(const VulkanContext& context, const PipelineLayouts& layouts, const PipelineTargets& targets)
 {
     const std::array<VkVertexInputBindingDescription, 2> voxelBindings{ {
         { 0, sizeof(Voxel::PackedVoxelVertex), VK_VERTEX_INPUT_RATE_VERTEX },
@@ -204,8 +195,7 @@ Pipelines createPipelines(const VulkanContext& context,
                                            .depthTest = true,
                                            .samples = samples,
                                            .alphaToCoverage = true,
-                                           .writeAlpha = false,
-                                           .pixelatedTextures = pixelatedTextures }),
+                                           .writeAlpha = false }),
         .water = createPipeline(context, { .vertexShader = "water.vert",
                                            .fragmentShader = "water.frag",
                                            .layout = layouts.voxel.get(),
@@ -234,8 +224,7 @@ Pipelines createPipelines(const VulkanContext& context,
                                             .attributes = voxelAttributes,
                                             .depthFormat = kDepthFormat,
                                             .depthTest = true,
-                                            .depthBias = true,
-                                            .pixelatedTextures = pixelatedTextures }),
+                                            .depthBias = true }),
         .overlay = createPipeline(context, { .vertexShader = "debug_overlay.vert",
                                              .fragmentShader = "debug_overlay.frag",
                                              .layout = layouts.overlay.get(),

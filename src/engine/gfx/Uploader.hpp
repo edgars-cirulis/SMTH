@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Resources.hpp"
-#include "TextureMipChain.hpp"
 #include "VulkanContext.hpp"
 
 #include <array>
@@ -18,7 +17,6 @@ class Uploader {
     Uploader& operator=(const Uploader&) = delete;
 
     void toBuffer(VkBuffer destination, VkDeviceSize offset, std::span<const std::byte> data);
-    void toImage(VkImage image, std::span<const TextureMipLevel> levels);
     void toVolume(VkImage image, std::uint32_t width, std::uint32_t height, std::uint32_t depth, std::span<const std::byte> pixels);
     void submit();
 

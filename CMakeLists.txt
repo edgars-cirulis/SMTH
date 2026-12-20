@@ -58,9 +58,6 @@ add_library(voxel_core STATIC
 arkvion_configure_target(voxel_core)
 target_link_libraries(voxel_core PUBLIC Threads::Threads)
 
-add_library(texture_core STATIC src/engine/gfx/TextureMipChain.cpp src/engine/gfx/TgaImage.cpp)
-arkvion_configure_target(texture_core)
-
 add_library(engine_core STATIC
   src/engine/core/Settings.cpp
   src/engine/gfx/RangeAllocator.cpp
@@ -74,6 +71,7 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
     src/engine/render/DebugText.cpp
     src/engine/render/DiagnosticsOverlay.cpp
     src/engine/render/Hud.cpp
+    src/engine/render/MaterialPacking.cpp
     src/engine/render/ShadowCascades.cpp
     src/engine/render/ShadowSchedule.cpp
     src/engine/render/DynamicResolution.cpp
@@ -108,7 +106,7 @@ if (ARKVION_BUILD_GAME)
     src/engine/gfx/ChunkRenderer.cpp
     src/engine/gfx/GpuTimer.cpp
     src/engine/gfx/PostProcess.cpp
-    src/engine/gfx/MaterialAtlas.cpp
+    src/engine/gfx/MaterialBuffer.cpp
     src/engine/gfx/MeshArena.cpp
     src/engine/gfx/NoiseTexture.cpp
     src/engine/gfx/Pipelines.cpp
@@ -121,7 +119,7 @@ if (ARKVION_BUILD_GAME)
     src/engine/platform/Window.cpp
   )
   arkvion_configure_target(engine)
-  target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw game_core texture_core engine_core)
+  target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw game_core engine_core)
   target_compile_definitions(engine PUBLIC GLFW_INCLUDE_NONE)
 
   add_executable(ARKVION
@@ -184,20 +182,10 @@ if (ARKVION_BUILD_GAME)
     list(APPEND SPIRV_FILES ${output})
   endforeach()
 
-  set(ATLAS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/textures")
-  set(ATLAS_FILES
-    "${ATLAS_DIR}/voxel_atlas_basecolor.tga"
-    "${ATLAS_DIR}/voxel_atlas_normal.tga"
-    "${ATLAS_DIR}/voxel_atlas_metalrough.tga"
-    "${ATLAS_DIR}/voxel_atlas_occlusion.tga"
-  )
-
   add_custom_target(ARKVIONRuntimeFiles
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${ARKVION_GAME_DIR}/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${SPIRV_DIR}" "${ARKVION_GAME_DIR}/shaders"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${ARKVION_GAME_DIR}/assets/textures"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ATLAS_FILES} "${ARKVION_GAME_DIR}/assets/textures"
-    DEPENDS ${SPIRV_FILES} ${ATLAS_FILES}
+    DEPENDS ${SPIRV_FILES}
     VERBATIM
   )
   add_dependencies(ARKVION ARKVIONRuntimeFiles)
@@ -225,15 +213,12 @@ if (BUILD_TESTING)
   arkvion_add_test(lighting_smoke voxel_core)
   arkvion_add_test(gravity_blocks_smoke voxel_core)
   arkvion_add_test(fluid_simulation_smoke voxel_core)
-  arkvion_add_test(texture_mip_streaming_smoke texture_core)
-  arkvion_add_test(tga_image_smoke texture_core)
   arkvion_add_test(range_allocator_smoke engine_core)
   arkvion_add_test(settings_smoke engine_core)
   arkvion_add_test(packed_vertex_smoke voxel_core)
   arkvion_add_test(chunk_visibility_smoke voxel_core)
   arkvion_add_test(dirty_chunks_smoke voxel_core)
-  arkvion_add_test(arkvion_texture_coverage_smoke texture_core)
-  set_tests_properties(arkvion_texture_coverage_smoke PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+  arkvion_add_test(materials_smoke voxel_core)
   if (TARGET game_core)
     arkvion_add_test(atmosphere_smoke game_core)
     arkvion_add_test(weather_smoke game_core)
@@ -244,5 +229,6 @@ if (BUILD_TESTING)
     arkvion_add_test(terrain_culling_smoke game_core)
     arkvion_add_test(player_smoke game_core)
     arkvion_add_test(hud_layout_smoke game_core)
+    arkvion_add_test(material_packing_smoke game_core)
   endif()
 endif()

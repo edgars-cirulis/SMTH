@@ -11,11 +11,6 @@ enum class PresentMode {
     Immediate,
 };
 
-enum class TextureFilter {
-    Smooth,
-    Pixelated,
-};
-
 enum class WeatherMode {
     Auto,
     Clear,
@@ -34,8 +29,6 @@ struct GraphicsSettings {
     int shadowResolution = 2048;
     PresentMode presentMode = PresentMode::Mailbox;
     float renderScale = 1.0f;
-    int anisotropy = 8;
-    TextureFilter textureFilter = TextureFilter::Pixelated;
     bool caveCulling = true;
     bool shadowStagger = true;
     bool dynamicResolution = false;
@@ -53,7 +46,7 @@ struct GraphicsSettings {
 inline constexpr int kMinViewDistanceChunks = 2;
 inline constexpr int kMaxViewDistanceChunks = 32;
 
-inline constexpr int kSettingsVersion = 2;
+inline constexpr int kSettingsVersion = 3;
 
 struct SettingsParseResult {
     GraphicsSettings settings;

@@ -28,7 +28,6 @@ struct PipelineDesc {
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     bool alphaToCoverage = false;
     bool writeAlpha = true;
-    bool pixelatedTextures = false;
 };
 
 UniquePipeline createPipeline(const VulkanContext& context, const PipelineDesc& desc);
@@ -41,7 +40,7 @@ struct PipelineLayouts {
     UniquePipelineLayout outline;
 };
 
-PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout frameSet, VkDescriptorSetLayout atlasSet);
+PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout frameSet, VkDescriptorSetLayout materialSet);
 
 struct Pipelines {
     UniquePipeline sky;
@@ -59,8 +58,5 @@ struct PipelineTargets {
     VkFormat outputFormat = VK_FORMAT_UNDEFINED;
 };
 
-Pipelines createPipelines(const VulkanContext& context,
-                          const PipelineLayouts& layouts,
-                          const PipelineTargets& targets,
-                          bool pixelatedTextures);
+Pipelines createPipelines(const VulkanContext& context, const PipelineLayouts& layouts, const PipelineTargets& targets);
 }

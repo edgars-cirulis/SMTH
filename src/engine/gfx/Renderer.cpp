@@ -31,7 +31,7 @@ Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world, const Gra
     , settings(settings)
     , uploader(context)
     , chunks(context, uploader, world, settings)
-    , atlas(context, uploader, settings)
+    , materials(context)
     , noise(context, uploader)
     , biomeTint(context)
     , precipitation(context)
@@ -42,8 +42,8 @@ Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world, const Gra
     if (settings.dynamicResolution)
         dynamicResolution.emplace(settings.renderScale, 1000.0f / static_cast<float>(settings.targetFps));
     createFrameResources();
-    layouts = createPipelineLayouts(context.device(), frameSetLayout.get(), atlas.setLayout());
-    pipelines = createPipelines(context, layouts, pipelineTargets(), settings.textureFilter == TextureFilter::Pixelated);
+    layouts = createPipelineLayouts(context.device(), frameSetLayout.get(), materials.setLayout());
+    pipelines = createPipelines(context, layouts, pipelineTargets());
     pipelineColorFormat = context.colorFormat();
     chunks.uploadAll();
     logInfo("Renderer ready on {}", context.deviceName());
@@ -149,7 +149,7 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
     }
     if (context.colorFormat() != pipelineColorFormat) {
         context.waitIdle();
-        pipelines = createPipelines(context, layouts, pipelineTargets(), settings.textureFilter == TextureFilter::Pixelated);
+        pipelines = createPipelines(context, layouts, pipelineTargets());
         post.rebuildPipelines();
         pipelineColorFormat = context.colorFormat();
     }
@@ -164,7 +164,6 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
     chunks.setCaveCulling(scene.caveCulling);
     chunks.update(scene.originChunk);
     chunks.prepareFrame(scene.originChunk, Render::Frustum(camera.proj * camera.view), camera.position);
-    atlas.stream(chunks.nearestDistance(camera.position), static_cast<double>(scene.timeSeconds));
 
     if (dynamicResolution) {
         const auto now = std::chrono::steady_clock::now();
@@ -267,7 +266,6 @@ std::uint32_t Renderer::writeOverlay(const FrameResources& resources, const Rend
                                                    .fovRadians = scene.camera.fovRadians,
                                                    .debugView = scene.debugView,
                                                    .gpuName = context.deviceName(),
-                                                   .residentMip = atlas.residentMip(),
                                                });
     }
     Render::drawHud(canvas, scene.hud, context.extent().width, context.extent().height);
@@ -290,8 +288,8 @@ void Renderer::recordShadows(const Frame& frame, const Render::ShadowCascades& c
     context.beginLabel(cmd, "shadow cascades");
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.shadow.get());
-    const VkDescriptorSet atlasSet = atlas.set();
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &atlasSet, 0, nullptr);
+    const std::array<VkDescriptorSet, 2> sets{ frames[frame.slot].set, materials.set() };
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, static_cast<uint32_t>(sets.size()), sets.data(), 0, nullptr);
 
     shadowMap.render(cmd, redraw, [&](std::uint32_t cascade) {
         vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, offsetof(Render::VoxelPush, shadowViewProj), sizeof(glm::mat4),
@@ -308,7 +306,7 @@ void Renderer::recordScene(const Frame& frame, const Render::RenderScene& scene)
     const Render::CameraView& camera = scene.camera;
 
     context.beginLabel(cmd, "voxels");
-    const std::array<VkDescriptorSet, 2> sets{ frames[frame.slot].set, atlas.set() };
+    const std::array<VkDescriptorSet, 2> sets{ frames[frame.slot].set, materials.set() };
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.voxel.get());
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.voxel.get(), 0, static_cast<uint32_t>(sets.size()), sets.data(),
                             0, nullptr);

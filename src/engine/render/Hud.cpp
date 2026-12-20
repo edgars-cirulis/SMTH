@@ -1,6 +1,7 @@
 #include "Hud.hpp"
 
 #include "engine/voxel/Blocks.hpp"
+#include "engine/voxel/Materials.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -35,46 +36,69 @@ constexpr float kInventoryPadding = 16.0f;
 constexpr float kInventoryHeader = 30.0f;
 constexpr float kInventoryFooter = 30.0f;
 
-constexpr Color kTileColors[]{
-    { 0.28f, 0.41f, 0.01f }, { 0.42f, 0.31f, 0.09f }, { 0.51f, 0.27f, 0.14f }, { 0.37f, 0.35f, 0.39f }, { 0.92f, 0.72f, 0.44f },
-    { 0.40f, 0.23f, 0.11f }, { 0.66f, 0.41f, 0.21f }, { 0.25f, 0.52f, 0.17f }, { 0.63f, 0.34f, 0.27f }, { 0.35f, 0.38f, 0.27f },
-    { 0.25f, 0.43f, 0.87f }, { 0.79f, 0.87f, 0.98f }, { 0.62f, 0.66f, 0.72f }, { 0.72f, 0.37f, 0.12f }, { 0.18f, 0.40f, 0.29f },
-    { 0.26f, 0.26f, 0.30f }, { 0.76f, 0.75f, 0.71f }, { 0.29f, 0.24f, 0.17f }, { 0.41f, 0.39f, 0.44f }, { 0.53f, 0.34f, 0.28f },
-    { 0.73f, 0.49f, 0.15f }, { 0.13f, 0.13f, 0.16f }, { 0.40f, 0.38f, 0.36f }, { 0.88f, 0.68f, 0.40f }, { 0.78f, 0.43f, 0.17f },
-    { 0.56f, 0.35f, 0.25f }, { 0.61f, 0.31f, 0.12f }, { 0.69f, 0.50f, 0.12f }, { 0.78f, 0.65f, 0.59f }, { 0.53f, 0.23f, 0.17f },
-    { 0.28f, 0.19f, 0.13f }, { 0.61f, 0.74f, 0.93f }, { 0.51f, 0.65f, 0.89f }, { 0.31f, 0.23f, 0.09f }, { 0.40f, 0.23f, 0.11f },
-    { 0.20f, 0.18f, 0.17f }, { 0.10f, 0.49f, 0.18f }, { 0.09f, 0.46f, 0.16f }, { 0.90f, 0.39f, 0.07f }, { 0.87f, 0.63f, 0.74f },
-    { 0.39f, 0.25f, 0.32f }, { 0.71f, 0.70f, 0.68f }, { 0.46f, 0.47f, 0.46f }, { 0.34f, 0.35f, 0.29f }, { 0.65f, 0.57f, 0.19f },
-    { 0.50f, 0.33f, 0.14f }, { 0.30f, 0.29f, 0.33f }, { 0.46f, 0.41f, 0.42f }, { 0.45f, 0.35f, 0.35f }, { 0.45f, 0.41f, 0.35f },
-    { 0.35f, 0.42f, 0.46f }, { 0.30f, 0.34f, 0.47f }, { 0.46f, 0.28f, 0.31f }, { 0.15f, 0.16f, 0.19f }, { 0.30f, 0.27f, 0.28f },
-    { 0.29f, 0.22f, 0.21f }, { 0.28f, 0.26f, 0.19f }, { 0.18f, 0.27f, 0.30f }, { 0.15f, 0.21f, 0.33f }, { 0.31f, 0.15f, 0.17f },
-    { 0.21f, 0.44f, 0.14f }, { 0.20f, 0.14f, 0.07f }, { 0.84f, 0.85f, 0.85f }, { 0.16f, 0.17f, 0.20f }, { 0.28f, 0.13f, 0.08f },
-    { 0.68f, 0.42f, 0.21f }, { 0.35f, 0.18f, 0.10f }, { 0.53f, 0.47f, 0.41f }, { 0.14f, 0.34f, 0.45f }, { 0.27f, 0.43f, 0.11f },
-    { 0.26f, 0.42f, 0.11f }, { 0.22f, 0.42f, 0.14f }, { 0.53f, 0.59f, 0.16f }, { 0.55f, 0.25f, 0.14f }, { 0.30f, 0.45f, 0.52f },
-    { 0.60f, 0.67f, 0.47f }, { 0.41f, 0.34f, 0.46f }, { 0.48f, 0.44f, 0.35f }, { 0.48f, 0.36f, 0.20f }, { 0.79f, 0.34f, 0.31f },
-    { 0.61f, 0.48f, 0.36f }, { 0.40f, 0.58f, 0.21f }, { 0.19f, 0.33f, 0.11f }, { 0.36f, 0.39f, 0.36f }, { 0.30f, 0.30f, 0.33f },
-    { 0.30f, 0.30f, 0.33f }, { 0.30f, 0.30f, 0.33f }, { 0.30f, 0.30f, 0.33f },
-};
-static_assert(std::size(kTileColors) == Voxel::kAtlasColumns * Voxel::kAtlasRows);
-
 constexpr std::size_t inventoryRows()
 {
     return (Voxel::kCreativeBlocks.size() + kInventoryColumns - 1) / kInventoryColumns;
 }
 
-Color tileColor(Voxel::BlockTile tile)
-{
-    return kTileColors[static_cast<std::size_t>(tile)];
-}
+constexpr int kIconCells = 4;
+constexpr int kPlantIconSize = 8;
 
-Color linear(Color srgb, float shade)
+Color linear(Voxel::Rgb srgb, float shade)
 {
     return { std::pow(srgb.r * shade, 2.2f), std::pow(srgb.g * shade, 2.2f), std::pow(srgb.b * shade, 2.2f), 1.0f };
+}
+
+Point lerp(Point origin, Point u, Point v, float s, float t)
+{
+    return { origin.x + u.x * s + v.x * t, origin.y + u.y * s + v.y * t };
+}
+
+void drawFaceCells(OverlayCanvas& canvas, Point origin, Point u, Point v, Voxel::BlockTile tile, bool top, float shade)
+{
+    constexpr float step = 1.0f / static_cast<float>(kIconCells);
+    for (int j = 0; j < kIconCells; ++j) {
+        for (int i = 0; i < kIconCells; ++i) {
+            const float s0 = static_cast<float>(i) * step;
+            const float t0 = static_cast<float>(j) * step;
+            canvas.quad({ lerp(origin, u, v, s0, t0), lerp(origin, u, v, s0 + step, t0), lerp(origin, u, v, s0 + step, t0 + step),
+                          lerp(origin, u, v, s0, t0 + step) },
+                        linear(Voxel::iconCell(tile, top, i, j, kIconCells), shade));
+        }
+    }
+}
+
+void drawPlantIcon(OverlayCanvas& canvas, const HudRect& area, Voxel::BlockTile tile)
+{
+    const Voxel::PlantSprite& sprite = Voxel::plantSprite(tile);
+    const float size = std::min(area.width, area.height);
+    const float cell = size / static_cast<float>(kPlantIconSize);
+    const float left = area.x + (area.width - size) * 0.5f;
+    const float bottom = area.y + (area.height + size) * 0.5f;
+    constexpr int stride = Voxel::kSpriteSize / kPlantIconSize;
+    for (int y = 0; y < kPlantIconSize; ++y) {
+        for (int x = 0; x < kPlantIconSize; ++x) {
+            std::uint8_t value = 0;
+            for (int dy = 0; dy < stride && value == 0; ++dy) {
+                for (int dx = 0; dx < stride && value == 0; ++dx)
+                    value = sprite.at(x * stride + dx, y * stride + dy);
+            }
+            if (value == 0)
+                continue;
+            const float shade = 0.7f + 0.3f * static_cast<float>(y) / static_cast<float>(kPlantIconSize - 1);
+            canvas.rect(left + static_cast<float>(x) * cell, bottom - static_cast<float>(y + 1) * cell, cell, cell,
+                        linear(Voxel::plantIconColor(tile, value), shade));
+        }
+    }
 }
 
 void drawBlockIcon(OverlayCanvas& canvas, const HudRect& area, Voxel::BlockId id)
 {
     const Voxel::BlockDefinition& block = Voxel::blockDefinition(id);
+    if (block.plant) {
+        drawPlantIcon(canvas, area, block.top);
+        return;
+    }
     const float size = std::min(area.width, area.height);
     const float centerX = area.x + area.width * 0.5f;
     const float top = area.y + (area.height - size) * 0.5f + size * 0.03f;
@@ -84,12 +108,9 @@ void drawBlockIcon(OverlayCanvas& canvas, const HudRect& area, Voxel::BlockId id
     const float rim = top + quarter;
     const float front = top + 2.0f * quarter;
 
-    canvas.quad({ { { centerX, top }, { centerX + halfWidth, rim }, { centerX, front }, { centerX - halfWidth, rim } } },
-                linear(tileColor(block.top), 1.0f));
-    canvas.quad({ { { centerX - halfWidth, rim }, { centerX, front }, { centerX, front + wall }, { centerX - halfWidth, rim + wall } } },
-                linear(tileColor(block.side), 0.78f));
-    canvas.quad({ { { centerX, front }, { centerX + halfWidth, rim }, { centerX + halfWidth, rim + wall }, { centerX, front + wall } } },
-                linear(tileColor(block.side), 0.58f));
+    drawFaceCells(canvas, { centerX, top }, { halfWidth, quarter }, { -halfWidth, quarter }, block.top, true, 1.0f);
+    drawFaceCells(canvas, { centerX - halfWidth, rim }, { halfWidth, quarter }, { 0.0f, wall }, block.side, false, 0.78f);
+    drawFaceCells(canvas, { centerX, front }, { halfWidth, -quarter }, { 0.0f, wall }, block.side, false, 0.58f);
 }
 
 void centeredText(OverlayCanvas& canvas, float scale, float centerX, float y, const std::string& text, Color color)

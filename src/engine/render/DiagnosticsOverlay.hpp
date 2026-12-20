@@ -52,7 +52,6 @@ struct DiagnosticsData {
     float fovRadians = 0.0f;
     DebugView debugView = DebugView::Off;
     std::string_view gpuName;
-    std::uint32_t residentMip = 0;
 };
 
 void drawDiagnosticsOverlay(OverlayCanvas& canvas, const DiagnosticsData& data);

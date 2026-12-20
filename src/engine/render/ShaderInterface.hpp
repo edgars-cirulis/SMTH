@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "engine/voxel/Blocks.hpp"
+
 #include <glm/glm.hpp>
 
 namespace Engine::Render {
@@ -36,6 +38,25 @@ static_assert(offsetof(FrameUniforms, cameraNear) == 448);
 static_assert(offsetof(FrameUniforms, debugView) == 460);
 static_assert(offsetof(FrameUniforms, skyZenith) == 464);
 static_assert(sizeof(FrameUniforms) == 640);
+
+struct MaterialRecord {
+    glm::vec4 base0{ 0.0f };
+    glm::vec4 base1{ 0.0f };
+    glm::vec4 accent{ 0.0f };
+    glm::vec4 detail{ 0.0f };
+    glm::vec4 shape{ 0.0f };
+    glm::vec4 extra{ 0.0f };
+};
+static_assert(sizeof(MaterialRecord) == 96);
+
+inline constexpr std::uint32_t kSpriteVectors = 8;
+
+struct MaterialBlock {
+    MaterialRecord records[Voxel::kBlockTileCount]{};
+    glm::uvec4 sprites[Voxel::kPlantTileCount * kSpriteVectors]{};
+};
+static_assert(sizeof(MaterialBlock) == Voxel::kBlockTileCount * 96 + Voxel::kPlantTileCount * kSpriteVectors * 16);
+static_assert(sizeof(MaterialBlock) <= 16384);
 
 struct VoxelPush {
     glm::mat4 shadowViewProj{ 1.0f };

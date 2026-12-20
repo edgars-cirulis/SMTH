@@ -3,7 +3,7 @@
 
 #include "color.glsl"
 #include "shared.glsl"
-#include "atlas_sampling.glsl"
+#include "materials.glsl"
 #include "shadow_sampling.glsl"
 #include "block_variation.glsl"
 #include "biome_tint.glsl"
@@ -16,12 +16,11 @@
 layout(location = 0) in vec3 vNormal;
 layout(location = 1) in vec2 vUv;
 layout(location = 2) centroid in vec3 vPosition;
-layout(location = 3) in vec3 vTangent;
-layout(location = 4) flat in uint vTextureTile;
-layout(location = 5) centroid in float vVoxelAo;
-layout(location = 6) centroid in vec2 vLight;
-layout(location = 7) flat in float vSubmerged;
-layout(location = 8) centroid in vec2 vUvInside;
+layout(location = 3) flat in uint vTextureTile;
+layout(location = 4) centroid in float vVoxelAo;
+layout(location = 5) centroid in vec2 vLight;
+layout(location = 6) flat in float vSubmerged;
+layout(location = 7) in vec3 vPixelPosition;
 
 layout(location = 0) out vec4 outColor;
 
@@ -55,23 +54,23 @@ vec3 cascadeColor(float viewDepth) {
 }
 
 void main() {
-    vec4 baseTexel = sampleVoxelAtlas(tBaseColor, vUv, vUvInside, vTextureTile);
-    bool foliage = isCutoutTile(vTextureTile);
-    if (foliage && baseTexel.a < 0.02)
-        discard;
     vec3 faceNormal = normalize(vNormal);
-    vec3 painted = baseTexel.rgb;
-    if (isVegetationTile(vTextureTile))
+    vec3 world = vPosition + uFrame.worldOrigin.xyz;
+    float footprint = max(length(dFdx(vPixelPosition)), length(dFdy(vPixelPosition)));
+    vec3 V = normalize(uFrame.cameraPosition.xyz - vPosition);
+    vec3 L = normalize(uFrame.sunDirection.xyz);
+    Surface surface = evaluateMaterial(vTextureTile, world, faceNormal, vUv, footprint, V, L, uFrame.fogRange.w);
+    bool foliage = (surface.flags & MATERIAL_CUTOUT) != 0u;
+    if (foliage && surface.alpha < 0.02)
+        discard;
+    vec3 painted = surface.albedo;
+    if ((surface.flags & MATERIAL_BIOME_TINT) != 0u)
         painted = tintVegetation(painted, vPosition.xz + uFrame.worldOrigin.xz);
-    vec3 albedo = painted * blockColorVariation(vPosition + uFrame.worldOrigin.xyz, faceNormal, vTextureTile);
+    vec3 albedo = painted * blockColorVariation(world, faceNormal, vTextureTile);
 
-    vec3 tangent = normalize(vTangent - faceNormal * dot(faceNormal, vTangent));
-    mat3 tangentFrame = mat3(tangent, cross(faceNormal, tangent), faceNormal);
-    vec3 N = normalize(tangentFrame * (sampleVoxelAtlas(tNormal, vUv, vUvInside, vTextureTile).xyz * 2.0 - 1.0));
-
-    vec2 roughMetal = sampleVoxelAtlas(tMetalRough, vUv, vUvInside, vTextureTile).gb;
-    float roughness = clamp(roughMetal.x, 0.04, 1.0);
-    float metallic = roughMetal.y;
+    vec3 N = surface.normal;
+    float roughness = clamp(surface.roughness, 0.04, 1.0);
+    float metallic = surface.metallic;
 
     float openSky = smoothstep(0.80, 1.0, clamp(vLight.x, 0.0, 1.0));
     float wetness = uFrame.weather.z;
@@ -91,8 +90,6 @@ void main() {
         }
     }
 
-    vec3 V = normalize(uFrame.cameraPosition.xyz - vPosition);
-    vec3 L = normalize(uFrame.sunDirection.xyz);
     vec3 H = normalize(V + L);
     float NoL = max(dot(N, L), 0.0);
     float NoV = max(dot(N, V), 0.0);
@@ -103,7 +100,7 @@ void main() {
     bool sunReaches = NoL > 0.0 && exposure > 0.01 && uFrame.sunDirection.w > 0.02;
     float sunVisibility = 0.0;
     if (sunReaches || uFrame.debugView != 0u)
-        sunVisibility = sampleSunShadow(vPosition, faceNormal, L);
+        sunVisibility = sampleSunShadow(vPosition, faceNormal, L) * surface.selfShadow;
 
     if (uFrame.debugView == 1u) {
         outColor = vec4(cascadeColor(-(uFrame.view * vec4(vPosition, 1.0)).z), 1.0);
@@ -142,15 +139,13 @@ void main() {
         irradiance = irradiance * 1.22 + radiance * (0.035 * backlight);
     }
 
-    float occlusion = sampleVoxelAtlas(tOcclusion, vUv, vUvInside, vTextureTile).r;
+    float occlusion = surface.occlusion;
     float voxelAo = clamp(vVoxelAo, 0.839, 1.0);
     color += (albedo / PI) * irradiance * (occlusion * voxelAo);
     color += F0 * 0.022 * (occlusion * mix(1.0, voxelAo, 0.20)) * max(skyBrightness, blockBrightness);
 
-    if (isEmissiveTile(vTextureTile)) {
-        float glow = vTextureTile == 68u ? smoothstep(0.04, 0.22, min(albedo.g, albedo.b) - albedo.r) : 1.0;
-        color = mix(color, albedo * (2.4 + 0.5 * occlusion), glow);
-    }
+    if (surface.glow > 0.0)
+        color = color * (1.0 - min(surface.glow, 1.0)) + albedo * (2.4 * surface.glow);
 
     vec3 toFragment = vPosition - uFrame.cameraPosition.xyz;
     float fragmentDistance = length(toFragment);
@@ -160,5 +155,5 @@ void main() {
                      interleavedGradientNoise(gl_FragCoord.xy));
     color *= max(uFrame.sunColor.w, 0.0001);
 
-    outColor = vec4(toScene(color), foliage ? baseTexel.a : 1.0);
+    outColor = vec4(toScene(color), foliage ? surface.alpha : 1.0);
 }

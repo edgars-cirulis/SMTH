@@ -1,7 +1,6 @@
 #include "DiagnosticsOverlay.hpp"
 
 #include "ShadowCascades.hpp"
-#include "engine/gfx/TextureStreamingPolicy.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -136,7 +135,6 @@ void drawDiagnosticsOverlay(OverlayCanvas& canvas, const DiagnosticsData& data)
                             glm::degrees(data.fovRadians)));
     line(kMuted, std::format("GPU {}", data.gpuName.substr(0, 52)));
     line(kSection, std::format("SHADOWS {}-CASCADE CSM   F8 VIEW: {}", kShadowCascadeCount, debugViewName(data.debugView)));
-    line(kMuted, std::format("TEXTURE ATLAS MIP {}/{} RESIDENT", data.residentMip, Gfx::kTextureMipLevelCount - 1));
     line(kMuted, std::format("SHADOW MAPS DRAWN {}/{}   F8 CYCLES VIEWS", data.geometry.shadowCascadesDrawn, kShadowCascadeCount));
 
     line(kSection, "INPUT");

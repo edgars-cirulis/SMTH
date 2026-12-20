@@ -93,28 +93,11 @@ enum class BlockTile : std::uint8_t {
     Heather,
 };
 
-inline constexpr std::uint32_t kAtlasColumns = 8;
-inline constexpr std::uint32_t kAtlasRows = 11;
-inline constexpr std::uint32_t kAtlasTileSize = 64;
-inline constexpr std::uint32_t kAtlasGutter = 16;
-inline constexpr std::uint32_t kAtlasCellSize = kAtlasTileSize + 2 * kAtlasGutter;
-inline constexpr std::uint32_t kAtlasWidth = kAtlasColumns * kAtlasCellSize;
-inline constexpr std::uint32_t kAtlasHeight = kAtlasRows * kAtlasCellSize;
-
+inline constexpr std::uint32_t kBlockTileCount = static_cast<std::uint32_t>(BlockTile::Heather) + 1;
 inline constexpr std::uint32_t kFirstPlantTile = static_cast<std::uint32_t>(BlockTile::ShortGrass);
 inline constexpr std::uint32_t kLastPlantTile = static_cast<std::uint32_t>(BlockTile::Heather);
+inline constexpr std::uint32_t kPlantTileCount = kLastPlantTile - kFirstPlantTile + 1;
 static_assert(kFirstPlantTile == 69 && kLastPlantTile == 83 && static_cast<std::uint32_t>(BlockTile::SugarCane) == 81);
-
-inline constexpr std::array<std::uint32_t, 5 + (kLastPlantTile - kFirstPlantTile + 1)> kCutoutTiles = [] {
-    std::array<std::uint32_t, 5 + (kLastPlantTile - kFirstPlantTile + 1)> tiles{
-        static_cast<std::uint32_t>(BlockTile::Leaves),        static_cast<std::uint32_t>(BlockTile::AutumnLeaves),
-        static_cast<std::uint32_t>(BlockTile::PineLeaves),    static_cast<std::uint32_t>(BlockTile::CherryLeaves),
-        static_cast<std::uint32_t>(BlockTile::DarkOakLeaves),
-    };
-    for (std::uint32_t tile = kFirstPlantTile; tile <= kLastPlantTile; ++tile)
-        tiles[5 + tile - kFirstPlantTile] = tile;
-    return tiles;
-}();
 
 namespace Blocks {
 inline constexpr BlockId Grass = 1;
@@ -377,18 +360,6 @@ inline constexpr std::array kBlockTable{
     plantBlock("heather", BlockTile::Heather),
 };
 static_assert(kBlockTable.size() == Blocks::LastBlock + 1);
-
-constexpr bool blockTexturesFitAtlas()
-{
-    constexpr std::uint32_t tileCount = kAtlasColumns * kAtlasRows;
-    for (const BlockDefinition& block : kBlockTable) {
-        if (static_cast<std::uint32_t>(block.top) >= tileCount || static_cast<std::uint32_t>(block.side) >= tileCount ||
-            static_cast<std::uint32_t>(block.bottom) >= tileCount)
-            return false;
-    }
-    return true;
-}
-static_assert(blockTexturesFitAtlas(), "Every registered block face must reference a material in the runtime atlas.");
 }
 
 constexpr bool isRegisteredBlock(BlockId id)

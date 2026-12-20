@@ -40,8 +40,6 @@ int main()
             "  shadow_resolution = 4096\r\n"
             "present_mode = IMMEDIATE\n"
             "render_scale = 0.75\n"
-            "anisotropy = 16\n"
-            "texture_filter = pixelated\n"
             "cave_culling = off\n"
             "shadow_stagger = off\n"
             "dynamic_resolution = on\n"
@@ -54,7 +52,7 @@ int main()
         const GraphicsSettings& s = result.settings;
         assert(s.viewDistanceChunks == 16 && s.msaaSamples == 8 && s.shadowResolution == 4096);
         assert(s.presentMode == PresentMode::Immediate && std::abs(s.renderScale - 0.75f) < 1e-6f);
-        assert(s.anisotropy == 16 && s.textureFilter == TextureFilter::Pixelated && !s.bloom && !s.caveCulling);
+        assert(!s.bloom && !s.caveCulling);
         assert(!s.shadowStagger && s.dynamicResolution && s.targetFps == 144);
         assert(GraphicsSettings{}.shadowStagger && !GraphicsSettings{}.dynamicResolution && GraphicsSettings{}.targetFps == 60);
         assert(mentions(parseSettings("target_fps = 5\n"), "target_fps"));
@@ -75,17 +73,15 @@ int main()
         const SettingsParseResult result = parseSettings(
             "msaa = 3\n"
             "shadow_resolution = 1000\n"
-            "anisotropy = 32\n"
             "present_mode = fast\n"
-            "texture_filter = crisp\n"
             "bloom = maybe\n"
             "render_scale = big\n"
             "view_distance = 1.5\n"
             "colour = red\n"
             "no equals sign\n");
         assert(result.settings == defaults);
-        assert(result.warnings.size() == 10);
-        assert(mentions(result, "line 1") && mentions(result, "line 10") && mentions(result, "unknown setting 'colour'"));
+        assert(result.warnings.size() == 8);
+        assert(mentions(result, "line 1") && mentions(result, "line 8") && mentions(result, "unknown setting 'colour'"));
     }
 
     {
@@ -99,8 +95,6 @@ int main()
         other.shadowResolution = 1024;
         other.presentMode = PresentMode::Vsync;
         other.renderScale = 1.5f;
-        other.anisotropy = 4;
-        other.textureFilter = TextureFilter::Smooth;
         other.caveCulling = false;
         other.shadowStagger = false;
         other.dynamicResolution = true;
@@ -131,11 +125,14 @@ int main()
     }
 
     {
-        assert(GraphicsSettings{}.textureFilter == TextureFilter::Pixelated);
-        const SettingsParseResult old = parseSettings("msaa = 2\ntexture_filter = smooth\n");
-        assert(old.upgraded && old.settings.textureFilter == TextureFilter::Pixelated && old.settings.msaaSamples == 2);
-        const SettingsParseResult current = parseSettings("settings_version = 2\ntexture_filter = smooth\n");
-        assert(!current.upgraded && current.settings.textureFilter == TextureFilter::Smooth && current.warnings.empty());
+        const SettingsParseResult old = parseSettings("settings_version = 2\nmsaa = 2\ntexture_filter = smooth\nanisotropy = 16\n");
+        assert(old.upgraded && old.warnings.empty() && old.settings.msaaSamples == 2);
+        const SettingsParseResult unversioned = parseSettings("msaa = 2\nanisotropy = 4\n");
+        assert(unversioned.upgraded && unversioned.warnings.empty());
+        const SettingsParseResult current = parseSettings("settings_version = 3\nmsaa = 2\n");
+        assert(!current.upgraded && current.warnings.empty());
+        assert(!formatSettings(GraphicsSettings{}).contains("texture_filter") &&
+               !formatSettings(GraphicsSettings{}).contains("anisotropy"));
         assert(!parseSettings("msaa = 2\n").upgraded);
         assert(mentions(parseSettings("settings_version = 9\n"), "settings_version"));
     }
@@ -163,7 +160,7 @@ int main()
             out << "msaa = 2\ntexture_filter = smooth\n";
         }
         const SettingsParseResult upgraded = loadSettingsFile(path);
-        assert(upgraded.upgraded && upgraded.settings.textureFilter == TextureFilter::Pixelated);
+        assert(upgraded.upgraded && upgraded.settings.msaaSamples == 2 && upgraded.warnings.empty());
         assert(std::filesystem::exists(path + ".old"));
         const SettingsParseResult rewritten = loadSettingsFile(path);
         assert(!rewritten.upgraded && rewritten.settings == upgraded.settings && rewritten.warnings.empty());
