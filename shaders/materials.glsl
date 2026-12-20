@@ -3,7 +3,7 @@
 
 #include "shared.glsl"
 
-const uint MATERIAL_COUNT = 84u;
+const uint MATERIAL_COUNT = 91u;
 const uint SPRITE_COUNT = 15u;
 const uint SPRITE_VECTORS = 8u;
 const int SPRITE_SIZE = 16;
@@ -21,6 +21,23 @@ const uint PATTERN_COBBLE = 9u;
 const uint PATTERN_LEAVES = 10u;
 const uint PATTERN_LAVA = 11u;
 const uint PATTERN_PLANT = 12u;
+const uint PATTERN_AVATAR = 13u;
+
+const uint AVATAR_SKIN = 0u;
+const uint AVATAR_FACE = 1u;
+const uint AVATAR_HAIR = 2u;
+const uint AVATAR_HAIR_SIDE = 3u;
+const uint AVATAR_SHIRT = 4u;
+const uint AVATAR_PANTS = 5u;
+const uint AVATAR_SHOE = 6u;
+
+const int FACE_SKIN = 0;
+const int FACE_HAIR = 1;
+const int FACE_BROW = 2;
+const int FACE_WHITE = 3;
+const int FACE_IRIS = 4;
+const int FACE_NOSE = 5;
+const int FACE_LIP = 6;
 
 const uint MATERIAL_CUTOUT = 1u;
 const uint MATERIAL_BIOME_TINT = 2u;
@@ -95,10 +112,14 @@ struct Cell {
 const int RELIEF_STEPS = 5;
 
 Cell cellOffset(Cell c, ivec2 d) {
+    int size = int(c.cells);
+    ivec2 low = c.pid - (c.pid & (size - 1));
+    ivec2 target = clamp(c.pid + d, low, low + (size - 1));
+    ivec2 shift = target - c.pid;
     Cell n = c;
-    n.pid = c.pid + d;
-    n.plane = vec2(n.pid) + 0.5;
-    n.id = c.id + (c.axis == 0 ? ivec3(0, d.y, d.x) : (c.axis == 1 ? ivec3(d.x, 0, d.y) : ivec3(d.x, d.y, 0)));
+    n.pid = target;
+    n.plane = vec2(target) + 0.5;
+    n.id = c.id + (c.axis == 0 ? ivec3(0, shift.y, shift.x) : (c.axis == 1 ? ivec3(shift.x, 0, shift.y) : ivec3(shift.x, shift.y, 0)));
     return n;
 }
 
@@ -223,6 +244,126 @@ float cobbleMargin(Cell c, out ivec2 nearest) {
     return (d2 - d1) * size;
 }
 
+int faceFeature(ivec2 f) {
+    if (f.y >= 6)
+        return FACE_HAIR;
+    if (f.y == 5 && (f.x == 0 || f.x == 7))
+        return FACE_HAIR;
+    if (f.y == 5 && ((f.x >= 1 && f.x <= 2) || (f.x >= 5 && f.x <= 6)))
+        return FACE_BROW;
+    if (f.y == 3) {
+        if (f.x == 1 || f.x == 6)
+            return FACE_WHITE;
+        if (f.x == 2 || f.x == 5)
+            return FACE_IRIS;
+    }
+    if (f.y == 2 && (f.x == 3 || f.x == 4))
+        return FACE_NOSE;
+    if (f.y == 1 && f.x >= 2 && f.x <= 5)
+        return FACE_LIP;
+    return FACE_SKIN;
+}
+
+bool avatarHairAt(Cell c, uint kind, ivec2 f) {
+    return kind == AVATAR_HAIR || (kind == AVATAR_HAIR_SIDE && f.y >= 4);
+}
+
+float avatarDepth(Cell c) {
+    uint kind = uint(c.m.shape.w + 0.5);
+    ivec2 f = c.pid & 15;
+    float r = cellRandom(c.id, 3u);
+    if (kind == AVATAR_FACE && c.axis == 2) {
+        int feature = faceFeature(f);
+        if (feature == FACE_WHITE || feature == FACE_IRIS)
+            return 0.78;
+        if (feature == FACE_LIP)
+            return 0.66;
+        if (feature == FACE_BROW)
+            return 0.12;
+        if (feature == FACE_NOSE)
+            return 0.10;
+        if (feature == FACE_HAIR)
+            return 0.15 + 0.35 * r;
+        return 0.42 + 0.14 * r;
+    }
+    if (avatarHairAt(c, kind, f)) {
+        float strand = c.axis == 1 ? r : cellRandom(ivec3(c.pid.x, 0, c.layer), 4u);
+        return 0.06 + 0.60 * strand + 0.25 * r;
+    }
+    if (kind == AVATAR_SHIRT || kind == AVATAR_PANTS)
+        return 0.28 + 0.30 * float((f.x + f.y) & 1) + 0.20 * r;
+    if (kind == AVATAR_SHOE)
+        return (f.y == 0 ? 0.10 : 0.38) + 0.30 * r;
+    return 0.36 + 0.32 * r;
+}
+
+Pattern patternAvatar(Cell c) {
+    MaterialRecord m = c.m;
+    uint kind = uint(m.shape.w + 0.5);
+    Pattern p = basePattern(m);
+    ivec2 f = c.pid & 15;
+    float r = cellRandom(c.id, 3u);
+    vec3 body = mix(m.base0.rgb, m.base1.rgb, mix(toneAt(c, 1u), cellRandom(c.id, 2u), 0.4));
+    body = jitterLuma(body, m.shape.y * 0.30, r);
+    p.color = body;
+    p.average = meanColor(m);
+
+    if (kind == AVATAR_FACE && c.axis == 2) {
+        int feature = faceFeature(f);
+        if (feature == FACE_HAIR) {
+            p.color = jitterLuma(m.accent.rgb, 0.40, r);
+            p.roughness = 0.5;
+        } else if (feature == FACE_BROW) {
+            p.color = m.accent.rgb * 0.85;
+            p.roughness = 0.5;
+        } else if (feature == FACE_WHITE) {
+            p.color = vec3(0.80, 0.82, 0.84);
+            p.roughness = 0.25;
+        } else if (feature == FACE_IRIS) {
+            p.color = m.detail.rgb * mix(0.85, 1.15, r);
+            p.roughness = 0.2;
+        } else if (feature == FACE_NOSE) {
+            p.color = body * vec3(0.95, 0.86, 0.82);
+        } else if (feature == FACE_LIP) {
+            p.color = body * (f.x == 3 || f.x == 4 ? vec3(0.78, 0.40, 0.38) : vec3(0.88, 0.55, 0.52));
+        }
+        p.average = mix(meanColor(m), m.accent.rgb, 0.25);
+        return p;
+    }
+    if (avatarHairAt(c, kind, f)) {
+        float strand = c.axis == 1 ? r : cellRandom(ivec3(c.pid.x, 0, c.layer), 4u);
+        vec3 hair = mix(m.base0.rgb, m.base1.rgb, mix(strand, toneAt(c, 5u), 0.35));
+        p.color = jitterLuma(hair, 0.25, r);
+        p.roughness = m.base0.a;
+        p.average = meanColor(m);
+        if (kind == AVATAR_HAIR_SIDE)
+            p.average = mix(meanColor(m), mix(m.accent.rgb, m.detail.rgb, 0.5), 0.5);
+        return p;
+    }
+    if (kind == AVATAR_HAIR_SIDE) {
+        p.color = jitterLuma(mix(m.accent.rgb, m.detail.rgb, mix(toneAt(c, 1u), r, 0.4)), 0.14, r);
+        p.roughness = 0.6;
+        return p;
+    }
+    if (kind == AVATAR_SHIRT || kind == AVATAR_PANTS) {
+        float weave = float((f.x + f.y) & 1);
+        p.color = body * mix(0.93, 1.05, weave);
+        if (f.y == 0)
+            p.color = jitterLuma(m.accent.rgb, 0.20, r);
+        p.average = mix(meanColor(m), m.accent.rgb, 0.10);
+        return p;
+    }
+    if (kind == AVATAR_SHOE) {
+        if (f.y == 0) {
+            p.color = jitterLuma(m.accent.rgb, 0.20, r);
+            p.roughness = 0.9;
+        }
+        p.average = mix(meanColor(m), m.accent.rgb, 0.2);
+        return p;
+    }
+    return p;
+}
+
 float depthDefault(Cell c) {
     return 0.10 + 0.80 * mix(cellRandom(c.id, 6u), coarseNoise(c, 7u), 0.35);
 }
@@ -268,6 +409,8 @@ float cellDepth(Cell c, uint pattern) {
             float dome = 1.0 - smoothstep(0.35, 2.6, margin);
             return clamp(0.06 + 0.78 * dome + 0.16 * cellRandom(c.id, 26u), 0.0, 1.0);
         }
+        case PATTERN_AVATAR:
+            return avatarDepth(c);
         case PATTERN_SPECKLE:
             return fleckAt(c) ? 1.0 : depthDefault(c);
         default:
@@ -423,7 +566,7 @@ Pattern patternLeaves(Cell c) {
     float t = mix(cellRandom(c.id, 1u), toneAt(c, 2u), 0.55);
     float shade = mix(0.70, 1.10, cellRandom(c.id, 3u));
     p.color = mix(m.base0.rgb, m.base1.rgb, t) * mix(1.0, shade, clamp(m.shape.y, 0.0, 1.0));
-    p.average = meanColor(m) * 0.92;
+    p.average = meanColor(m) * (0.92 - 0.55 * m.shape.w);
     p.alpha = cellRandom(c.id, 5u) < m.shape.w ? 0.0 : 1.0;
     return p;
 }
@@ -469,6 +612,8 @@ Pattern evaluatePattern(Cell c, uint pattern) {
             return patternLeaves(c);
         case PATTERN_LAVA:
             return patternLava(c);
+        case PATTERN_AVATAR:
+            return patternAvatar(c);
         default:
             return patternSpeckle(c);
     }
@@ -495,7 +640,7 @@ float leafCoverage(MaterialRecord m, vec3 world, vec3 normal, float footprint) {
     ivec3 id = ivec3(floor(world * cells - normal * 0.25));
     float detail = 1.0 - smoothstep(0.30, 0.95, footprint * cells);
     float hole = cellRandom(id, 5u) < m.shape.w ? 1.0 : 0.0;
-    return mix(1.0 - m.shape.w, 1.0 - hole, detail);
+    return mix(1.0, 1.0 - hole, detail);
 }
 
 float materialCoverage(uint tile, vec3 world, vec3 normal, vec2 uv, float footprint) {
@@ -708,7 +853,7 @@ Surface evaluateMaterial(uint tile, vec3 world, vec3 normal, vec2 uv, float foot
     s.metallic = p.metallic;
     s.glow = p.glow;
     s.occlusion = occlusion;
-    s.alpha = pattern == PATTERN_LEAVES ? mix(1.0 - m.shape.w, cellRandom(c.id, 5u) < m.shape.w ? 0.0 : 1.0, detail) : 1.0;
+    s.alpha = pattern == PATTERN_LEAVES ? mix(1.0, cellRandom(c.id, 5u) < m.shape.w ? 0.0 : 1.0, detail) : 1.0;
     s.normal = shaded;
     s.flags = uint(m.extra.y + 0.5);
     s.selfShadow = selfShadow;

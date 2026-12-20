@@ -58,6 +58,22 @@ struct MaterialBlock {
 static_assert(sizeof(MaterialBlock) == Voxel::kBlockTileCount * 96 + Voxel::kPlantTileCount * kSpriteVectors * 16);
 static_assert(sizeof(MaterialBlock) <= 16384);
 
+inline constexpr std::size_t kAvatarPartCount = 15;
+
+struct AvatarInstance {
+    glm::vec4 rotation{ 0.0f, 0.0f, 0.0f, 1.0f };
+    glm::vec3 position{ 0.0f };
+    float scale = 1.0f;
+    glm::vec3 size{ 1.0f };
+    float skyLight = 1.0f;
+    glm::vec3 base{ 0.0f };
+    float blockLight = 0.0f;
+    std::uint32_t tilesLow = 0;
+    std::uint32_t tilesHigh = 0;
+    std::uint32_t spare[2]{};
+};
+static_assert(sizeof(AvatarInstance) == 80);
+
 struct VoxelPush {
     glm::mat4 shadowViewProj{ 1.0f };
 };

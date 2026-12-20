@@ -167,6 +167,16 @@ Pipelines createPipelines(const VulkanContext& context, const PipelineLayouts& l
         { 0, 0, VK_FORMAT_R32G32_UINT, 0 },
         { 1, 1, VK_FORMAT_R32G32B32A32_SFLOAT, 0 },
     } };
+    const std::array<VkVertexInputBindingDescription, 1> avatarBindings{ { { 0, sizeof(Render::AvatarInstance),
+                                                                             VK_VERTEX_INPUT_RATE_INSTANCE } } };
+    const std::array<VkVertexInputAttributeDescription, 5> avatarAttributes{ {
+        { 0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Render::AvatarInstance, rotation) },
+        { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Render::AvatarInstance, position) },
+        { 2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Render::AvatarInstance, size) },
+        { 3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Render::AvatarInstance, base) },
+        { 4, 0, VK_FORMAT_R32G32B32A32_UINT, offsetof(Render::AvatarInstance, tilesLow) },
+    } };
+    const std::span<const VkVertexInputAttributeDescription> avatarShadowAttributes(avatarAttributes.data(), 3);
     const std::array<VkVertexInputBindingDescription, 1> overlayBindings{ { { 0, sizeof(Render::OverlayVertex),
                                                                               VK_VERTEX_INPUT_RATE_VERTEX } } };
     const std::array<VkVertexInputAttributeDescription, 2> overlayAttributes{ {
@@ -225,6 +235,24 @@ Pipelines createPipelines(const VulkanContext& context, const PipelineLayouts& l
                                             .depthFormat = kDepthFormat,
                                             .depthTest = true,
                                             .depthBias = true }),
+        .avatar = createPipeline(context, { .vertexShader = "avatar.vert",
+                                            .fragmentShader = "avatar.frag",
+                                            .layout = layouts.voxel.get(),
+                                            .bindings = avatarBindings,
+                                            .attributes = avatarAttributes,
+                                            .colorFormat = scene,
+                                            .depthFormat = kDepthFormat,
+                                            .depthTest = true,
+                                            .samples = samples,
+                                            .writeAlpha = false }),
+        .avatarShadow = createPipeline(context, { .vertexShader = "avatar_shadow.vert",
+                                                  .fragmentShader = "avatar_shadow.frag",
+                                                  .layout = layouts.voxel.get(),
+                                                  .bindings = avatarBindings,
+                                                  .attributes = avatarShadowAttributes,
+                                                  .depthFormat = kDepthFormat,
+                                                  .depthTest = true,
+                                                  .depthBias = true }),
         .overlay = createPipeline(context, { .vertexShader = "debug_overlay.vert",
                                              .fragmentShader = "debug_overlay.frag",
                                              .layout = layouts.overlay.get(),

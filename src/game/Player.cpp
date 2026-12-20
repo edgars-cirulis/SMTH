@@ -110,6 +110,7 @@ void Player::spawn(const glm::dvec3& eyePosition, float yaw, float pitch, bool f
     eyeHeight = kStandingEyes;
     feet = eyePosition - glm::dvec3(0.0, eyeHeight, 0.0);
     previousEye = eyePosition;
+    previousFeet = feet;
     current = { eyePosition, yaw, std::clamp(pitch, -kMaxPitch, kMaxPitch) };
     velocity = moved = glm::dvec3(0.0);
     onGround = !flying;
@@ -129,6 +130,7 @@ void Player::unstick(const SolidQuery& isSolid)
     while (collides(feet, bodyHeight(), isSolid) && feet.y + 1.0 <= static_cast<double>(Engine::Voxel::WorldMaxY))
         feet.y += 1.0;
     current.position = previousEye = feet + glm::dvec3(0.0, eyeHeight, 0.0);
+    previousFeet = feet;
 }
 
 void Player::look(double dx, double dy)
@@ -142,6 +144,11 @@ Pose Player::poseAt(float t) const
     Pose pose = current;
     pose.position = glm::mix(previousEye, current.position, static_cast<double>(std::clamp(t, 0.0f, 1.0f)));
     return pose;
+}
+
+glm::dvec3 Player::feetAt(float t) const
+{
+    return glm::mix(previousFeet, feet, static_cast<double>(std::clamp(t, 0.0f, 1.0f)));
 }
 
 bool Player::occupies(Engine::Voxel::Int3 cell) const
@@ -330,6 +337,7 @@ void Player::tick(const MoveInput& input, const Surroundings& around)
 {
     const SolidQuery& isSolid = around.isSolid;
     previousEye = current.position;
+    previousFeet = feet;
 
     if (onGround && isFlying)
         isFlying = false;

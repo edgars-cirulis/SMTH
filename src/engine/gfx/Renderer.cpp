@@ -19,8 +19,8 @@ constexpr float kWorldStatsInterval = 0.25f;
 constexpr float kFogEndFraction = 0.94f;
 constexpr float kMinFogEnd = 48.0f;
 constexpr float kMinFogStart = 56.0f;
-constexpr float kFogStartLoadedFraction = 0.70f;
-constexpr float kFogStartEndFraction = 0.70f;
+constexpr float kFogStartLoadedFraction = 0.80f;
+constexpr float kFogStartEndFraction = 0.80f;
 constexpr std::uint32_t kMaxDrops = 9000;
 constexpr VkClearColorValue kClearColor{ { 0.05f, 0.06f, 0.08f, 1.0f } };
 }
@@ -32,6 +32,7 @@ Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world, const Gra
     , uploader(context)
     , chunks(context, uploader, world, settings)
     , materials(context)
+    , avatar(context)
     , noise(context, uploader)
     , biomeTint(context)
     , precipitation(context)
@@ -183,6 +184,10 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
     lastShadowRedraw = shadowPlan.redraw;
     chunks.buildDrawLists(frame->slot, cascades.viewProj, shadowPlan.redraw, scene.sun.direction);
     writeUniforms(resources, scene, cascades);
+    if (scene.avatar)
+        avatar.upload(frame->slot, scene.avatar->parts);
+    else
+        avatar.clear(frame->slot);
     const std::uint32_t overlayVertexCount = writeOverlay(resources, scene);
 
     biomeTint.update(frame->cmd, frame->slot, Voxel::terrainModel(world.overworldConfig()),
@@ -194,7 +199,7 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
                          scene.weather.precipitation() > 0.01f);
 
     timer.begin(frame->cmd, frame->slot);
-    recordShadows(*frame, cascades, shadowPlan.redraw);
+    recordShadows(*frame, scene, cascades, shadowPlan.redraw);
     timer.mark(frame->cmd, frame->slot, GpuTimer::ShadowsDone);
     recordScene(*frame, scene);
     timer.mark(frame->cmd, frame->slot, GpuTimer::SceneDone);
@@ -281,7 +286,10 @@ std::uint32_t Renderer::writeOverlay(const FrameResources& resources, const Rend
     return static_cast<std::uint32_t>(count);
 }
 
-void Renderer::recordShadows(const Frame& frame, const Render::ShadowCascades& cascades, std::uint32_t redraw)
+void Renderer::recordShadows(const Frame& frame,
+                             const Render::RenderScene& scene,
+                             const Render::ShadowCascades& cascades,
+                             std::uint32_t redraw)
 {
     const VkCommandBuffer cmd = frame.cmd;
     const VkPipelineLayout layout = layouts.voxel.get();
@@ -292,9 +300,14 @@ void Renderer::recordShadows(const Frame& frame, const Render::ShadowCascades& c
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, static_cast<uint32_t>(sets.size()), sets.data(), 0, nullptr);
 
     shadowMap.render(cmd, redraw, [&](std::uint32_t cascade) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.shadow.get());
         vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, offsetof(Render::VoxelPush, shadowViewProj), sizeof(glm::mat4),
                            &cascades.viewProj[cascade]);
         chunks.draw(cmd, frame.slot, cascadeList(cascade));
+        if (scene.avatar) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.avatarShadow.get());
+            avatar.draw(cmd, frame.slot);
+        }
     });
     context.endLabel(cmd);
 }
@@ -311,6 +324,10 @@ void Renderer::recordScene(const Frame& frame, const Render::RenderScene& scene)
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.voxel.get(), 0, static_cast<uint32_t>(sets.size()), sets.data(),
                             0, nullptr);
     chunks.draw(cmd, frame.slot, DrawList::Visible);
+    if (scene.avatar && scene.avatar->inScene) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.avatar.get());
+        avatar.draw(cmd, frame.slot);
+    }
     context.endLabel(cmd);
     timer.mark(cmd, frame.slot, GpuTimer::VoxelsDone);
 

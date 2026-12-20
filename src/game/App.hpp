@@ -7,6 +7,7 @@
 #include "engine/platform/Input.hpp"
 #include "engine/platform/KeyPress.hpp"
 #include "engine/platform/Window.hpp"
+#include "engine/render/AvatarAnimator.hpp"
 #include "engine/render/FrameStats.hpp"
 #include "engine/render/RenderScene.hpp"
 #include "engine/render/Weather.hpp"
@@ -21,6 +22,14 @@
 #include <optional>
 
 namespace Game {
+enum class CameraMode { FirstPerson, ThirdPersonBack, ThirdPersonFront };
+
+struct FrameView {
+    Pose eye;
+    Pose camera;
+    glm::dvec3 feet{ 0.0 };
+};
+
 class App {
    public:
     App();
@@ -41,7 +50,11 @@ class App {
     void saveEdits(bool finish = false);
     Engine::Voxel::PlayerState playerState() const;
     bool playerNeedsSave(const Engine::Voxel::PlayerState& now, bool finish) const;
-    Engine::Render::RenderScene buildScene(const Pose& pose, float timeSeconds, const std::optional<Engine::Voxel::RayHit>& target) const;
+    Pose cameraPose(const Pose& eye) const;
+    void updateAvatar(const Pose& eye, const glm::dvec3& feet, float frameSeconds);
+    Engine::Render::RenderScene buildScene(const FrameView& view,
+                                           float timeSeconds,
+                                           const std::optional<Engine::Voxel::RayHit>& target) const;
 
     static Engine::GraphicsSettings readSettings();
 
@@ -53,6 +66,10 @@ class App {
     std::optional<Engine::Gfx::Renderer> renderer;
 
     Player player;
+    CameraMode cameraMode = CameraMode::FirstPerson;
+    Engine::Render::AvatarAnimator avatarAnimator;
+    float avatarSky = 1.0f;
+    float avatarBlock = 0.0f;
     float fovScale = 1.0f;
     Engine::Render::FrameStats frameStats;
     Engine::Platform::KeyPress overlayKey;
@@ -61,6 +78,7 @@ class App {
     Engine::Platform::KeyPress pauseTimeKey;
     Engine::Platform::KeyPress inventoryKey;
     Engine::Platform::KeyPress weatherKey;
+    Engine::Platform::KeyPress cameraKey;
     Engine::Render::DebugView debugView = Engine::Render::DebugView::Off;
     bool caveCulling = settings.caveCulling;
     bool showOverlay = true;

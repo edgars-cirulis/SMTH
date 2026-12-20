@@ -15,8 +15,8 @@ float smoothstep(float edge0, float edge1, float x)
 constexpr float kMinLightElevation = 0.12f;
 constexpr float kSunIntensity = 2.6f;
 constexpr float kMoonIntensity = 0.30f;
-constexpr float kClearHaze = 0.0012f;
-constexpr float kTwilightHaze = 0.0028f;
+constexpr float kClearHaze = 0.00055f;
+constexpr float kTwilightHaze = 0.0014f;
 constexpr float kHazeHeight = 38.0f;
 
 constexpr glm::vec3 kDayZenith{ 0.055f, 0.12f, 0.27f };
@@ -115,8 +115,8 @@ void applyHaze(SkyState& state, float temperature, float humidity)
     sky.fog = apply(sky.fog, 1.0f);
     sky.horizon = apply(sky.horizon, 0.7f);
     sky.zenith = apply(sky.zenith, 0.25f);
-    sky.fogScale *= 1.0f - (0.22f * thick + 0.10f * dust) * visible + 0.08f * clear * visible;
-    sky.hazeDensity *= 1.0f + (1.50f * thick + 0.60f * dust - 0.35f * clear) * visible;
+    sky.fogScale *= 1.0f - (0.08f * thick + 0.04f * dust) * visible + 0.08f * clear * visible;
+    sky.hazeDensity *= 1.0f + (0.70f * thick + 0.30f * dust - 0.35f * clear) * visible;
 }
 
 void applyWeather(SkyState& state, float overcast, float precipitation)
@@ -140,10 +140,10 @@ void applyWeather(SkyState& state, float overcast, float precipitation)
 
     sky.twilight *= 1.0f - 0.75f * cover;
     sky.starVisibility *= 1.0f - cover;
-    sky.fogScale *= 1.0f - 0.20f * cover - 0.20f * falling;
+    sky.fogScale *= 1.0f - 0.06f * cover - 0.06f * falling;
     sky.airLight *= 1.0f - 0.85f * cover;
-    sky.hazeDensity *= 1.0f + 1.20f * cover + 2.20f * falling;
-    sky.hazeHeight *= 1.0f + 0.70f * falling;
+    sky.hazeDensity *= 1.0f + 0.50f * cover + 0.90f * falling;
+    sky.hazeHeight *= 1.0f + 0.30f * falling;
 }
 
 glm::vec3 underwaterFogColor(float dayAmount)

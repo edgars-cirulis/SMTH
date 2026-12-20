@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FrameStats.hpp"
+#include "ShaderInterface.hpp"
 #include "Weather.hpp"
 #include "engine/voxel/VoxelTypes.hpp"
 
@@ -69,6 +70,7 @@ struct PlayerDiagnostics {
     bool flying = false;
     bool sneaking = false;
     bool sprinting = false;
+    const char* cameraName = "FIRST PERSON";
     float timeOfDayHours = 12.0f;
     WeatherMode weatherMode = WeatherMode::Auto;
     WeatherState weather;
@@ -91,6 +93,11 @@ struct OverlayRequest {
     PlayerDiagnostics player;
 };
 
+struct AvatarDraw {
+    std::array<AvatarInstance, kAvatarPartCount> parts{};
+    bool inScene = true;
+};
+
 struct RenderScene {
     CameraView camera;
     Sun sun;
@@ -102,6 +109,7 @@ struct RenderScene {
     bool caveCulling = true;
     Voxel::Int3 originChunk{};
     std::optional<Voxel::Int3> targetBlock;
+    std::optional<AvatarDraw> avatar;
     HudState hud;
     std::optional<OverlayRequest> overlay;
 };

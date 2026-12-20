@@ -48,6 +48,8 @@ struct Pipelines {
     UniquePipeline water;
     UniquePipeline precipitation;
     UniquePipeline shadow;
+    UniquePipeline avatar;
+    UniquePipeline avatarShadow;
     UniquePipeline overlay;
     UniquePipeline outline;
 };

@@ -74,7 +74,7 @@ int main()
     assert(sunrise.atmosphere.hazeDensity > noon.atmosphere.hazeDensity * 1.5f);
     SkyState rainy = skyAtHour(12.0f);
     applyWeather(rainy, 1.0f, 1.0f);
-    assert(rainy.atmosphere.hazeDensity > noon.atmosphere.hazeDensity * 3.0f);
+    assert(rainy.atmosphere.hazeDensity > noon.atmosphere.hazeDensity * 2.0f);
     assert(rainy.atmosphere.airLight.r < noon.atmosphere.airLight.r * 0.2f);
     assert(rainy.atmosphere.hazeHeight > noon.atmosphere.hazeHeight);
     SkyState jungle = skyAtHour(12.0f);

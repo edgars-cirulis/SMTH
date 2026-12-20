@@ -3,6 +3,7 @@
 #include "engine/core/Log.hpp"
 #include "engine/core/Settings.hpp"
 #include "engine/render/Atmosphere.hpp"
+#include "engine/render/AvatarModel.hpp"
 #include "engine/render/Hud.hpp"
 #include "engine/voxel/Biomes.hpp"
 #include "engine/voxel/Blocks.hpp"
@@ -39,6 +40,11 @@ constexpr float kScrubHoursPerSecond = 3.0f;
 constexpr float kExposure = 0.88f;
 
 constexpr double kReach = 6.0;
+constexpr double kThirdPersonDistance = 3.6;
+constexpr double kThirdPersonLift = 0.25;
+constexpr double kCameraStep = 0.05;
+constexpr double kCameraClearance = 0.22;
+constexpr double kCameraMargin = 0.12;
 constexpr float kRepeatDelaySeconds = 0.30f;
 constexpr float kRepeatIntervalSeconds = 0.18f;
 constexpr const char* kSaveFile = "world.sav";
@@ -101,6 +107,7 @@ App::App()
         player.spawn({ stats.spawnX, stats.spawnGroundY + 2.62, stats.spawnZ }, kSpawnYaw, kSpawnPitch);
     }
     renderer.emplace(vulkan, world, settings);
+    avatarAnimator.reset(player.pose().yaw);
     player.unstick([this](int x, int y, int z) { return world.isSolidBlock(x, y, z); });
 
     Engine::logInfo("World ready: {} chunks, {} blocks, {} trees, {} crypt blocks at Y={}, {} mesh workers", stats.chunks, stats.blocks,
@@ -190,6 +197,61 @@ void App::handleToggleKeys()
         weather.cycleMode();
     if (caveCullingKey(input.keyDown(GLFW_KEY_F9)))
         caveCulling = !caveCulling;
+    if (cameraKey(input.keyDown(GLFW_KEY_F5)))
+        cameraMode = static_cast<CameraMode>((static_cast<int>(cameraMode) + 1) % 3);
+}
+
+Pose App::cameraPose(const Pose& eye) const
+{
+    if (cameraMode == CameraMode::FirstPerson)
+        return eye;
+    const bool front = cameraMode == CameraMode::ThirdPersonFront;
+    Pose view = eye;
+    if (front) {
+        view.yaw = eye.yaw + std::numbers::pi_v<float>;
+        view.pitch = -eye.pitch;
+    }
+    const glm::dvec3 away = glm::dvec3(front ? eye.forward() : -eye.forward());
+    const glm::dvec3 wanted = glm::normalize(away + glm::dvec3(0.0, kThirdPersonLift / kThirdPersonDistance, 0.0));
+    const auto blocked = [this](const glm::dvec3& at) {
+        for (int corner = 0; corner < 8; ++corner) {
+            const glm::dvec3 probe =
+                at + glm::dvec3(corner & 1 ? kCameraClearance : -kCameraClearance, corner & 2 ? kCameraClearance : -kCameraClearance,
+                                corner & 4 ? kCameraClearance : -kCameraClearance);
+            if (world.isSolidBlock(static_cast<int>(std::floor(probe.x)), static_cast<int>(std::floor(probe.y)),
+                                   static_cast<int>(std::floor(probe.z))))
+                return true;
+        }
+        return false;
+    };
+    double distance = 0.0;
+    while (distance + kCameraStep <= kThirdPersonDistance && !blocked(eye.position + wanted * (distance + kCameraStep)))
+        distance += kCameraStep;
+    view.position = eye.position + wanted * std::max(distance - kCameraMargin, 0.0);
+    return view;
+}
+
+void App::updateAvatar(const Pose& eye, const glm::dvec3& feet, float frameSeconds)
+{
+    const glm::dvec3 chest = feet + glm::dvec3(0.0, 1.0, 0.0);
+    const std::uint8_t light =
+        world.getLight(static_cast<int>(std::floor(chest.x)), static_cast<int>(std::floor(chest.y)), static_cast<int>(std::floor(chest.z)));
+    const float sky =
+        light == Engine::Voxel::kUnknownLight ? 1.0f : float(Engine::Voxel::skyLightOf(light)) / float(Engine::Voxel::MaxLight);
+    const float block =
+        light == Engine::Voxel::kUnknownLight ? 0.0f : float(Engine::Voxel::blockLightOf(light)) / float(Engine::Voxel::MaxLight);
+    const float follow = 1.0f - std::exp(-frameSeconds / 0.12f);
+    avatarSky += (sky - avatarSky) * follow;
+    avatarBlock += (block - avatarBlock) * follow;
+
+    avatarAnimator.update(frameSeconds, { .velocity = player.velocityPerSecond(),
+                                          .viewYaw = eye.yaw,
+                                          .viewPitch = eye.pitch,
+                                          .grounded = player.grounded(),
+                                          .sneaking = player.sneaking(),
+                                          .flying = player.flying(),
+                                          .swimming = player.inWater(),
+                                          .swimSprinting = player.swimSprinting() });
 }
 
 std::optional<Engine::Voxel::RayHit> App::findTarget(const Pose& pose) const
@@ -209,6 +271,8 @@ bool App::editBlocks(const Engine::Voxel::RayHit& target, float frameSeconds)
     placeCooldown -= frameSeconds;
     const bool breakNow = input.primaryClicked() || (input.primaryHeld() && breakCooldown <= 0.0f);
     const bool placeNow = input.secondaryClicked() || (input.secondaryHeld() && placeCooldown <= 0.0f);
+    if (breakNow || placeNow)
+        avatarAnimator.swing();
     if (breakNow) {
         breakCooldown = input.primaryClicked() ? kRepeatDelaySeconds : kRepeatIntervalSeconds;
         if (target.block.y > WorldMinY && world.setBlock(target.block.x, target.block.y, target.block.z, Air))
@@ -398,6 +462,8 @@ void App::run()
 
         vulkan.updateSwapchain();
         const Pose pose = player.poseAt(accumulator / kTickSeconds);
+        const glm::dvec3 feet = player.feetAt(accumulator / kTickSeconds);
+        updateAvatar(pose, feet, std::min(frameSeconds, kMaxFrameSeconds));
         updateWeather(pose, std::min(frameSeconds, kMaxFrameSeconds));
         const bool zooming = input.mouseCaptured() && input.keyDown(GLFW_KEY_C);
         const float fovTarget = (player.sprinting() ? kSprintFovFactor : 1.0f) * (zooming ? kZoomFactor : 1.0f);
@@ -413,15 +479,21 @@ void App::run()
                     target = findTarget(pose);
             }
         }
-        renderer->drawFrame(buildScene(pose, std::chrono::duration<float>(now - start).count(), target));
+        if (!target && input.mouseCaptured() && !inventoryOpen && (input.primaryClicked() || input.secondaryClicked()))
+            avatarAnimator.swing();
+        const FrameView view{ .eye = pose, .camera = cameraPose(pose), .feet = feet };
+        renderer->drawFrame(buildScene(view, std::chrono::duration<float>(now - start).count(), target));
 
         saveEdits();
     }
     saveEdits(true);
 }
 
-Engine::Render::RenderScene App::buildScene(const Pose& pose, float timeSeconds, const std::optional<Engine::Voxel::RayHit>& target) const
+Engine::Render::RenderScene App::buildScene(const FrameView& view,
+                                            float timeSeconds,
+                                            const std::optional<Engine::Voxel::RayHit>& target) const
 {
+    const Pose& pose = view.camera;
     using namespace Engine::Voxel;
     const VkExtent2D extent = vulkan.extent();
     const float aspect = extent.height > 0 ? float(extent.width) / float(extent.height) : 1.0f;
@@ -464,12 +536,17 @@ Engine::Render::RenderScene App::buildScene(const Pose& pose, float timeSeconds,
     scene.hud = hud;
     if (target)
         scene.targetBlock = target->block;
+    {
+        const Engine::Render::AvatarBuild avatar =
+            Engine::Render::buildAvatar(avatarAnimator.pose(), glm::vec3(view.feet - origin), avatarSky, avatarBlock);
+        scene.avatar = Engine::Render::AvatarDraw{ .parts = avatar.parts, .inScene = cameraMode != CameraMode::FirstPerson };
+    }
 
     if (showOverlay) {
         const MoveInput keys = readMoveInput();
         scene.overlay = Engine::Render::OverlayRequest{
             .frames = frameStats,
-            .player = { .position = pose.position,
+            .player = { .position = view.eye.position,
                         .horizontalSpeed = player.horizontalSpeed(),
                         .verticalSpeed = player.verticalSpeed(),
                         .grounded = player.grounded(),
@@ -485,6 +562,9 @@ Engine::Render::RenderScene App::buildScene(const Pose& pose, float timeSeconds,
                         .flying = player.flying(),
                         .sneaking = player.sneaking(),
                         .sprinting = player.sprinting(),
+                        .cameraName = cameraMode == CameraMode::FirstPerson
+                                          ? "FIRST PERSON"
+                                          : (cameraMode == CameraMode::ThirdPersonBack ? "THIRD BACK" : "THIRD FRONT"),
                         .timeOfDayHours = timeOfDayHours,
                         .weatherMode = weather.mode(),
                         .weather = weather.state() },

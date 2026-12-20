@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AvatarRenderer.hpp"
 #include "BiomeTintMap.hpp"
 #include "ChunkRenderer.hpp"
 #include "GpuTimer.hpp"
@@ -46,7 +47,7 @@ class Renderer {
     void createFrameResources();
     void writeUniforms(const FrameResources& resources, const Render::RenderScene& scene, const Render::ShadowCascades& cascades) const;
     std::uint32_t writeOverlay(const FrameResources& resources, const Render::RenderScene& scene);
-    void recordShadows(const Frame& frame, const Render::ShadowCascades& cascades, std::uint32_t redraw);
+    void recordShadows(const Frame& frame, const Render::RenderScene& scene, const Render::ShadowCascades& cascades, std::uint32_t redraw);
     void recordScene(const Frame& frame, const Render::RenderScene& scene);
     void recordComposite(const Frame& frame, const Render::RenderScene& scene, std::uint32_t overlayVertexCount);
 
@@ -56,6 +57,7 @@ class Renderer {
     Uploader uploader;
     ChunkRenderer chunks;
     MaterialBuffer materials;
+    AvatarRenderer avatar;
     NoiseTexture noise;
     BiomeTintMap biomeTint;
     PrecipitationMap precipitation;

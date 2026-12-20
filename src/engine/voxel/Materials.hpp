@@ -38,8 +38,19 @@ enum class MaterialPattern : std::uint8_t {
     Leaves,
     Lava,
     Plant,
+    Avatar,
 };
-inline constexpr std::uint32_t kMaterialPatternCount = static_cast<std::uint32_t>(MaterialPattern::Plant) + 1;
+inline constexpr std::uint32_t kMaterialPatternCount = static_cast<std::uint32_t>(MaterialPattern::Avatar) + 1;
+
+enum class AvatarKind : std::uint8_t {
+    Skin,
+    Face,
+    Hair,
+    HairSide,
+    Shirt,
+    Pants,
+    Shoe,
+};
 
 inline constexpr std::uint8_t kMaterialCutout = 1;
 inline constexpr std::uint8_t kMaterialBiomeTint = 2;
@@ -143,6 +154,29 @@ constexpr MaterialDef leaves(std::uint32_t low, std::uint32_t high, float holes,
              .param = holes,
              .pattern = MaterialPattern::Leaves,
              .flags = static_cast<std::uint8_t>(kMaterialCutout | extraFlags) };
+}
+
+constexpr MaterialDef avatar(AvatarKind kind,
+                             std::uint32_t low,
+                             std::uint32_t high,
+                             std::uint32_t accent,
+                             std::uint32_t second,
+                             float roughness,
+                             float relief,
+                             float variation = 0.35f)
+{
+    return { .base0 = rgb(low),
+             .base1 = rgb(high),
+             .accent = rgb(accent),
+             .detail = rgb(second),
+             .roughness = roughness,
+             .featureRoughness = roughness,
+             .bevel = 0.5f,
+             .relief = relief,
+             .variation = variation,
+             .param = static_cast<float>(kind),
+             .cells = 16,
+             .pattern = MaterialPattern::Avatar };
 }
 
 constexpr MaterialDef bark(std::uint32_t low, std::uint32_t high, std::uint32_t crevice, float crevices)
@@ -392,6 +426,13 @@ inline constexpr std::array<detail::MaterialEntry, kBlockTileCount> kMaterialEnt
     { BlockTile::SugarCane, detail::plant(0x5a9030, 0x84b84a, 0x3d6a1f) },
     { BlockTile::Bush, detail::plant(0x2a5a18, 0x437a28) },
     { BlockTile::Heather, detail::plant(0x3a6a22, 0x587f34, 0xa373be, 0xc590dc) },
+    { BlockTile::AvatarSkin, detail::avatar(AvatarKind::Skin, 0xd9a07c, 0xe8b894, 0xc98a68, 0xb97a5a, 0.62f, 0.22f, 0.25f) },
+    { BlockTile::AvatarFace, detail::avatar(AvatarKind::Face, 0xd9a07c, 0xe8b894, 0x4a2c16, 0x3a78c8, 0.58f, 0.30f, 0.25f) },
+    { BlockTile::AvatarHair, detail::avatar(AvatarKind::Hair, 0x3a2412, 0x5e3a1c, 0x2a190c, 0x7a4e28, 0.46f, 0.55f, 0.55f) },
+    { BlockTile::AvatarHairSide, detail::avatar(AvatarKind::HairSide, 0x3a2412, 0x5e3a1c, 0xd9a07c, 0xe8b894, 0.50f, 0.50f, 0.55f) },
+    { BlockTile::AvatarShirt, detail::avatar(AvatarKind::Shirt, 0x2f8aa8, 0x3aa0bf, 0x216a82, 0x62bcd2, 0.88f, 0.34f, 0.30f) },
+    { BlockTile::AvatarPants, detail::avatar(AvatarKind::Pants, 0x2e3f86, 0x3a4fa0, 0x222f66, 0x5565b8, 0.90f, 0.34f, 0.30f) },
+    { BlockTile::AvatarShoe, detail::avatar(AvatarKind::Shoe, 0x4a3426, 0x5e4432, 0x20150f, 0x8a6a4a, 0.70f, 0.30f, 0.40f) },
 } };
 
 constexpr bool materialEntriesComplete()
@@ -518,6 +559,7 @@ constexpr Rgb iconCell(BlockTile tile, bool topFace, int x, int y, int n)
             break;
         case MaterialPattern::Strata:
         case MaterialPattern::Plant:
+        case MaterialPattern::Avatar:
             break;
     }
     return color;

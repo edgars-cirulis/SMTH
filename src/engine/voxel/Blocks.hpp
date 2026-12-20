@@ -91,13 +91,22 @@ enum class BlockTile : std::uint8_t {
     SugarCane,
     Bush,
     Heather,
+    AvatarSkin,
+    AvatarFace,
+    AvatarHair,
+    AvatarHairSide,
+    AvatarShirt,
+    AvatarPants,
+    AvatarShoe,
 };
 
-inline constexpr std::uint32_t kBlockTileCount = static_cast<std::uint32_t>(BlockTile::Heather) + 1;
+inline constexpr std::uint32_t kBlockTileCount = static_cast<std::uint32_t>(BlockTile::AvatarShoe) + 1;
+inline constexpr std::uint32_t kFirstAvatarTile = static_cast<std::uint32_t>(BlockTile::AvatarSkin);
 inline constexpr std::uint32_t kFirstPlantTile = static_cast<std::uint32_t>(BlockTile::ShortGrass);
 inline constexpr std::uint32_t kLastPlantTile = static_cast<std::uint32_t>(BlockTile::Heather);
 inline constexpr std::uint32_t kPlantTileCount = kLastPlantTile - kFirstPlantTile + 1;
-static_assert(kFirstPlantTile == 69 && kLastPlantTile == 83 && static_cast<std::uint32_t>(BlockTile::SugarCane) == 81);
+static_assert(kFirstPlantTile == 69 && kLastPlantTile == 83 && kFirstAvatarTile == 84 &&
+              static_cast<std::uint32_t>(BlockTile::SugarCane) == 81);
 
 namespace Blocks {
 inline constexpr BlockId Grass = 1;

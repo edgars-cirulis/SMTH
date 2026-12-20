@@ -67,6 +67,8 @@ arkvion_configure_target(engine_core)
 if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
   add_library(game_core STATIC
     src/engine/render/Atmosphere.cpp
+    src/engine/render/AvatarAnimator.cpp
+    src/engine/render/AvatarModel.cpp
     src/engine/render/Weather.cpp
     src/engine/render/DebugText.cpp
     src/engine/render/DiagnosticsOverlay.cpp
@@ -101,6 +103,7 @@ if (ARKVION_BUILD_GAME)
   add_subdirectory(external/glfw)
 
   add_library(engine STATIC
+    src/engine/gfx/AvatarRenderer.cpp
     src/engine/gfx/BiomeTintMap.cpp
     src/engine/gfx/PrecipitationMap.cpp
     src/engine/gfx/ChunkRenderer.cpp
@@ -230,5 +233,6 @@ if (BUILD_TESTING)
     arkvion_add_test(player_smoke game_core)
     arkvion_add_test(hud_layout_smoke game_core)
     arkvion_add_test(material_packing_smoke game_core)
+    arkvion_add_test(avatar_smoke game_core)
   endif()
 endif()

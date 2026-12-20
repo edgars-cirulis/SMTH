@@ -61,6 +61,7 @@ class Player {
 
     const Pose& pose() const noexcept { return current; }
     Pose poseAt(float t) const;
+    glm::dvec3 feetAt(float t) const;
 
     bool grounded() const noexcept { return onGround; }
     bool inWater() const noexcept { return swimming; }
@@ -71,6 +72,7 @@ class Player {
     bool sprinting() const noexcept { return isSprinting; }
     float horizontalSpeed() const { return static_cast<float>(std::hypot(moved.x, moved.z)) / kTickSeconds; }
     float verticalSpeed() const noexcept { return static_cast<float>(moved.y) / kTickSeconds; }
+    glm::vec3 velocityPerSecond() const noexcept { return glm::vec3(moved) / kTickSeconds; }
     bool occupies(Engine::Voxel::Int3 cell) const;
 
    private:
@@ -94,6 +96,7 @@ class Player {
     glm::dvec3 velocity{ 0.0 };
     glm::dvec3 moved{ 0.0 };
     glm::dvec3 previousEye{ 0.0 };
+    glm::dvec3 previousFeet{ 0.0 };
     double eyeHeight = 1.62;
     bool onGround = false;
     bool swimming = false;

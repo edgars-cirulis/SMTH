@@ -25,7 +25,7 @@ bool colorInRange(Rgb color)
 
 void everyTileHasAValidMaterial()
 {
-    static_assert(kMaterials.size() == kBlockTileCount && kBlockTileCount == 84);
+    static_assert(kMaterials.size() == kBlockTileCount && kBlockTileCount == 91);
     for (std::uint32_t tile = 0; tile < kBlockTileCount; ++tile) {
         const MaterialDef& def = kMaterials[tile];
         assert(colorInRange(def.base0) && colorInRange(def.base1) && colorInRange(def.accent) && colorInRange(def.detail));
@@ -56,8 +56,10 @@ void blocksOnlyUseExistingMaterials()
             assert(unpackVertex(packVertex(vertex)).textureTile == index);
         }
     }
-    for (std::size_t index = 0; index < used.size(); ++index)
+    for (std::size_t index = 0; index < kFirstAvatarTile; ++index)
         assert(used[index] || index == static_cast<std::size_t>(BlockTile::DarkStone));
+    for (std::size_t index = kFirstAvatarTile; index < used.size(); ++index)
+        assert(!used[index] && kMaterials[index].pattern == MaterialPattern::Avatar);
 }
 
 void materialsMatchWhatTheBlocksDo()

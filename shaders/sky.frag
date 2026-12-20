@@ -225,5 +225,9 @@ void main() {
     vec3 col = behind * clouds.a + clouds.rgb;
     col = applyAir(col, dir, uFrame.fogRange.y, uFrame.weatherSky.y, fract(jitter + 0.5));
 
-    outColor = vec4(toScene(col * exposure), 1.0);
+    vec3 scene = col * exposure;
+    float peak = max(scene.r, max(scene.g, scene.b));
+    if (peak > 1.2)
+        scene *= (1.2 + 0.6 * (1.0 - exp(-(peak - 1.2) / 0.6))) / peak;
+    outColor = vec4(toScene(scene), 1.0);
 }

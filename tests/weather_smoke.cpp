@@ -166,11 +166,11 @@ void testSky()
     assert(saturation(grey.atmosphere.horizon) < saturation(noon.atmosphere.horizon) * 0.4f);
     assert(luminance(grey.atmosphere.zenith) > luminance(noon.atmosphere.zenith));
     assert(luminance(grey.atmosphere.ambientSky) < luminance(noon.atmosphere.ambientSky));
-    assert(grey.atmosphere.fogScale < 0.85f && grey.atmosphere.fogScale > 0.6f);
+    assert(grey.atmosphere.fogScale < 0.97f && grey.atmosphere.fogScale > 0.85f);
 
     SkyState rain = noon;
     applyWeather(rain, 1.0f, 1.0f);
-    assert(rain.atmosphere.fogScale < grey.atmosphere.fogScale && rain.atmosphere.fogScale > 0.45f);
+    assert(rain.atmosphere.fogScale < grey.atmosphere.fogScale && rain.atmosphere.fogScale > 0.8f);
     const SkyState night = skyAtHour(0.0f);
     SkyState nightStorm = night;
     applyWeather(nightStorm, 1.0f, 1.0f);
@@ -182,7 +182,7 @@ void testSky()
 
     SkyState jungle = noon;
     applyHaze(jungle, 0.5f, 0.4f);
-    assert(jungle.atmosphere.fogScale < 0.9f);
+    assert(jungle.atmosphere.fogScale < 0.98f);
     assert(jungle.atmosphere.fog.g / jungle.atmosphere.fog.r > noon.atmosphere.fog.g / noon.atmosphere.fog.r);
     SkyState desert = noon;
     applyHaze(desert, 0.6f, -0.5f);
