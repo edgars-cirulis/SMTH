@@ -20,7 +20,7 @@ Rgb scale(const Rgb& a, const Rgb& b) noexcept
 constexpr Rgb kPlants[3][3] = {
     { { 0.86f, 0.98f, 1.15f }, { 0.82f, 0.97f, 1.12f }, { 0.78f, 0.95f, 1.08f } },
     { { 1.12f, 1.00f, 0.85f }, { 1.00f, 1.00f, 1.00f }, { 0.90f, 1.03f, 0.92f } },
-    { { 1.34f, 0.99f, 0.62f }, { 1.05f, 1.05f, 0.65f }, { 0.66f, 1.10f, 0.72f } },
+    { { 1.55f, 0.98f, 0.85f }, { 1.05f, 1.05f, 0.65f }, { 0.66f, 1.10f, 0.72f } },
 };
 
 Rgb plantsOfClimate(float temperature, float humidity) noexcept

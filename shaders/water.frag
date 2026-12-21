@@ -28,9 +28,12 @@ float waveVisibility(float footprint, float waveNumber) {
 
 vec2 waveSlope(vec2 p, float t, float footprint) {
     vec2 slope = vec2(0.0);
-    slope += vec2(0.80, 0.30) * cos(dot(p, vec2(0.80, 0.30)) * 1.9 + t * 1.25) * 0.30 * waveVisibility(footprint, 1.9);
-    slope += vec2(-0.40, 0.90) * cos(dot(p, vec2(-0.40, 0.90)) * 3.1 + t * 1.85) * 0.20 * waveVisibility(footprint, 3.1);
-    slope += vec2(0.70, -0.60) * cos(dot(p, vec2(0.70, -0.60)) * 5.3 - t * 2.35) * 0.11 * waveVisibility(footprint, 5.3);
+    float warpA = valueNoise2(p * 0.23 + vec2(t * 0.03, -t * 0.02)) * 4.5;
+    float warpB = valueNoise2(p * 0.61 + vec2(-t * 0.05, t * 0.04) + 9.0) * 4.5;
+    float swellPatch = 0.45 + 0.95 * valueNoise2(p * 0.11 + 4.0);
+    slope += vec2(0.80, 0.30) * cos(dot(p, vec2(0.80, 0.30)) * 1.9 + t * 1.25 + warpA) * 0.26 * swellPatch * waveVisibility(footprint, 1.9);
+    slope += vec2(-0.40, 0.90) * cos(dot(p, vec2(-0.40, 0.90)) * 3.1 + t * 1.85 + warpB) * 0.18 * waveVisibility(footprint, 3.1);
+    slope += vec2(0.70, -0.60) * cos(dot(p, vec2(0.70, -0.60)) * 5.3 - t * 2.35 + warpA) * 0.10 * waveVisibility(footprint, 5.3);
 
     const float e = 0.05;
     vec2 q = p * 1.7 + vec2(t * 0.22, -t * 0.17);
@@ -49,6 +52,29 @@ vec2 waveSlope(vec2 p, float t, float footprint) {
         slope += ripple * 0.045;
     }
     return slope;
+}
+
+vec2 rainRipples(vec2 p, float t, float footprint, float rain) {
+    float visible = rain * (1.0 - smoothstep(0.05, 0.18, footprint));
+    if (visible <= 0.01)
+        return vec2(0.0);
+    vec2 slope = vec2(0.0);
+    for (int layer = 0; layer < 2; ++layer) {
+        vec2 q = p * (layer == 0 ? 1.2 : 1.9) + float(layer) * 17.3;
+        ivec2 cell = ivec2(floor(q));
+        vec2 local = fract(q) - 0.5;
+        float seed = hashToUnit(hashBlock(ivec3(cell, 31 + layer)));
+        float spread = hashToUnit(hashBlock(ivec3(cell, 53 + layer)));
+        vec2 center = (vec2(seed, spread) - 0.5) * 0.30;
+        float age = fract(t * (0.55 + 0.35 * spread) + seed * 7.0);
+        float striking = step(seed * 0.8 + 0.1, visible);
+        vec2 d = local - center;
+        float r = max(length(d), 1e-3);
+        float ring = r - age * 0.42;
+        float envelope = (1.0 - age) * (1.0 - age) * exp(-ring * ring * 260.0) * striking;
+        slope += d / r * cos(ring * 62.0) * envelope * 0.55;
+    }
+    return slope * visible;
 }
 
 float flowStreaks(vec2 p, vec2 direction, float t, float footprint) {
@@ -96,7 +122,7 @@ void main() {
     float flowAngle = floor(atan(downhill.y, downhill.x) * (4.0 / 3.14159265) + 0.5) * (3.14159265 / 4.0);
     vec2 flowDirection = vec2(cos(flowAngle), sin(flowAngle));
     if (surface) {
-        vec2 slope = waveSlope(worldPosition.xz, time, footprint);
+        vec2 slope = waveSlope(worldPosition.xz, time, footprint) + rainRipples(worldPosition.xz, time, footprint, uFrame.weather.x);
         N = normalize(vec3(-slope.x * WAVE_STRENGTH, faceNormal.y, -slope.y * WAVE_STRENGTH));
     }
 
@@ -119,7 +145,7 @@ void main() {
     vec3 radiance = uFrame.sunColor.rgb * uFrame.sunDirection.w * sunExposure(skyLevel);
 
     float NoV = clamp(dot(N, V), 0.0, 1.0);
-    float fresnel = 0.02 + 0.98 * pow(1.0 - NoV, 5.0);
+    float fresnel = min(0.02 + 0.98 * pow(1.0 - NoV, 5.0), 0.62);
 
     vec3 R = reflect(-V, N);
     R.y = abs(R.y);
@@ -175,7 +201,7 @@ void main() {
     vec3 foamColor = vec3(0.92, 0.96, 1.0) * (ambient * 0.9 + radiance * sunVisibility * 0.28);
     color = mix(color, foamColor, foam * 0.85);
 
-    color = mix(color, applyFog(color, distanceToCamera), mix(0.12, 1.0, skyBrightness));
+    color = mix(color, applyFog(color, -toCamera), mix(0.12, 1.0, skyBrightness));
     color = applyAir(color, -V, distanceToCamera, mix(0.10, 1.0, skyBrightness), interleavedGradientNoise(gl_FragCoord.xy));
 
     float alpha = mix(0.34, 0.93, deepness);

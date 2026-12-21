@@ -83,6 +83,15 @@ int main()
     applyHaze(tundra, -0.5f, -0.2f);
     assert(jungle.atmosphere.hazeDensity > noon.atmosphere.hazeDensity && tundra.atmosphere.hazeDensity < noon.atmosphere.hazeDensity);
 
+    const FogRange standard = terrainFogRange(160.0f, 1.0f);
+    assert(near(standard.end, 155.2f, 0.01f) && near(standard.end - standard.start, 15.52f, 0.01f));
+    const FogRange far = terrainFogRange(2000.0f, 1.0f);
+    assert(near(far.end - far.start, 64.0f, 0.01f));
+    const FogRange close = terrainFogRange(20.0f, 1.0f);
+    assert(near(close.end, 48.0f, 0.01f) && near(close.end - close.start, 4.8f, 0.01f));
+    const FogRange thick = terrainFogRange(160.0f, 0.5f);
+    assert(thick.end < standard.end && thick.start < standard.start);
+
     std::cout << "Atmosphere smoke passed\n";
     return 0;
 }

@@ -16,11 +16,6 @@ namespace Engine::Gfx {
 namespace {
 constexpr std::size_t kOverlayVertexCapacity = 128 * 1024;
 constexpr float kWorldStatsInterval = 0.25f;
-constexpr float kFogEndFraction = 0.94f;
-constexpr float kMinFogEnd = 48.0f;
-constexpr float kMinFogStart = 56.0f;
-constexpr float kFogStartLoadedFraction = 0.80f;
-constexpr float kFogStartEndFraction = 0.80f;
 constexpr std::uint32_t kMaxDrops = 9000;
 constexpr VkClearColorValue kClearColor{ { 0.05f, 0.06f, 0.08f, 1.0f } };
 }
@@ -231,12 +226,8 @@ void Renderer::writeUniforms(const FrameResources& resources,
     uniforms.skyZenith = glm::vec4(sky.zenith, sky.starVisibility);
     uniforms.skyHorizon = glm::vec4(sky.horizon, sky.twilight);
     uniforms.fogColor = glm::vec4(sky.fog, sky.underwater);
-    const float loadedBlocks = float(settings.viewDistanceChunks * Voxel::ChunkSize);
-    const float thin = std::clamp(sky.fogScale, 0.3f, 1.0f);
-    const float fogEnd = std::max(kMinFogEnd * thin, kFogEndFraction * loadedBlocks * thin);
-    const float fogStart =
-        std::max(kMinFogStart * thin, std::min(kFogStartEndFraction * fogEnd, kFogStartLoadedFraction * loadedBlocks * thin));
-    uniforms.fogRange = glm::vec4(fogStart, fogEnd, sky.dayAmount, scene.timeSeconds);
+    const Render::FogRange fog = Render::terrainFogRange(float(settings.viewDistanceChunks * Voxel::ChunkSize), sky.fogScale);
+    uniforms.fogRange = glm::vec4(fog.start, fog.end, sky.dayAmount, scene.timeSeconds);
     uniforms.ambientSky = glm::vec4(sky.ambientSky, 0.0f);
     uniforms.ambientGround = glm::vec4(sky.ambientGround, 0.0f);
     uniforms.worldOrigin =

@@ -26,14 +26,19 @@ float cloudPatches(vec2 xz, float time) {
     return cloudNoise(vec3(q, 1.7)) * 0.56 + cloudNoise(vec3(q * 2.3 + 9.1, 3.1)) * 0.29 + cloudNoise(vec3(q * 5.1 + 2.7, 5.3)) * 0.15;
 }
 
-float cloudDensity(vec3 p, float time, float threshold, int detail) {
+const float CLOUD_PATCH_SLOPE = 0.0082;
+
+float cloudDensity(vec3 p, float time, float threshold, int detail, out float emptyReach) {
+    emptyReach = 0.0;
     float h = (p.y - CLOUD_BASE) / (CLOUD_TOP - CLOUD_BASE);
     if (h <= 0.0 || h >= 1.0)
         return 0.0;
     float patches = cloudPatches(p.xz, time);
     float shape = smoothstep(threshold, threshold + 0.17, patches);
-    if (shape <= 0.0)
+    if (shape <= 0.0) {
+        emptyReach = (threshold - patches) / CLOUD_PATCH_SLOPE;
         return 0.0;
+    }
 
     float towers = cloudNoise(vec3(p.xz * 0.0034 + 7.7, 2.2));
     float height = (0.40 + 0.60 * shape) * (0.62 + 0.76 * towers);
@@ -55,6 +60,11 @@ float cloudDensity(vec3 p, float time, float threshold, int detail) {
     float d = ceiling;
     d -= (1.0 - fine) * (0.42 + 0.60 * h) * (1.0 - 0.45 * shape);
     return clamp(d * 3.2, 0.0, 1.0);
+}
+
+float cloudDensity(vec3 p, float time, float threshold, int detail) {
+    float emptyReach;
+    return cloudDensity(p, time, threshold, detail, emptyReach);
 }
 
 float cloudHenyeyGreenstein(float cosTheta, float g) {
@@ -111,12 +121,16 @@ vec4 cloudLayer(vec3 ro, vec3 rd, float time, int steps, bool lit, float jitter)
 
     vec3 color = vec3(0.0);
     float transmittance = 1.0;
+    float horizontalStep = max(stepLength * length(rd.xz), 1e-3);
     for (int i = 0; i < count; ++i) {
         float t = t0 + (float(i) + jitter) * stepLength;
         vec3 p = ro + rd * t;
-        float density = cloudDensity(p, time, threshold, lit && t < 900.0 ? 3 : 2);
-        if (density <= 0.004)
+        float emptyReach;
+        float density = cloudDensity(p, time, threshold, lit && t < 900.0 ? 3 : 2, emptyReach);
+        if (density <= 0.004) {
+            i += int(min(emptyReach / horizontalStep, float(count)));
             continue;
+        }
 
         float h = clamp((p.y - CLOUD_BASE) / (CLOUD_TOP - CLOUD_BASE), 0.0, 1.0);
         float lightDepth = 0.35 + 1.4 * (1.0 - h);

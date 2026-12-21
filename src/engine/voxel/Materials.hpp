@@ -52,6 +52,7 @@ enum class AvatarKind : std::uint8_t {
     Shoe,
 };
 
+inline constexpr std::uint8_t kMaterialCells = 16;
 inline constexpr std::uint8_t kMaterialCutout = 1;
 inline constexpr std::uint8_t kMaterialBiomeTint = 2;
 inline constexpr std::uint8_t kMaterialGlowsEverywhere = 4;
@@ -70,7 +71,7 @@ struct MaterialDef {
     float relief = 0.0f;
     float variation = 0.5f;
     float param = 0.0f;
-    std::uint8_t cells = 8;
+    std::uint8_t cells = kMaterialCells;
     MaterialPattern pattern = MaterialPattern::Speckle;
     std::uint8_t flags = 0;
 };
@@ -80,8 +81,7 @@ constexpr MaterialDef speckle(std::uint32_t low,
                               std::uint32_t high,
                               float variation = 0.5f,
                               std::uint32_t fleck = 0,
-                              float fleckChance = 0.0f,
-                              std::uint8_t cells = 8)
+                              float fleckChance = 0.0f)
 {
     return { .base0 = rgb(low),
              .base1 = rgb(high),
@@ -89,15 +89,15 @@ constexpr MaterialDef speckle(std::uint32_t low,
              .detail = rgb(fleck != 0 ? fleck : high),
              .relief = 0.6f,
              .variation = variation,
-             .param = fleckChance,
-             .cells = cells };
+             .param = fleckChance };
 }
 
-constexpr MaterialDef smooth(std::uint32_t low, std::uint32_t high, float roughness, float variation = 0.2f, std::uint8_t cells = 8)
+constexpr MaterialDef smooth(std::uint32_t low, std::uint32_t high, float roughness, float variation = 0.2f)
 {
-    MaterialDef def = speckle(low, high, variation, 0, 0.0f, cells);
+    MaterialDef def = speckle(low, high, variation, 0, 0.0f);
     def.roughness = roughness;
     def.relief = 0.25f;
+    def.bevel = 0.0f;
     return def;
 }
 
@@ -172,10 +172,9 @@ constexpr MaterialDef avatar(AvatarKind kind,
              .roughness = roughness,
              .featureRoughness = roughness,
              .bevel = 0.5f,
-             .relief = relief,
+             .relief = relief * 0.5f,
              .variation = variation,
              .param = static_cast<float>(kind),
-             .cells = 16,
              .pattern = MaterialPattern::Avatar };
 }
 
@@ -214,9 +213,8 @@ constexpr MaterialDef planks(std::uint32_t low, std::uint32_t high, std::uint32_
              .detail = rgb(seam),
              .roughness = 0.78f,
              .bevel = 0.0f,
-             .relief = 0.55f,
+             .relief = 0.28f,
              .variation = 0.6f,
-             .cells = 16,
              .pattern = MaterialPattern::Planks };
 }
 
@@ -233,7 +231,6 @@ constexpr MaterialDef plant(std::uint32_t stem,
              .roughness = 0.85f,
              .bevel = 0.0f,
              .variation = 0.3f,
-             .cells = 16,
              .pattern = MaterialPattern::Plant,
              .flags = static_cast<std::uint8_t>(kMaterialCutout | kMaterialBiomeTint | extraFlags) };
 }
@@ -283,7 +280,7 @@ inline constexpr std::array<detail::MaterialEntry, kBlockTileCount> kMaterialEnt
     { BlockTile::GrassSide, detail::sideStrip(0x6e3a1f, 0x8f5230, 0x4a7a08, 0x6c9a07, 0.0f, kMaterialBiomeTint) },
     { BlockTile::Dirt, detail::speckle(0x6e3a1f, 0x8f5230, 0.45f, 0x55301a, 0.08f) },
     { BlockTile::Stone, detail::kStone },
-    { BlockTile::Sand, detail::withRelief(detail::withRoughness(detail::speckle(0xe0ab62, 0xf2c883, 0.35f, 0, 0.0f, 16), 0.95f), 0.3f) },
+    { BlockTile::Sand, detail::withRelief(detail::withRoughness(detail::speckle(0xe0ab62, 0xf2c883, 0.35f), 0.95f), 0.15f) },
     { BlockTile::WoodSide, detail::bark(0x5a3418, 0x7e4c24, 0x2a160b, 0.22f) },
     { BlockTile::WoodEnd, detail::rings(0xb07a40, 0xc9925a, 0x4e2a14) },
     { BlockTile::Leaves, detail::leaves(0x2f6b1f, 0x55a03a, 0.20f, kMaterialBiomeTint) },
@@ -294,9 +291,8 @@ inline constexpr std::array<detail::MaterialEntry, kBlockTileCount> kMaterialEnt
         .detail = rgb(0xa89a8b),
         .roughness = 0.85f,
         .bevel = 0.0f,
-        .relief = 0.9f,
+        .relief = 0.45f,
         .variation = 0.7f,
-        .cells = 16,
         .pattern = MaterialPattern::Brick } },
     { BlockTile::Moss, detail::withTint(detail::speckle(0x46522b, 0x6f7a4a, 0.7f)) },
     { BlockTile::Water, detail::withRelief(detail::smooth(0x2d59cb, 0x5c8cf0, 0.08f), 0.0f) },
@@ -322,10 +318,9 @@ inline constexpr std::array<detail::MaterialEntry, kBlockTileCount> kMaterialEnt
         .base1 = rgb(0x8f8994),
         .accent = rgb(0x3b3940),
         .detail = rgb(0x3b3940),
-        .relief = 1.1f,
+        .relief = 0.55f,
         .variation = 0.5f,
         .param = 5.0f,
-        .cells = 16,
         .pattern = MaterialPattern::Cobble } },
     { BlockTile::Granite, detail::speckle(0x7d4c3e, 0xa06b57, 0.45f, 0x553529, 0.07f) },
     { BlockTile::Glowstone,
@@ -347,14 +342,13 @@ inline constexpr std::array<detail::MaterialEntry, kBlockTileCount> kMaterialEnt
         .accent = rgb(0x544f49),
         .detail = rgb(0x544f49),
         .roughness = 0.95f,
-        .relief = 1.2f,
+        .relief = 0.6f,
         .variation = 0.6f,
         .param = 3.4f,
-        .cells = 16,
         .pattern = MaterialPattern::Cobble } },
     { BlockTile::Sandstone,
       detail::withRelief(detail::withPattern(detail::speckle(0xd9a35e, 0xeec27e, 0.4f), MaterialPattern::Strata, 0.0f), 0.4f) },
-    { BlockTile::RedSand, detail::withRelief(detail::withRoughness(detail::speckle(0xb8601f, 0xd98040, 0.4f, 0, 0.0f, 16), 0.95f), 0.3f) },
+    { BlockTile::RedSand, detail::withRelief(detail::withRoughness(detail::speckle(0xb8601f, 0xd98040, 0.4f), 0.95f), 0.15f) },
     { BlockTile::Terracotta, detail::withRelief(detail::speckle(0x84503a, 0x9a6248, 0.25f), 0.3f) },
     { BlockTile::TerracottaOrange, detail::withRelief(detail::speckle(0x8d4619, 0xa9561f, 0.25f), 0.3f) },
     { BlockTile::TerracottaYellow, detail::withRelief(detail::speckle(0x9a6c1a, 0xbc8a24, 0.25f), 0.3f) },
@@ -386,8 +380,8 @@ inline constexpr std::array<detail::MaterialEntry, kBlockTileCount> kMaterialEnt
     { BlockTile::Diorite, detail::speckle(0xb6b4b0, 0xd8d6d0, 0.35f, 0x8d8b88, 0.10f) },
     { BlockTile::Andesite, detail::speckle(0x6b6d6a, 0x8a8c88, 0.42f, 0x5a5c59, 0.09f) },
     { BlockTile::Tuff, detail::speckle(0x4d5142, 0x6a705a, 0.5f, 0x3a3d2f, 0.08f) },
-    { BlockTile::DryGrassTop, detail::speckle(0x8f7a24, 0xbca83f, 0.6f) },
-    { BlockTile::DryGrassSide, detail::sideStrip(0x6e3a1f, 0x8f5230, 0x9a8530, 0xbca83f, 0.0f, 0) },
+    { BlockTile::DryGrassTop, detail::withTint(detail::speckle(0x66771a, 0x93a228, 0.6f)) },
+    { BlockTile::DryGrassSide, detail::sideStrip(0x6e3a1f, 0x8f5230, 0x66771a, 0x93a228, 0.0f, kMaterialBiomeTint) },
     { BlockTile::CoalOre, detail::ore(0x5a5855, 0x777570, 0x15151a, 0x2c2c33, 0.45f, 0.35f, 0.0f) },
     { BlockTile::IronOre, detail::ore(0x5a5855, 0x777570, 0xc9a68c, 0xb08a70, 0.42f, 0.38f, 0.7f) },
     { BlockTile::CopperOre, detail::ore(0x5a5855, 0x777570, 0xd08050, 0x4aa58d, 0.42f, 0.38f, 0.8f) },

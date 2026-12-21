@@ -85,10 +85,14 @@ vec4 stars(vec3 dir, float pixelAngle) {
     float sigma = max(0.85 * pixelAngle * STAR_GRID * stretch, 0.05);
 
     ivec2 base = ivec2(floor(grid));
+    vec2 inside = grid - vec2(base);
+    float reach = 5.0 * sigma - 0.15;
+    ivec2 first = ivec2(inside.x < reach ? -1 : 0, inside.y < reach ? -1 : 0);
+    ivec2 last = ivec2(1.0 - inside.x < reach ? 1 : 0, 1.0 - inside.y < reach ? 1 : 0);
     float energy = 0.0;
     vec3 tint = vec3(0.0);
-    for (int dy = -1; dy <= 1; ++dy) {
-        for (int dx = -1; dx <= 1; ++dx) {
+    for (int dy = first.y; dy <= last.y; ++dy) {
+        for (int dx = first.x; dx <= last.x; ++dx) {
             ivec2 cell = base + ivec2(dx, dy);
             vec2 cellFace = (vec2(cell) + 0.5) / STAR_GRID;
             float density = STAR_DENSITY * pow(1.0 + dot(cellFace, cellFace), -1.5) * 1.7;
@@ -152,9 +156,11 @@ vec3 nightSky(vec3 dir, vec3 sunDir, float pixelAngle) {
     vec3 galaxyNormal = normalize(vec3(0.35, 0.55, 0.75));
     float distance = dot(turned, galaxyNormal);
     float band = exp(-distance * distance / (2.0 * 0.13 * 0.13));
-    float cloudy = cloudNoise(turned * 5.5) * 0.55 + cloudNoise(turned * 12.0 + 3.7) * 0.30 + cloudNoise(turned * 27.0 + 8.1) * 0.15;
-    float lanes = smoothstep(0.30, 0.62, cloudy);
-    color += mix(vec3(0.40, 0.46, 0.70), vec3(0.75, 0.62, 0.55), cloudy) * band * (0.25 + 0.75 * lanes) * 0.085;
+    if (band > 0.004) {
+        float cloudy = cloudNoise(turned * 5.5) * 0.55 + cloudNoise(turned * 12.0 + 3.7) * 0.30 + cloudNoise(turned * 27.0 + 8.1) * 0.15;
+        float lanes = smoothstep(0.30, 0.62, cloudy);
+        color += mix(vec3(0.40, 0.46, 0.70), vec3(0.75, 0.62, 0.55), cloudy) * band * (0.25 + 0.75 * lanes) * 0.085;
+    }
     return color * smoothstep(0.0, 0.18, dir.y);
 }
 
@@ -223,7 +229,7 @@ void main() {
     }
 
     vec3 col = behind * clouds.a + clouds.rgb;
-    col = applyAir(col, dir, uFrame.fogRange.y, uFrame.weatherSky.y, fract(jitter + 0.5));
+    col = applyAir(col, dir, uFrame.fogRange.y, uFrame.weatherSky.y, jitter);
 
     vec3 scene = col * exposure;
     float peak = max(scene.r, max(scene.g, scene.b));

@@ -19,4 +19,11 @@ void applyHaze(SkyState& sky, float temperature, float humidity);
 void applyWeather(SkyState& sky, float overcast, float precipitation);
 
 glm::vec3 underwaterFogColor(float dayAmount);
+
+struct FogRange {
+    float start = 0.0f;
+    float end = 0.0f;
+};
+
+FogRange terrainFogRange(float renderDistanceBlocks, float thinning);
 }

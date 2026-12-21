@@ -15,6 +15,10 @@ float smoothstep(float edge0, float edge1, float x)
 constexpr float kMinLightElevation = 0.12f;
 constexpr float kSunIntensity = 2.6f;
 constexpr float kMoonIntensity = 0.30f;
+constexpr float kFogEndFraction = 0.97f;
+constexpr float kMinFogEnd = 48.0f;
+constexpr float kMinFogBand = 4.0f;
+constexpr float kMaxFogBand = 64.0f;
 constexpr float kClearHaze = 0.00055f;
 constexpr float kTwilightHaze = 0.0014f;
 constexpr float kHazeHeight = 38.0f;
@@ -149,5 +153,12 @@ void applyWeather(SkyState& state, float overcast, float precipitation)
 glm::vec3 underwaterFogColor(float dayAmount)
 {
     return glm::vec3(0.035f, 0.17f, 0.25f) * (0.10f + 0.90f * dayAmount);
+}
+
+FogRange terrainFogRange(float renderDistanceBlocks, float thinning)
+{
+    const float end = std::max(kMinFogEnd, kFogEndFraction * renderDistanceBlocks * std::clamp(thinning, 0.3f, 1.0f));
+    const float band = std::clamp(end * 0.1f, kMinFogBand, kMaxFogBand);
+    return { end - band, end };
 }
 }

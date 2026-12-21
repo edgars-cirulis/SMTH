@@ -30,7 +30,7 @@ void main() {
     vec3 sky = uFrame.ambientSky.rgb * 0.5 + uFrame.skyHorizon.rgb * 0.45;
     vec3 sun = uFrame.sunColor.rgb * uFrame.sunDirection.w * 0.035;
     vec3 color = (sky + sun) * (flake ? vec3(1.15) : vec3(0.80, 0.90, 1.0));
-    color = applyFog(color, vDistance);
+    color = applyFogDistance(color, vDistance);
     color *= max(uFrame.sunColor.w, 0.0001);
     outColor = vec4(toScene(color), alpha);
 }

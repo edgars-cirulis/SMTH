@@ -179,7 +179,7 @@ void main() {
 
     vec3 toFragment = vPosition - uFrame.cameraPosition.xyz;
     float fragmentDistance = length(toFragment);
-    vec3 fogged = applyFog(color, fragmentDistance);
+    vec3 fogged = applyFog(color, toFragment);
     color = mix(color, fogged, mix(0.12, 1.0, skyBrightness));
     color = applyAir(color, toFragment / max(fragmentDistance, 1e-4), fragmentDistance, mix(0.10, 1.0, skyBrightness),
                      interleavedGradientNoise(gl_FragCoord.xy));

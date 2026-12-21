@@ -35,7 +35,7 @@ void everyTileHasAValidMaterial()
         assert(def.bevel >= 0.0f && def.bevel <= 1.5f);
         assert(def.variation >= 0.0f && def.variation <= 1.0f);
         assert(static_cast<std::uint32_t>(def.pattern) < kMaterialPatternCount);
-        assert(def.cells == 4 || def.cells == 8 || def.cells == 16);
+        assert(def.cells == kMaterialCells);
         assert(tile <= kPackedMaxTile);
     }
 }

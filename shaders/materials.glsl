@@ -215,7 +215,7 @@ bool stripAt(Cell c, out int depth) {
     bool top = c.axis == 1;
     int rows = int(c.cells);
     int fromTop = rows - 1 - (c.id.y & (rows - 1));
-    depth = 1 + int(cellRandom(ivec3(c.pid.x, 0, c.layer), 11u) * 2.99) + int(c.m.shape.w);
+    depth = 2 + int(cellRandom(ivec3(c.pid.x, 0, c.layer), 11u) * 2.99) + int(c.m.shape.w * 2.0);
     return top || fromTop < depth || (fromTop == depth && cellRandom(c.id, 12u) < 0.4);
 }
 
@@ -525,7 +525,7 @@ Pattern patternStrip(Cell c) {
 Pattern patternStrata(Cell c) {
     MaterialRecord m = c.m;
     Pattern p = basePattern(m);
-    float band = c.axis == 1 ? toneAt(c, 1u) : cellRandom(ivec3(0, int(floor(c.plane.y * 0.5)), 3), 1u);
+    float band = c.axis == 1 ? toneAt(c, 1u) : cellRandom(ivec3(0, int(floor(c.plane.y * 0.25)), 3), 1u);
     float t = mix(band, cellRandom(c.id, 2u), 0.3);
     vec3 color = jitterLuma(mix(m.base0.rgb, m.base1.rgb, t), m.shape.y * 0.4, cellRandom(c.id, 3u));
     float line = c.axis != 1 && cellRandom(ivec3(0, c.pid.y, 4), 3u) < 0.12 ? 1.0 : 0.0;
@@ -627,20 +627,40 @@ uint spritePixel(uint sprite, ivec2 pixel) {
 }
 
 float plantCoverage(MaterialRecord m, uint tile, vec2 uv, out uint pixelValue, out ivec2 pixel) {
-    vec2 s = vec2(uv.x, -uv.y);
-    pixel = ivec2(clamp(floor(s * float(SPRITE_SIZE)), 0.0, float(SPRITE_SIZE - 1)));
-    pixelValue = spritePixel(tile - FIRST_PLANT_TILE, pixel);
-    float footprint = length(fwidth(s)) * float(SPRITE_SIZE);
-    float detail = 1.0 - smoothstep(0.35, 1.0, footprint);
-    return mix(m.shape.w, pixelValue > 0u ? 1.0 : 0.0, detail);
+    vec2 texel = vec2(uv.x, -uv.y) * float(SPRITE_SIZE);
+    const ivec2 limit = ivec2(SPRITE_SIZE - 1);
+    uint sprite = tile - FIRST_PLANT_TILE;
+    pixel = clamp(ivec2(floor(texel)), ivec2(0), limit);
+    pixelValue = spritePixel(sprite, pixel);
+    float exact = pixelValue > 0u ? 1.0 : 0.0;
+    float spread = max(length(dFdx(texel)), length(dFdy(texel)));
+    if (spread < 0.6)
+        return exact;
+    float reach = 0.25 * min(spread, 3.0);
+    float covered = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        vec2 offset = vec2((i & 1) == 0 ? -reach : reach, (i & 2) == 0 ? -reach : reach);
+        ivec2 tap = clamp(ivec2(floor(texel + offset)), ivec2(0), limit);
+        uint value = spritePixel(sprite, tap);
+        covered += value > 0u ? 0.25 : 0.0;
+        if (pixelValue == 0u && value > 0u) {
+            pixelValue = value;
+            pixel = tap;
+        }
+    }
+    float filtered = mix(exact, covered, smoothstep(0.6, 1.0, spread));
+    return mix(filtered, m.shape.w, smoothstep(3.0, 6.0, spread));
+}
+
+float leafDetail(float aa) {
+    return 1.0 - smoothstep(0.50, 0.85, aa);
 }
 
 float leafCoverage(MaterialRecord m, vec3 world, vec3 normal, float footprint) {
     float cells = m.shape.x;
     ivec3 id = ivec3(floor(world * cells - normal * 0.25));
-    float detail = 1.0 - smoothstep(0.30, 0.95, footprint * cells);
     float hole = cellRandom(id, 5u) < m.shape.w ? 1.0 : 0.0;
-    return mix(1.0, 1.0 - hole, detail);
+    return mix(1.0, 1.0 - hole, leafDetail(footprint * cells));
 }
 
 float materialCoverage(uint tile, vec3 world, vec3 normal, vec2 uv, float footprint) {
@@ -792,10 +812,12 @@ Surface evaluateMaterial(uint tile, vec3 world, vec3 normal, vec2 uv, float foot
     c.plane = vec2(c.pid) + 0.5;
     c.layer = c.id[axis] + axis * 100003;
     c.aa = footprint * cells;
-    float detail = 1.0 - smoothstep(0.30, 0.95, c.aa);
-    float bevelDetail = 1.0 - smoothstep(0.07, 0.28, c.aa);
-    float reliefFade = 1.0 - smoothstep(0.10, 0.34, c.aa);
-    float amplitude = m.extra.w * 1.6 * reliefFade;
+    float fadeOut = smoothstep(0.50, 1.60, c.aa);
+    float detail = mix(1.0, 0.18 * (1.0 - smoothstep(1.2, 4.0, c.aa)), fadeOut);
+    float referenceAa = footprint * 8.0;
+    float bevelDetail = 1.0 - smoothstep(0.07, 0.28, referenceAa);
+    float reliefFade = 1.0 - smoothstep(0.10, 0.34, referenceAa);
+    float amplitude = m.extra.w * 0.2 * cells * reliefFade;
 
     Cell hitCell = c;
     vec2 hitPlane = planeRaw;
@@ -853,7 +875,7 @@ Surface evaluateMaterial(uint tile, vec3 world, vec3 normal, vec2 uv, float foot
     s.metallic = p.metallic;
     s.glow = p.glow;
     s.occlusion = occlusion;
-    s.alpha = pattern == PATTERN_LEAVES ? mix(1.0, cellRandom(c.id, 5u) < m.shape.w ? 0.0 : 1.0, detail) : 1.0;
+    s.alpha = pattern == PATTERN_LEAVES ? mix(1.0, cellRandom(c.id, 5u) < m.shape.w ? 0.0 : 1.0, leafDetail(c.aa)) : 1.0;
     s.normal = shaded;
     s.flags = uint(m.extra.y + 0.5);
     s.selfShadow = selfShadow;
