@@ -16,9 +16,10 @@
 #include "engine/voxel/GravityBlocks.hpp"
 #include "engine/voxel/Raycast.hpp"
 #include "engine/voxel/WorldGenerator.hpp"
+#include "engine/voxel/WorldStorage.hpp"
 
 #include <chrono>
-#include <future>
+#include <filesystem>
 #include <optional>
 
 namespace Game {
@@ -47,6 +48,9 @@ class App {
     void setInventoryOpen(bool open);
     void handleInventoryClick();
     bool playerHasGround() const;
+    std::optional<Engine::Voxel::PlayerState> openWorld();
+    static Engine::Voxel::LevelData levelFor(const std::optional<Engine::Voxel::PlayerState>& player);
+    static std::filesystem::path unusedName(const std::filesystem::path& wanted);
     void saveEdits(bool finish = false);
     Engine::Voxel::PlayerState playerState() const;
     bool playerNeedsSave(const Engine::Voxel::PlayerState& now, bool finish) const;
@@ -62,6 +66,7 @@ class App {
     Engine::Platform::Input input{ window.handle() };
     Engine::GraphicsSettings settings = readSettings();
     Engine::Gfx::VulkanContext vulkan{ window, settings };
+    Engine::Voxel::WorldStorage storage{ "saves/world" };
     Engine::Voxel::ChunkManager world;
     std::optional<Engine::Gfx::Renderer> renderer;
 
@@ -100,11 +105,7 @@ class App {
     bool inventoryOpen = false;
     float breakCooldown = 0.0f;
     float placeCooldown = 0.0f;
-    std::uint64_t savedEditCount = 0;
     std::optional<Engine::Voxel::PlayerState> savedPlayer;
     std::chrono::steady_clock::time_point lastSaveAttempt;
-    std::future<void> pendingSave;
-    std::uint64_t pendingSaveCount = 0;
-    Engine::Voxel::PlayerState pendingSavePlayer;
 };
 }

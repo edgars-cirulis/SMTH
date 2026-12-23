@@ -370,15 +370,4 @@ void ChunkRenderer::draw(VkCommandBuffer cmd, std::uint32_t slot, DrawList list)
         }
     }
 }
-
-float ChunkRenderer::nearestDistance(const glm::vec3& position) const
-{
-    float nearest = -1.0f;
-    for (const Render::Aabb& box : residentBounds) {
-        const float distance = glm::distance(position, glm::clamp(position, box.min, box.max));
-        if (nearest < 0.0f || distance < nearest)
-            nearest = distance;
-    }
-    return nearest;
-}
 }

@@ -169,8 +169,16 @@ CornerDepth cornerWaterDepth(const VoxelChunkSnapshot& snapshot, const std::arra
     for (std::size_t corner = 0; corner < result.size(); ++corner) {
         const int dz = uDirection[corner];
         const int dx = vDirection[corner];
-        const int shallowest = std::min(std::min(depthAt(0, 0), depthAt(dx, 0)), std::min(depthAt(0, dz), depthAt(dx, dz)));
-        result[corner] = static_cast<std::uint8_t>(shallowest);
+        const std::array<int, 4> columns{ depthAt(0, 0), depthAt(dx, 0), depthAt(0, dz), depthAt(dx, dz) };
+        int shallowest = kWaterDepthCap;
+        bool touchesLand = false;
+        for (const int column : columns) {
+            if (column > 0)
+                shallowest = std::min(shallowest, column);
+            else
+                touchesLand = true;
+        }
+        result[corner] = static_cast<std::uint8_t>(touchesLand && shallowest < kShoreDepth ? 0 : shallowest);
     }
     return result;
 }
@@ -249,6 +257,15 @@ Face faceBetween(const VoxelChunkSnapshot& snapshot, int axis, std::array<int, 3
         return makeFace(snapshot, upper, b, axis, -1);
     }
     return {};
+}
+
+bool coversWater(const VoxelChunkSnapshot& snapshot, const std::array<int, 3>& lower, int slice)
+{
+    const BlockId water = snapshot.get(lower[0], lower[1], lower[2]);
+    if (!isWater(water))
+        return false;
+    const BlockId above = snapshot.get(lower[0], slice + 1, lower[2]);
+    return above != Air && !isWater(above) && !isPlant(above) && blockDefinition(above).occludesFaces;
 }
 
 void emitQuad(VoxelMeshData& mesh, IndexGroups& groups, const Face& face, const Quad& quad)
@@ -397,6 +414,7 @@ VoxelMeshData GreedyMesher::build(const VoxelChunkSnapshot& snapshot)
     IndexGroups groups;
 
     std::array<Face, ChunkSize * ChunkSize> mask{};
+    std::array<Face, ChunkSize * ChunkSize> covered{};
     constexpr auto distance = [](int x, int y, int z) {
         return static_cast<std::ptrdiff_t>(VoxelChunkSnapshot::index(x, y, z)) -
                static_cast<std::ptrdiff_t>(VoxelChunkSnapshot::index(0, 0, 0));
@@ -407,6 +425,7 @@ VoxelMeshData GreedyMesher::build(const VoxelChunkSnapshot& snapshot)
         const int v = (axis + 2) % 3;
         for (int slice = -1; slice < ChunkSize; ++slice) {
             std::size_t faces = 0;
+            std::size_t coveredFaces = 0;
             const std::ptrdiff_t sliceStart = static_cast<std::ptrdiff_t>(VoxelChunkSnapshot::index(0, 0, 0)) + slice * stride[axis];
             for (int j = 0; j < ChunkSize; ++j) {
                 for (int i = 0; i < ChunkSize; ++i) {
@@ -417,6 +436,11 @@ VoxelMeshData GreedyMesher::build(const VoxelChunkSnapshot& snapshot)
                     lower[axis] = slice;
                     lower[u] = i;
                     lower[v] = j;
+                    if (axis == 1 && slice >= 0 && coversWater(snapshot, lower, slice)) {
+                        covered[static_cast<std::size_t>(i + ChunkSize * j)] =
+                            makeFace(snapshot, lower, snapshot.get(lower[0], lower[1], lower[2]), axis, 1);
+                        ++coveredFaces;
+                    }
                     const Face face = faceBetween(snapshot, axis, lower, slice);
                     if (face.block == Air)
                         continue;
@@ -426,6 +450,8 @@ VoxelMeshData GreedyMesher::build(const VoxelChunkSnapshot& snapshot)
             }
             if (faces > 0)
                 emitSlice(mesh, groups, mask, axis, slice + 1);
+            if (coveredFaces > 0)
+                emitSlice(mesh, groups, covered, axis, slice + 1);
         }
     }
 

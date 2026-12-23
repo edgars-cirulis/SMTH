@@ -37,6 +37,9 @@ struct PlayerState {
     float timeOfDayHours = 12.0f;
 };
 
+void appendPlayerState(std::string& out, const PlayerState& player);
+std::optional<PlayerState> parsePlayerState(std::string_view data);
+
 struct WorldSave {
     WorldEdits edits;
     std::optional<PlayerState> player;

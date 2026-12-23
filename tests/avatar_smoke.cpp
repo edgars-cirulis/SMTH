@@ -188,6 +188,63 @@ void swimmingCrawls()
     assert(animator.pose()[AvatarPart::Pelvis].x > 0.9f);
 }
 
+void swimmingArmsStayInStepAndNeverSpin()
+{
+    AvatarAnimator animator;
+    animator.reset(0.0f);
+    constexpr float dt = 1.0f / 60.0f;
+    float previousLeft = -1.0e9f;
+    float previousRight = 0.0f;
+    float maxStep = 0.0f;
+    float largest = 0.0f;
+    auto swim = [&](float seconds, float speed, bool sprint, bool backward) {
+        for (float t = 0.0f; t < seconds; t += dt) {
+            AvatarMotion motion;
+            motion.viewYaw = 0.0f;
+            motion.grounded = false;
+            motion.swimming = true;
+            motion.swimSprinting = sprint;
+            motion.velocity = { backward ? -speed : speed, 0.0f, 0.0f };
+            animator.update(dt, motion);
+            const float left = animator.pose()[AvatarPart::LeftUpperArm].x;
+            const float right = animator.pose()[AvatarPart::RightUpperArm].x;
+            if (previousLeft > -1.0e8f)
+                maxStep = std::max({ maxStep, std::abs(std::remainder(left - previousLeft, 2.0f * std::numbers::pi_v<float>)),
+                                     std::abs(std::remainder(right - previousRight, 2.0f * std::numbers::pi_v<float>)) });
+            largest = std::max({ largest, std::abs(left), std::abs(right) });
+            previousLeft = left;
+            previousRight = right;
+        }
+    };
+    swim(2.0f, 2.0f, false, false);
+    swim(5.0f, 4.0f, true, false);
+    swim(4.0f, 4.0f, true, true);
+    swim(2.0f, 2.0f, false, false);
+    swim(3.0f, 4.0f, true, false);
+    swim(2.0f, 0.0f, false, false);
+    assert(largest < 1.35f * std::numbers::pi_v<float>);
+    assert(maxStep < 0.45f);
+
+    AvatarAnimator forward;
+    forward.reset(0.0f);
+    AvatarMotion crawl;
+    crawl.grounded = false;
+    crawl.swimming = true;
+    crawl.swimSprinting = true;
+    crawl.velocity = { 4.0f, 0.0f, 0.0f };
+    run(forward, crawl, 1.0f);
+    float first = forward.pose()[AvatarPart::LeftUpperArm].x;
+    run(forward, crawl, 0.1f);
+    float second = forward.pose()[AvatarPart::LeftUpperArm].x;
+    assert(std::remainder(second - first, 2.0f * std::numbers::pi_v<float>) > 0.0f);
+
+    AvatarAnimator backward;
+    backward.reset(0.0f);
+    crawl.velocity = { -4.0f, 0.0f, 0.0f };
+    run(backward, crawl, 2.0f);
+    assert(std::abs(backward.pose()[AvatarPart::Pelvis].x) < 0.6f);
+}
+
 void lookingTurnsTheHeadThenTheBody()
 {
     AvatarAnimator animator;
@@ -266,6 +323,7 @@ int main()
     jumpingRaisesTheArms();
     flyingLeansIntoTheMovement();
     swimmingCrawls();
+    swimmingArmsStayInStepAndNeverSpin();
     lookingTurnsTheHeadThenTheBody();
     swingingMovesOnlyTheRightArm();
     randomMotionNeverProducesBadNumbers();

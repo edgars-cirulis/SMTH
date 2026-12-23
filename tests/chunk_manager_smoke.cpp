@@ -5,6 +5,7 @@
 #include "engine/voxel/Blocks.hpp"
 #include "engine/voxel/ChunkManager.hpp"
 
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstddef>
@@ -72,11 +73,35 @@ void testStreamingIsAsynchronous()
     assert(walker.debugStats().pendingColumns == 0);
     walker.updateStreaming({ 30, 0, 30 }, 8, 1);
 }
+void testStreamedColumnsAreContiguous()
+{
+    ChunkManager walker(2);
+    walker.initializeStarterWorld(0x5EEDu);
+    const std::array<Int3, 6> stops{ { { 0, 0, 0 }, { 9, 0, -4 }, { -7, 0, 5 }, { 0, 0, 0 }, { 40, 0, 40 }, { -28, 0, 8 } } };
+    const auto allLoaded = [&walker](const Int3& stop) {
+        for (int dz = -2; dz <= 2; ++dz)
+            for (int dx = -2; dx <= 2; ++dx)
+                if (!walker.isColumnLoaded(stop.x + dx, stop.z + dz))
+                    return false;
+        return true;
+    };
+    for (const Int3& stop : stops) {
+        for (int guard = 0; guard < 20000 && !allLoaded(stop); ++guard) {
+            walker.updateStreaming(stop, 2, 8);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        assert(allLoaded(stop));
+        for (int dz = -2; dz <= 2; ++dz)
+            for (int dx = -2; dx <= 2; ++dx)
+                assert(!walker.columnHasGap(stop.x + dx, stop.z + dz));
+    }
+}
 }
 
 int main()
 {
     testStreamingIsAsynchronous();
+    testStreamedColumnsAreContiguous();
 
     ChunkManager manager(2);
     const StarterWorldStats starter = manager.initializeStarterWorld(0xC05F05u);

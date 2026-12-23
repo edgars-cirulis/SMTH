@@ -2,6 +2,7 @@
 
 #include "AvatarModel.hpp"
 
+#include <array>
 #include <glm/glm.hpp>
 
 namespace Engine::Render {
@@ -48,6 +49,8 @@ class AvatarAnimator {
     float time = 0.0f;
     float phase = 0.0f;
     float swimPhase = 0.0f;
+    float crawlPhase = 0.0f;
+    std::array<float, 2> armAngle{ -0.5f, -0.5f };
     float speed = 0.0f;
     float forwardSpeed = 0.0f;
     float vertical = 0.0f;

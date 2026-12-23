@@ -71,6 +71,13 @@ vec3 cascadeColor(float viewDepth) {
     return colors[cascadeForDepth(viewDepth)];
 }
 
+float reliefAmbient(vec3 n, vec3 faceN, vec3 sunDir) {
+    vec3 skyDir = normalize(vec3(sunDir.x * 0.6, 1.0, sunDir.z * 0.6));
+    float detail = clamp(dot(n, skyDir), -0.2, 1.0) * 0.7 + 0.55;
+    float flat_ = clamp(dot(faceN, skyDir), -0.2, 1.0) * 0.7 + 0.55;
+    return clamp(detail / flat_, 0.6, 1.5);
+}
+
 void main() {
     vec3 faceNormal = normalize(vNormal);
     vec3 world = vPosition + uFrame.worldOrigin.xyz;
@@ -162,7 +169,7 @@ void main() {
     vec3 color = (diffuse + specular) * radiance * NoL * sunVisibility;
 
     float upness = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 irradiance = mix(uFrame.ambientGround.rgb, uFrame.ambientSky.rgb, pow(upness, 0.90)) * skyBrightness;
+    vec3 irradiance = mix(uFrame.ambientGround.rgb, uFrame.ambientSky.rgb, pow(upness, 0.90)) * skyBrightness * reliefAmbient(N, faceNormal, L);
     irradiance += BLOCK_LIGHT_COLOR * (BLOCK_LIGHT_INTENSITY * blockBrightness) + CAVE_AMBIENT;
     if (foliage) {
         float backlight = pow(max(dot(-N, L), 0.0), 2.0);

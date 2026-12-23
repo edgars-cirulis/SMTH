@@ -35,9 +35,14 @@ struct VoxelChunkSnapshot {
 
 class VoxelWorld {
    public:
+    using ChunkMap = std::unordered_map<Int3, VoxelChunk, Int3Hash>;
+    using ChunkNode = ChunkMap::node_type;
+
     VoxelChunk& ensureChunk(Int3 coord);
     bool insertChunk(Int3 coord, VoxelChunk chunk);
+    bool insertNode(ChunkNode&& node);
     std::optional<VoxelChunk> extractChunk(Int3 coord);
+    ChunkNode extractNode(Int3 coord);
     VoxelChunk* findChunk(Int3 coord) noexcept;
     const VoxelChunk* findChunk(Int3 coord) const noexcept;
 
@@ -72,13 +77,13 @@ class VoxelWorld {
         meshCandidates.clear();
     }
 
-    const std::unordered_map<Int3, VoxelChunk, Int3Hash>& allChunks() const noexcept { return chunks; }
+    const ChunkMap& allChunks() const noexcept { return chunks; }
     std::vector<Int3> chunkCoordinates() const;
 
    private:
     void markNeighboursDirty(Int3 coord) noexcept;
 
-    std::unordered_map<Int3, VoxelChunk, Int3Hash> chunks;
+    ChunkMap chunks;
     std::unordered_set<Int3, Int3Hash> meshCandidates;
 };
 

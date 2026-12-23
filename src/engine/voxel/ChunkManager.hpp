@@ -1,8 +1,9 @@
 #pragma once
 
 #include "StarterWorld.hpp"
-#include "WorldSave.hpp"
+#include "WorldStorage.hpp"
 
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -33,6 +34,7 @@ struct ChunkManagerDebugStats {
     std::size_t runningMeshJobs = 0;
     std::size_t inFlightMeshJobs = 0;
     std::size_t pendingColumns = 0;
+    std::size_t pendingLightColumns = 0;
     std::size_t workerCount = 0;
 };
 
@@ -52,7 +54,8 @@ class ChunkManager {
     ChunkManager(const ChunkManager&) = delete;
     ChunkManager& operator=(const ChunkManager&) = delete;
 
-    StarterWorldStats initializeStarterWorld(std::uint32_t seed = kDefaultWorldSeed, WorldEdits savedEdits = {});
+    void setStorage(WorldStorage* target) noexcept { storage = target; }
+    StarterWorldStats initializeStarterWorld(std::uint32_t seed = kDefaultWorldSeed);
 
     ChunkStreamingStats updateStreaming(Int3 centerChunk, int renderRadius, std::size_t maxGeneratedColumns = 2);
     ChunkStreamingStats loadAround(Int3 centerChunk, int renderRadius);
@@ -64,10 +67,15 @@ class ChunkManager {
     bool isResultCurrent(const ChunkMeshBuildResult& result) const;
     bool markMeshUploaded(const ChunkMeshBuildResult& result);
 
+    void setAsyncLighting(bool enabled);
+    std::size_t pendingLightColumns() const;
+    void waitForLightingIdle();
+
     enum class LightUpdate { Now, Later };
     bool setBlock(int x, int y, int z, BlockId id, LightUpdate lightUpdate = LightUpdate::Now);
     void updateLight();
     bool isColumnLoaded(int chunkX, int chunkZ) const;
+    bool columnHasGap(int chunkX, int chunkZ) const;
     BlockId getBlock(int x, int y, int z) const;
     BlockId getBlockOr(int x, int y, int z, BlockId missing) const;
     std::vector<Int3> takeChanges();
@@ -86,13 +94,17 @@ class ChunkManager {
     bool isChunkRenderable(Int3 coord) const;
     const OverworldConfig& overworldConfig() const noexcept { return worldConfig; }
 
-    WorldEdits edits() const;
-    struct EncodedEdits {
-        std::uint64_t editCount = 0;
-        std::string data;
-    };
-    EncodedEdits encodeEdits(std::uint32_t seed, const std::optional<PlayerState>& player = std::nullopt) const;
+    std::size_t saveModifiedColumns(std::size_t maxColumns = std::numeric_limits<std::size_t>::max());
+    std::size_t unsavedColumns() const;
     std::uint64_t editCount() const;
+
+    struct WorldDigest {
+        std::size_t chunks = 0;
+        std::uint64_t blocks = 0;
+        std::uint64_t light = 0;
+        friend bool operator==(const WorldDigest&, const WorldDigest&) = default;
+    };
+    WorldDigest digest() const;
 
     ChunkManagerDebugStats debugStats() const;
     std::size_t workerCount() const noexcept { return workers.size(); }
@@ -114,6 +126,30 @@ class ChunkManager {
         std::uint64_t worldGeneration = 0;
         std::vector<std::pair<Int3, VoxelChunk>> chunks;
         bool buildSucceeded = true;
+        bool fromStorage = false;
+        std::vector<Int3> active;
+    };
+    struct LightEntry {
+        int x = 0;
+        int z = 0;
+        std::uint32_t attempts = 0;
+        bool running = false;
+    };
+    struct LightJob {
+        int x = 0;
+        int z = 0;
+        std::uint64_t worldGeneration = 0;
+        std::uint64_t epoch = 0;
+        std::vector<std::pair<Int3, VoxelChunk>> chunks;
+    };
+    struct LightChange {
+        Int3 coordinate{};
+        bool created = false;
+        std::array<std::uint8_t, ChunkBlockCount> light{};
+    };
+    struct LightOutput {
+        std::vector<LightChange> changes;
+        bool failed = false;
     };
     struct InFlightMesh {
         std::uint64_t worldGeneration = 0;
@@ -128,24 +164,55 @@ class ChunkManager {
     void evictCachedColumns();
     bool restoreColumn(int x, int z, ChunkStreamingStats& stats);
     bool hasTerrain(int x, int z) const;
-    void applyEdits(int x, int z);
+    bool columnBroken(int x, int z) const;
+    void repairColumns(std::size_t maxPending, std::vector<GenerationJob>& queued);
+    void restoreSavedStarterColumns();
+    void wakeCells(const std::vector<Int3>& cells);
+    void trackActiveCell(Int3 position);
+    bool storeColumn(int x, int z);
     void markEdited(Int3 centre);
     void relightEdits(const std::vector<Int3>& edits);
+    static LightOutput computeLight(LightJob& job);
+    void lightColumnLater(int x, int z);
+    void startLightJobs(std::size_t maxStarts);
+    LightJob makeLightJob(int x, int z);
+    void applyLight(const LightOutput& output);
+    void finishLightJob(LightJob& job, LightOutput& output);
+    void removeLightEntry(std::size_t index);
+    void dropLightColumn(int x, int z);
+    void touchColumn(int x, int z);
+    bool lightJobIsStale(const LightJob& job) const;
+    bool lightBlocks(int chunkX, int chunkZ) const;
+    void relightDeferredEdits();
+    void resetLighting();
 
     mutable std::mutex worldMutex;
     VoxelWorld world;
-    std::unordered_map<Int3, VoxelChunk, Int3Hash> cachedChunks;
+    VoxelWorld::ChunkMap cachedChunks;
     std::unordered_set<std::uint64_t> cachedColumns;
     std::deque<std::uint64_t> cachedColumnOrder;
     OverworldConfig worldConfig{};
-    WorldEdits changes;
+    WorldStorage* storage = nullptr;
+    std::unordered_set<std::uint64_t> dirtyColumns;
+    std::unordered_map<std::uint64_t, std::unordered_set<Int3, Int3Hash>> activeCells;
     std::uint64_t changeCount = 0;
     std::unordered_set<Int3, Int3Hash> editedChunks;
     std::unordered_set<Int3, Int3Hash> directlyEditedChunks;
     std::vector<Int3> unlitEdits;
+    std::vector<Int3> deferredEdits;
+    std::deque<LightEntry> lightQueue;
+    std::unordered_set<std::uint64_t> lightPendingColumns;
+    std::unordered_map<std::uint64_t, int> lightBlocked;
+    std::unordered_map<std::uint64_t, std::uint64_t> columnTouched;
+    std::uint64_t touchCounter = 0;
+    std::size_t runningLightJobs = 0;
+    bool asyncLighting = true;
+    std::condition_variable lightCv;
     std::vector<Int3> changeLog;
     std::unordered_set<std::uint64_t> pendingColumns;
     std::unordered_map<std::uint64_t, std::chrono::steady_clock::time_point> generationRetryAfter;
+    std::unordered_set<std::uint64_t> repairedColumns;
+    std::size_t repairCursor = 0;
     Int3 streamCenter{};
     int renderRadius = 2;
     bool streamingSettled = false;
@@ -160,6 +227,7 @@ class ChunkManager {
     std::condition_variable idleCv;
     std::deque<MeshJob> jobs;
     std::deque<GenerationJob> generationJobs;
+    std::deque<LightJob> lightJobs;
     std::deque<GeneratedColumn> generatedColumns;
     std::size_t activeGenerations = 0;
     std::vector<ChunkMeshBuildResult> completed;

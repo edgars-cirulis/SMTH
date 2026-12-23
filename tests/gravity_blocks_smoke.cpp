@@ -6,6 +6,8 @@
 #include "engine/voxel/ChunkManager.hpp"
 #include "engine/voxel/GravityBlocks.hpp"
 
+#include "TempWorld.hpp"
+
 #include <algorithm>
 #include <cassert>
 #include <iostream>
@@ -62,7 +64,10 @@ void testBlocksHaveGravity()
 
 void testSandFallsToTheGround()
 {
+    Testing::TempFolder folder("csos_gravity_blocks_world");
+    WorldStorage storage(folder.path());
     Fixture f;
+    f.world.setStorage(&storage);
     const int groundY = groundAt(f.world, f.base.x, f.base.z, f.base.y);
     GravityBlocks gravity;
     assert(gravity.idle());
@@ -83,11 +88,11 @@ void testSandFallsToTheGround()
         assert(at(f.world, { start.x, y, start.z }) == Air);
     assert(at(f.world, { start.x, groundY, start.z }) != Air);
 
-    const WorldEdits edits = f.world.edits();
-    const auto* column = edits.column(floorDiv(start.x, ChunkSize), floorDiv(start.z, ChunkSize));
-    assert(column);
-    assert(column->at({ start.x, groundY + 1, start.z }) == Blocks::Sand);
-    assert(column->at(start) == Air);
+    assert(f.world.unsavedColumns() > 0);
+    assert(f.world.saveModifiedColumns() == 0);
+    assert(storage.flush());
+    assert(Testing::savedBlock(storage, start.x, groundY + 1, start.z) == Blocks::Sand);
+    assert(Testing::savedBlock(storage, start.x, start.y, start.z) == Air);
 }
 
 void testRestingBlocksStay()

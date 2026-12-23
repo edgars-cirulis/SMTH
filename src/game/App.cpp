@@ -8,6 +8,8 @@
 #include "engine/voxel/Biomes.hpp"
 #include "engine/voxel/Blocks.hpp"
 #include "engine/voxel/Fluids.hpp"
+#include "engine/voxel/LegacyWorldImport.hpp"
+#include "engine/voxel/WorldGenerator.hpp"
 #include "engine/voxel/WorldSave.hpp"
 
 #include <GLFW/glfw3.h>
@@ -16,10 +18,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <exception>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <numbers>
+#include <stdexcept>
 
 namespace Game {
 namespace {
@@ -47,9 +52,10 @@ constexpr double kCameraClearance = 0.22;
 constexpr double kCameraMargin = 0.12;
 constexpr float kRepeatDelaySeconds = 0.30f;
 constexpr float kRepeatIntervalSeconds = 0.18f;
-constexpr const char* kSaveFile = "world.sav";
+constexpr const char* kLegacySaveFile = "world.sav";
 constexpr const char* kSettingsFile = "settings.ini";
 constexpr auto kAutosaveInterval = std::chrono::seconds(5);
+constexpr std::size_t kColumnsPerAutosave = 32;
 
 namespace Blocks = Engine::Voxel::Blocks;
 constexpr std::array<Engine::Voxel::BlockId, Engine::Render::kHotbarSlots> kHotbar{
@@ -66,25 +72,78 @@ Engine::GraphicsSettings App::readSettings()
     return result.settings;
 }
 
+std::filesystem::path App::unusedName(const std::filesystem::path& wanted)
+{
+    std::error_code ignored;
+    std::filesystem::path candidate = wanted;
+    for (int attempt = 1; std::filesystem::exists(candidate, ignored); ++attempt)
+        candidate = wanted.string() + "." + std::to_string(attempt);
+    return candidate;
+}
+
+std::optional<Engine::Voxel::PlayerState> App::openWorld()
+{
+    namespace fs = std::filesystem;
+    std::optional<Engine::Voxel::LevelData> level = storage.readLevel();
+    if (!level && storage.hasLevelFiles())
+        std::fprintf(stderr, "The level file in %s could not be read; the world continues with default settings.\n",
+                     storage.directory().string().c_str());
+
+    if (level && (level->generatorVersion != Engine::Voxel::kGeneratorVersion || level->seed != Engine::Voxel::kDefaultWorldSeed)) {
+        const fs::path moved = unusedName(storage.directory().string() + ".outdated");
+        fs::rename(storage.directory(), moved);
+        std::fprintf(stderr, "%s was made for different terrain; it is kept as %s and a new world is started.\n",
+                     storage.directory().string().c_str(), moved.string().c_str());
+        return std::nullopt;
+    }
+    if (level || storage.hasLevelFiles())
+        return level ? level->player : std::nullopt;
+
+    const fs::path legacy = kLegacySaveFile;
+    std::error_code ignored;
+    if (!fs::exists(legacy, ignored))
+        return std::nullopt;
+    try {
+        const std::optional<Engine::Voxel::WorldSave> saved = Engine::Voxel::loadWorldSave(legacy, Engine::Voxel::kDefaultWorldSeed);
+        if (!saved)
+            return std::nullopt;
+        const std::size_t columns = Engine::Voxel::importLegacyWorld(saved->edits, Engine::Voxel::kDefaultWorldSeed, storage);
+        storage.writeLevel(levelFor(saved->player));
+        if (!storage.flush())
+            throw std::runtime_error(storage.lastError());
+        const fs::path kept = unusedName(legacy.string() + ".imported");
+        fs::rename(legacy, kept);
+        std::fprintf(stderr, "%s was converted: %zu changed chunk columns now live in %s. The original is kept as %s.\n",
+                     legacy.string().c_str(), columns, storage.directory().string().c_str(), kept.string().c_str());
+        return saved->player;
+    } catch (const Engine::Voxel::OutdatedWorldSave&) {
+        const fs::path kept = unusedName(legacy.string() + ".old");
+        fs::rename(legacy, kept);
+        std::fprintf(stderr, "%s was made for older terrain; it is kept as %s and a new world is started.\n", legacy.string().c_str(),
+                     kept.string().c_str());
+    } catch (const std::exception& problem) {
+        const fs::path kept = unusedName(legacy.string() + ".damaged");
+        fs::rename(legacy, kept);
+        std::fprintf(stderr, "%s; it is kept as %s and a new world is started.\n", problem.what(), kept.string().c_str());
+    }
+    return std::nullopt;
+}
+
+Engine::Voxel::LevelData App::levelFor(const std::optional<Engine::Voxel::PlayerState>& player)
+{
+    Engine::Voxel::LevelData level;
+    level.seed = Engine::Voxel::kDefaultWorldSeed;
+    level.generatorVersion = Engine::Voxel::kGeneratorVersion;
+    level.lastPlayed = static_cast<std::int64_t>(std::time(nullptr));
+    level.player = player;
+    return level;
+}
+
 App::App()
 {
-    std::optional<Engine::Voxel::WorldSave> saved;
-    try {
-        saved = Engine::Voxel::loadWorldSave(kSaveFile, Engine::Voxel::kDefaultWorldSeed);
-    } catch (const Engine::Voxel::OutdatedWorldSave&) {
-        const std::filesystem::path backup = std::string(kSaveFile) + ".old";
-        std::filesystem::rename(kSaveFile, backup);
-        std::fprintf(stderr, "%s was made for older terrain; it is kept as %s and a new world is started.\n", kSaveFile,
-                     backup.string().c_str());
-    }
-    std::optional<Engine::Voxel::PlayerState> returning;
-    Engine::Voxel::WorldEdits edits;
-    if (saved) {
-        Engine::logInfo("Loaded {} changed blocks from {}", saved->edits.size(), kSaveFile);
-        returning = saved->player;
-        edits = std::move(saved->edits);
-    }
-    const Engine::Voxel::StarterWorldStats stats = world.initializeStarterWorld(Engine::Voxel::kDefaultWorldSeed, std::move(edits));
+    const std::optional<Engine::Voxel::PlayerState> returning = openWorld();
+    world.setStorage(&storage);
+    const Engine::Voxel::StarterWorldStats stats = world.initializeStarterWorld(Engine::Voxel::kDefaultWorldSeed);
     hud.hotbar = kHotbar;
 
     if (returning) {
@@ -363,42 +422,23 @@ bool App::playerNeedsSave(const Engine::Voxel::PlayerState& now, bool finish) co
 void App::saveEdits(bool finish)
 {
     using Clock = std::chrono::steady_clock;
-    if (pendingSave.valid()) {
-        if (!finish && pendingSave.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-            return;
-        try {
-            pendingSave.get();
-            savedEditCount = pendingSaveCount;
-            savedPlayer = pendingSavePlayer;
-            hud.saveFailed = false;
-        } catch (const std::exception& error) {
-            std::fprintf(stderr, "Could not save the world: %s\n", error.what());
-            hud.saveFailed = true;
-        }
-    }
-
-    const Engine::Voxel::PlayerState now = playerState();
-    if (world.editCount() == savedEditCount && !playerNeedsSave(now, finish))
-        return;
     if (!finish && Clock::now() - lastSaveAttempt < kAutosaveInterval)
         return;
-    lastSaveAttempt = Clock::now();
 
-    Engine::Voxel::ChunkManager::EncodedEdits encoded = world.encodeEdits(Engine::Voxel::kDefaultWorldSeed, now);
-    pendingSaveCount = encoded.editCount;
-    pendingSavePlayer = now;
-    pendingSave = std::async(std::launch::async, [data = std::move(encoded.data)] { Engine::Voxel::writeWorldFile(kSaveFile, data); });
-    if (finish) {
-        try {
-            pendingSave.get();
-            savedEditCount = pendingSaveCount;
-            savedPlayer = pendingSavePlayer;
-            hud.saveFailed = false;
-        } catch (const std::exception& error) {
-            std::fprintf(stderr, "Could not save the world: %s\n", error.what());
-            hud.saveFailed = true;
-        }
+    const Engine::Voxel::PlayerState now = playerState();
+    if (world.unsavedColumns() > 0 || playerNeedsSave(now, finish)) {
+        lastSaveAttempt = Clock::now();
+        world.saveModifiedColumns(finish ? std::numeric_limits<std::size_t>::max() : kColumnsPerAutosave);
+        storage.writeLevel(levelFor(now));
+        savedPlayer = now;
     }
+    if (finish) {
+        if (!storage.flush())
+            std::fprintf(stderr, "Could not save the world: %s\n", storage.lastError().c_str());
+        if (storage.damagedColumns() > 0)
+            std::fprintf(stderr, "%zu saved chunk columns could not be read and were regenerated.\n", storage.damagedColumns());
+    }
+    hud.saveFailed = !storage.lastError().empty();
 }
 
 void App::run()

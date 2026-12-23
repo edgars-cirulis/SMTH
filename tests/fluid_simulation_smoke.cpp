@@ -7,6 +7,8 @@
 #include "engine/voxel/FluidSimulation.hpp"
 #include "engine/voxel/Fluids.hpp"
 
+#include "TempWorld.hpp"
+
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
@@ -332,7 +334,10 @@ void testWaterWaitsForUnloadedNeighbours()
 
 void testChangesAreReportedAndSaved()
 {
+    Testing::TempFolder folder("csos_fluid_simulation_world");
+    WorldStorage storage(folder.path());
     Arena a;
+    a.world.setStorage(&storage);
     assert(a.world.takeChanges().empty());
     a.put(0, 0, 0, Blocks::Water);
     std::size_t reported = 0;
@@ -347,10 +352,10 @@ void testChangesAreReportedAndSaved()
     }
     assert(reported > 20);
     assert(a.world.takeChanges().empty());
-    const WorldEdits edits = a.world.edits();
-    const auto* column = edits.column(floorDiv(a.x0, ChunkSize), floorDiv(a.z0, ChunkSize));
-    assert(column);
-    assert(column->at({ a.x0 + 1, a.y0, a.z0 }) == flowingWater(7));
+    assert(a.world.unsavedColumns() > 0);
+    assert(a.world.saveModifiedColumns() == 0);
+    assert(storage.flush());
+    assert(Testing::savedBlock(storage, a.x0 + 1, a.y0, a.z0) == flowingWater(7));
 }
 
 void testWorkPerMoveIsBounded()

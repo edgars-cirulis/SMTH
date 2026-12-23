@@ -7,6 +7,7 @@
 #include "engine/voxel/GreedyMesher.hpp"
 #include "engine/voxel/Raycast.hpp"
 #include "engine/voxel/WorldSave.hpp"
+#include "engine/voxel/WorldStorage.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -89,18 +90,21 @@ void discard(const std::filesystem::path& file)
     std::filesystem::remove(file, ignored);
 }
 
-void testPersistence(const std::filesystem::path& file)
+void testPersistence(const std::filesystem::path& folder)
 {
-    discard(file);
-    assert(!loadWorld(file, kDefaultWorldSeed));
+    std::filesystem::remove_all(folder);
 
     int groundY = WorldMaxY;
     int originX = 0;
     int originZ = 0;
     {
+        WorldStorage storage(folder);
         ChunkManager manager(1);
+        manager.setStorage(&storage);
         const StarterWorldStats stats = manager.initializeStarterWorld();
-        assert(manager.edits().size() == 0 && manager.editCount() == 0);
+        const std::size_t starterColumns = manager.unsavedColumns();
+        assert(starterColumns > 0 && manager.editCount() == 0);
+        assert(manager.saveModifiedColumns() == 0);
         originX = floorDiv(stats.spawnX, ChunkSize) * ChunkSize;
         originZ = floorDiv(stats.spawnZ, ChunkSize) * ChunkSize;
         const int x = originX + 8;
@@ -112,30 +116,44 @@ void testPersistence(const std::filesystem::path& file)
         assert(manager.setBlock(x, groundY, z, Air));
         assert(manager.setBlock(x, 200, z, Blocks::Brick));
         assert(!manager.setBlock(x, 200, z, Blocks::Brick));
-        assert(manager.edits().size() == 2 && manager.editCount() == 2);
+        assert(manager.unsavedColumns() == 1 && manager.editCount() == 2);
 
         const Int3 away{ floorDiv(originX, ChunkSize) + 10, 0, floorDiv(originZ, ChunkSize) };
         manager.loadAround(away, 1);
+        assert(manager.unsavedColumns() == 0);
+        assert(storage.readColumn(floorDiv(x, ChunkSize), floorDiv(z, ChunkSize)));
         assert(manager.setBlock(originX + 165, 120, originZ + 5, Blocks::Sand));
+        assert(manager.unsavedColumns() == 1);
 
         moveAwayAndBack(manager, { floorDiv(originX, ChunkSize), 0, floorDiv(originZ, ChunkSize) });
+        assert(manager.unsavedColumns() == 0);
         assert(manager.getBlock(x, groundY, z) == Air);
         assert(manager.getBlock(x, 200, z) == Blocks::Brick);
 
-        saveWorld(file, kDefaultWorldSeed, manager.edits());
-        saveWorld(file, kDefaultWorldSeed, manager.edits());
+        assert(manager.saveModifiedColumns() == 0);
+        assert(storage.flush());
     }
 
+    WorldStorage storage(folder);
     ChunkManager manager(1);
-    auto saved = loadWorld(file, kDefaultWorldSeed);
-    assert(saved && saved->size() == 3);
-    manager.initializeStarterWorld(kDefaultWorldSeed, std::move(*saved));
+    manager.setStorage(&storage);
+    manager.initializeStarterWorld();
     assert(manager.getBlock(originX + 8, groundY, originZ + 8) == Air);
     assert(manager.getBlock(originX + 8, 200, originZ + 8) == Blocks::Brick);
     assert(manager.getBlock(originX + 165, 120, originZ + 5) == Air);
     manager.loadAround({ floorDiv(originX, ChunkSize) + 10, 0, floorDiv(originZ, ChunkSize) }, 1);
     assert(manager.getBlock(originX + 165, 120, originZ + 5) == Blocks::Sand);
-    assert(manager.edits().size() == 3);
+    assert(manager.unsavedColumns() == 0 && manager.editCount() == 0);
+    std::filesystem::remove_all(folder);
+}
+
+void makeLegacySave(const std::filesystem::path& file)
+{
+    WorldEdits edits;
+    edits.set({ 3, 100, 3 }, Blocks::Brick);
+    edits.set({ 4, 100, 3 }, Blocks::Glowstone);
+    edits.set({ 400, 90, -33 }, Blocks::Sand);
+    saveWorld(file, kDefaultWorldSeed, edits);
 }
 
 bool refuses(const std::filesystem::path& file, std::uint32_t seed)
@@ -170,6 +188,7 @@ void testOutdatedSave(const std::filesystem::path& file)
 
 void testDamagedSaves(const std::filesystem::path& file)
 {
+    makeLegacySave(file);
     assert(refuses(file, kDefaultWorldSeed + 1));
     std::filesystem::resize_file(file, std::filesystem::file_size(file) - 1);
     assert(refuses(file, kDefaultWorldSeed));
@@ -187,38 +206,27 @@ std::string readAll(const std::filesystem::path& file)
 
 void testEncodeThenWrite(const std::filesystem::path& file)
 {
-    ChunkManager manager(1);
-    manager.initializeStarterWorld(kDefaultWorldSeed);
-    manager.loadAround({ 0, 0, 0 }, 1);
-    assert(manager.setBlock(3, 100, 3, Blocks::Brick));
-    assert(manager.setBlock(4, 100, 3, Blocks::Glowstone));
+    WorldEdits edits;
+    edits.set({ 3, 100, 3 }, Blocks::Brick);
+    edits.set({ 4, 100, 3 }, Blocks::Glowstone);
+    const std::string data = encodeWorld(kDefaultWorldSeed, edits);
+    assert(!data.empty());
 
-    const ChunkManager::EncodedEdits encoded = manager.encodeEdits(kDefaultWorldSeed);
-    assert(encoded.editCount == 2 && !encoded.data.empty());
-    assert(manager.setBlock(5, 100, 3, Blocks::Stone));
-    assert(manager.editCount() == 3);
-
-    writeWorldFile(file, encoded.data);
+    writeWorldFile(file, data);
     const auto loaded = loadWorld(file, kDefaultWorldSeed);
     assert(loaded && loaded->size() == 2);
     assert(loaded->column(0, 0) && loaded->column(0, 0)->at({ 3, 100, 3 }) == Blocks::Brick);
     assert(loaded->column(0, 0)->at({ 4, 100, 3 }) == Blocks::Glowstone);
 
     const std::filesystem::path other = file.string() + ".other";
-    WorldEdits edits;
-    edits.set({ 3, 100, 3 }, Blocks::Brick);
-    edits.set({ 4, 100, 3 }, Blocks::Glowstone);
     saveWorld(other, kDefaultWorldSeed, edits);
-    const std::string first = readAll(file);
-    const std::string second = readAll(other);
-    assert(first.size() == encoded.data.size());
-    assert(first == encoded.data);
-    assert(second.size() == first.size());
+    assert(readAll(file) == data);
+    assert(readAll(other).size() == data.size());
     discard(other);
 
     bool threw = false;
     try {
-        writeWorldFile(std::filesystem::temp_directory_path() / "csos_no_such_folder" / "world.sav", encoded.data);
+        writeWorldFile(std::filesystem::temp_directory_path() / "csos_no_such_folder" / "world.sav", data);
     } catch (const std::exception&) {
         threw = true;
     }
@@ -304,7 +312,7 @@ void testRefusedEdits()
     assert(!manager.setBlock(0, WorldMaxY + 1, 0, Blocks::Stone));
     assert(!manager.setBlock(0, WorldMinY - 1, 0, Blocks::Stone));
     assert(!manager.setBlock(400 * ChunkSize, 70, 400 * ChunkSize, Blocks::Stone));
-    assert(manager.editCount() == 0 && manager.edits().size() == 0);
+    assert(manager.editCount() == 0 && manager.unsavedColumns() == 0);
 }
 }
 
@@ -314,7 +322,7 @@ int main()
     testDiagonalNeighbour();
     testEditedChunksJumpTheQueue();
     const std::filesystem::path file = std::filesystem::temp_directory_path() / "csos_block_editing_smoke.sav";
-    testPersistence(file);
+    testPersistence(std::filesystem::temp_directory_path() / "csos_block_editing_world");
     testDamagedSaves(file);
     testOutdatedSave(file);
     testEncodeThenWrite(file);

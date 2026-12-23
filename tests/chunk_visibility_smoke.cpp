@@ -47,7 +47,7 @@ FaceConnectivity connectivityOf(const VoxelWorld& world, Int3 coord)
     return computeFaceConnectivity(world.snapshotChunk(coord));
 }
 
-constexpr int kMinusX = 0, kPlusX = 1, kMinusY = 2, kPlusY = 3, kMinusZ = 4, kPlusZ = 5;
+constexpr int kMinusX = 0, kPlusX = 1, kPlusY = 3, kMinusZ = 4, kPlusZ = 5;
 
 void testConnectivity()
 {

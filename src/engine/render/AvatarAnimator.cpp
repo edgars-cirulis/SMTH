@@ -153,12 +153,12 @@ AvatarAnimator::Angles AvatarAnimator::swimAngles() const
 
     crawling(AvatarPart::Pelvis).x = 1.25f;
     crawling(AvatarPart::Torso).x = 0.08f;
-    crawling(AvatarPart::LeftUpperArm) = { -swimPhase, 0.0f, 0.10f };
-    crawling(AvatarPart::RightUpperArm) = { -(swimPhase + kPi), 0.0f, -0.10f };
-    crawling(AvatarPart::LeftForearm).x = -0.35f - 0.35f * std::max(0.0f, std::sin(swimPhase));
-    crawling(AvatarPart::RightForearm).x = -0.35f - 0.35f * std::max(0.0f, -std::sin(swimPhase));
+    crawling(AvatarPart::LeftUpperArm).z = 0.10f;
+    crawling(AvatarPart::RightUpperArm).z = -0.10f;
+    crawling(AvatarPart::LeftForearm).x = -0.35f - 0.35f * std::max(0.0f, std::sin(crawlPhase));
+    crawling(AvatarPart::RightForearm).x = -0.35f - 0.35f * std::max(0.0f, -std::sin(crawlPhase));
     for (int side = 0; side < 2; ++side) {
-        const float theta = 3.0f * swimPhase + float(side) * kPi;
+        const float theta = 3.0f * crawlPhase + float(side) * kPi;
         const AvatarPart thigh = side == 0 ? AvatarPart::RightThigh : AvatarPart::LeftThigh;
         const AvatarPart shin = side == 0 ? AvatarPart::RightShin : AvatarPart::LeftShin;
         const AvatarPart foot = side == 0 ? AvatarPart::RightFoot : AvatarPart::LeftFoot;
@@ -170,6 +170,8 @@ AvatarAnimator::Angles AvatarAnimator::swimAngles() const
     Angles result{};
     for (std::size_t i = 0; i < result.size(); ++i)
         result[i] = glm::mix(tread[i], crawlPose[i], crawl);
+    result[index(AvatarPart::LeftUpperArm)].x = armAngle[0];
+    result[index(AvatarPart::RightUpperArm)].x = armAngle[1];
     return result;
 }
 
@@ -205,13 +207,27 @@ void AvatarAnimator::update(float seconds, const AvatarMotion& motion)
     air = approach(air, airborne ? 1.0f : 0.0f, 10.0f, dt);
     fly = approach(fly, motion.flying ? 1.0f : 0.0f, 6.0f, dt);
     swim = approach(swim, swimming ? 1.0f : 0.0f, 6.0f, dt);
-    crawl = approach(crawl, swimming && motion.swimSprinting ? 1.0f : 0.0f, 5.0f, dt);
+    const bool crawling = swimming && motion.swimSprinting && direction > 0.0f && swim > 0.9f;
+    if (crawling && crawl < 0.03f)
+        crawlPhase = wrapAngle(armAngle[0]);
+    crawl = approach(crawl, crawling ? 1.0f : 0.0f, 10.0f, dt);
     ground = approach(ground, motion.grounded && !motion.flying && !swimming ? 1.0f : 0.0f, 14.0f, dt);
 
     const float run = smoothRange(4.8f, 5.6f, speed) * (1.0f - air) * (1.0f - fly);
     const float cycleLength = 2.0f + 0.1f * speed;
     phase = std::fmod(phase + kTwoPi * speed * dt / cycleLength, kTwoPi * 8.0f);
-    swimPhase = std::fmod(swimPhase + dt * (crawl > 0.5f ? 3.2f + 0.4f * speed : 1.9f + 0.3f * speed), kTwoPi * 8.0f);
+    swimPhase = std::fmod(swimPhase + dt * (1.9f + 0.3f * speed), kTwoPi);
+    const float strokeRate = crawling ? 3.2f + 0.4f * speed : 0.0f;
+    crawlPhase = wrapAngle(crawlPhase + dt * strokeRate);
+    const float treadSwing = 0.3f * std::cos(swimPhase);
+    const std::array<float, 2> armTarget =
+        crawling ? std::array<float, 2>{ crawlPhase, crawlPhase + kPi } : std::array<float, 2>{ -0.5f - treadSwing, -0.5f + treadSwing };
+    for (std::size_t i = 0; i < armAngle.size(); ++i) {
+        const float error = wrapAngle(armTarget[i] - armAngle[i]);
+        armAngle[i] += strokeRate * dt + error * (1.0f - std::exp(-7.0f * dt));
+        if (swim > 0.995f || swim < 0.005f || std::abs(armAngle[i]) > 3.0f * kTwoPi)
+            armAngle[i] = wrapAngle(armAngle[i]);
+    }
 
     const float stride = std::clamp(speed / 4.3f, 0.0f, 1.45f) * smoothRange(0.05f, 0.9f, speed) * (motion.sneaking ? 0.7f : 1.0f);
     const float idle = 1.0f - smoothRange(0.05f, 0.9f, speed);

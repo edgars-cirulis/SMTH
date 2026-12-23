@@ -289,6 +289,34 @@ void batchedEditsMatchFullRelight()
     }
 }
 
+void ignoredColumnsAreTreatedAsWalls()
+{
+    VoxelWorld world = makeFlatWorld(-1, 1);
+    for (int x = 14; x <= 17; ++x)
+        world.setBlock(x, 1, 0, Air);
+    Lighting::lightAll(world);
+    assert(sky(world, 15, 1, 0) == 0 && sky(world, 16, 1, 0) == 0);
+
+    for (int cy = 0; cy <= 1; ++cy) {
+        VoxelChunk* chunk = world.findChunk({ 1, cy, 0 });
+        assert(chunk);
+        std::fill(chunk->lightStorage().begin(), chunk->lightStorage().end(), kFullSkyLight);
+    }
+    const auto unlit = [](int x, int z) { return x == 1 && z == 0; };
+    world.setBlock(1, 10, 0, Blocks::Stone);
+    Lighting::updateAfterEdits(world, 1, 0, 1, 0, unlit);
+
+    for (int x = 14; x <= 15; ++x) {
+        assert(sky(world, x, 1, 0) == 0);
+        assert(blockLight(world, x, 1, 0) == 0);
+    }
+    assert(sky(world, 16, 1, 0) == 15);
+    assert(sky(world, 17, 1, 0) == 15);
+
+    Lighting::updateAfterEdits(world, 1, 0, 1, 0);
+    assert(sky(world, 15, 1, 0) > 0);
+}
+
 void deferredLightingMatchesImmediate()
 {
     ChunkManager immediate(1);
@@ -337,7 +365,7 @@ void editsOutsideTheLoadedWorldAreRefused()
 
     assert(manager.debugStats().activeChunks == chunksBefore);
     assert(manager.editCount() == editsBefore);
-    assert(manager.edits().size() == 0);
+    assert(manager.unsavedColumns() == 0);
 }
 }
 
@@ -352,6 +380,7 @@ int main()
     meshCarriesSmoothLight();
     breakingARoofLetsTheLightIn();
     batchedEditsMatchFullRelight();
+    ignoredColumnsAreTreatedAsWalls();
     deferredLightingMatchesImmediate();
     editsOutsideTheLoadedWorldAreRefused();
     std::cout << "Lighting smoke passed\n";

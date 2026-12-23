@@ -47,6 +47,30 @@ bool VoxelWorld::insertChunk(Int3 coord, VoxelChunk chunk)
     return true;
 }
 
+bool VoxelWorld::insertNode(ChunkNode&& node)
+{
+    if (node.empty())
+        return false;
+    const Int3 coord = node.key();
+    auto result = chunks.insert(std::move(node));
+    if (!result.inserted)
+        return false;
+    meshCandidates.insert(coord);
+    result.position->second.markMeshDirty();
+    markNeighboursDirty(coord);
+    return true;
+}
+
+VoxelWorld::ChunkNode VoxelWorld::extractNode(Int3 coord)
+{
+    ChunkNode node = chunks.extract(coord);
+    if (node.empty())
+        return node;
+    meshCandidates.erase(coord);
+    markNeighboursDirty(coord);
+    return node;
+}
+
 std::optional<VoxelChunk> VoxelWorld::extractChunk(Int3 coord)
 {
     auto node = chunks.extract(coord);

@@ -54,6 +54,8 @@ add_library(voxel_core STATIC
   src/engine/voxel/GravityBlocks.cpp
   src/engine/voxel/FluidSimulation.cpp
   src/engine/voxel/WorldSave.cpp
+  src/engine/voxel/WorldStorage.cpp
+  src/engine/voxel/LegacyWorldImport.cpp
 )
 arkvion_configure_target(voxel_core)
 target_link_libraries(voxel_core PUBLIC Threads::Threads)
@@ -213,9 +215,14 @@ if (BUILD_TESTING)
   arkvion_add_test(voxel_ao_smoke voxel_core)
   arkvion_add_test(chunk_manager_smoke voxel_core)
   arkvion_add_test(block_editing_smoke voxel_core)
+  arkvion_add_test(world_storage_smoke voxel_core)
+  arkvion_add_test(world_reload_smoke voxel_core)
   arkvion_add_test(lighting_smoke voxel_core)
+  arkvion_add_test(lighting_async_smoke voxel_core)
   arkvion_add_test(gravity_blocks_smoke voxel_core)
   arkvion_add_test(fluid_simulation_smoke voxel_core)
+  arkvion_add_test(water_probe voxel_core)
+  arkvion_add_test(water_persistence_smoke voxel_core)
   arkvion_add_test(range_allocator_smoke engine_core)
   arkvion_add_test(settings_smoke engine_core)
   arkvion_add_test(packed_vertex_smoke voxel_core)

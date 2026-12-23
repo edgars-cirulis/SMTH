@@ -76,6 +76,7 @@ struct Float3 {
 };
 
 inline constexpr int kWaterDepthCap = 8;
+inline constexpr int kShoreDepth = 3;
 
 inline constexpr int kSubmergedCap = 4;
 

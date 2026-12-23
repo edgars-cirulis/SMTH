@@ -54,7 +54,6 @@ class ChunkRenderer {
 
     const std::vector<Render::Aabb>& bounds() const noexcept { return residentBounds; }
     const Render::GeometryStats& stats() const noexcept { return geometry; }
-    float nearestDistance(const glm::vec3& position) const;
 
    private:
     struct ChunkMesh {

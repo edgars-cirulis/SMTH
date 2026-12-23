@@ -399,6 +399,8 @@ float cellDepth(Cell c, uint pattern) {
             return c.axis == 1 ? 0.25 + 0.55 * cellRandom(c.id, 3u) : depthDefault(c);
         case PATTERN_GRASS_SIDE: {
             int rows;
+            if (c.axis == 1)
+                return 0.2 + 0.5 * valueNoise3(vec3(c.id) * 0.3, 13u);
             return stripAt(c, rows) ? 0.45 * cellRandom(c.id, 13u) : 0.55 + 0.45 * cellRandom(c.id, 14u);
         }
         case PATTERN_ORE:
@@ -653,7 +655,7 @@ float plantCoverage(MaterialRecord m, uint tile, vec2 uv, out uint pixelValue, o
 }
 
 float leafDetail(float aa) {
-    return 1.0 - smoothstep(0.50, 0.85, aa);
+    return 1.0 - smoothstep(0.35, 0.70, aa);
 }
 
 float leafCoverage(MaterialRecord m, vec3 world, vec3 normal, float footprint) {
@@ -790,6 +792,38 @@ float reliefSelfShadow(Cell hitCell, uint pattern, float amplitude, vec2 q, floa
     return 1.0 - 0.85 * shadow;
 }
 
+Pattern filteredPattern(Cell hit, uint pattern, vec2 plane, float aa, out float detail) {
+    float spread = smoothstep(0.12, 0.30, aa) * (1.0 - smoothstep(1.4, 2.2, aa));
+    float density = (1.0 + spread) / max(aa * aa, 0.0001);
+    detail = clamp(density, 0.0, 1.0);
+    detail *= sqrt(detail);
+
+    vec2 reach = vec2(0.25, 0.18) * (aa * spread);
+    ivec2 first = spread > 0.0 ? ivec2(floor(plane - reach)) : hit.pid;
+    ivec2 second = ivec2(floor(plane + reach));
+    float secondShare = (spread > 0.0 && second != first) ? 0.5 * spread : 0.0;
+
+    Pattern sum;
+    sum.color = vec3(0.0);
+    sum.average = vec3(0.0);
+    sum.roughness = 0.0;
+    sum.metallic = 0.0;
+    sum.glow = 0.0;
+    sum.alpha = 1.0;
+    [[dont_unroll]] for (int i = 0; i < 2; ++i) {
+        float share = i == 0 ? 1.0 - secondShare : secondShare;
+        if (share <= 0.0)
+            continue;
+        Pattern q = evaluatePattern(cellOffset(hit, (i == 0 ? first : second) - hit.pid), pattern);
+        sum.color += q.color * share;
+        sum.average += q.average * share;
+        sum.roughness += q.roughness * share;
+        sum.metallic += q.metallic * share;
+        sum.glow += q.glow * share;
+    }
+    return sum;
+}
+
 Surface evaluateMaterial(uint tile, vec3 world, vec3 normal, vec2 uv, float footprint, vec3 viewDir, vec3 lightDir, float time) {
     MaterialRecord m = uMaterials.records[tile];
     uint pattern = uint(m.shape.z + 0.5);
@@ -812,12 +846,12 @@ Surface evaluateMaterial(uint tile, vec3 world, vec3 normal, vec2 uv, float foot
     c.plane = vec2(c.pid) + 0.5;
     c.layer = c.id[axis] + axis * 100003;
     c.aa = footprint * cells;
-    float fadeOut = smoothstep(0.50, 1.60, c.aa);
-    float detail = mix(1.0, 0.18 * (1.0 - smoothstep(1.2, 4.0, c.aa)), fadeOut);
+    float detail = 1.0;
     float referenceAa = footprint * 8.0;
     float bevelDetail = 1.0 - smoothstep(0.07, 0.28, referenceAa);
     float reliefFade = 1.0 - smoothstep(0.10, 0.34, referenceAa);
-    float amplitude = m.extra.w * 0.2 * cells * reliefFade;
+    float grazing = smoothstep(0.08, 0.40, dot(viewDir, normal));
+    float amplitude = m.extra.w * 0.2 * cells * reliefFade * mix(0.35, 1.0, grazing);
 
     Cell hitCell = c;
     vec2 hitPlane = planeRaw;
@@ -830,7 +864,7 @@ Surface evaluateMaterial(uint tile, vec3 world, vec3 normal, vec2 uv, float foot
 
     if (amplitude > 0.02) {
         vec2 viewPlane = axis == 0 ? viewDir.zy : (axis == 1 ? viewDir.xz : viewDir.xy);
-        float viewNormal = max(dot(viewDir, normal), 0.14);
+        float viewNormal = max(dot(viewDir, normal), 0.28);
         ReliefHit h = marchRelief(c, pattern, amplitude, planeRaw, -viewPlane / viewNormal, normal);
         hitCell = h.cell;
         hitPlane = h.plane;
@@ -866,7 +900,7 @@ Surface evaluateMaterial(uint tile, vec3 world, vec3 normal, vec2 uv, float foot
         occlusion = 1.0 - 0.30 * m.extra.z * bevelDetail * groove;
     }
 
-    Pattern p = evaluatePattern(hitCell, pattern);
+    Pattern p = filteredPattern(hitCell, pattern, hitPlane, c.aa, detail);
 
     float heightTone = mix(0.94, mix(0.72, 1.08, 1.0 - topFraction), reliefFade);
     Surface s;

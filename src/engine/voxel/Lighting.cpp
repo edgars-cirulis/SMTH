@@ -68,7 +68,7 @@ bool allZero(const std::uint8_t* data, std::size_t count) noexcept
     return any == 0;
 }
 
-std::vector<Int3> relight(VoxelWorld& world, const Rect& region, int margin)
+std::vector<Int3> relight(VoxelWorld& world, const Rect& region, int margin, const Lighting::ColumnFilter& ignored)
 {
     const Rect volume{ region.x0 - margin, region.z0 - margin, region.x1 + margin, region.z1 + margin };
     const int cx0 = floorDiv(volume.x0, ChunkSize);
@@ -89,6 +89,8 @@ std::vector<Int3> relight(VoxelWorld& world, const Rect& region, int margin)
     int highestLayer = WorldMinChunkY - 1;
     for (int cz = cz0; cz <= cz1; ++cz) {
         for (int cx = cx0; cx <= cx1; ++cx) {
+            if (ignored && ignored(cx, cz))
+                continue;
             for (int cy = WorldMinChunkY; cy <= WorldMaxChunkY; ++cy) {
                 VoxelChunk* chunk = world.findChunk({ cx, cy, cz });
                 if (!chunk)
@@ -344,23 +346,23 @@ std::vector<Int3> Lighting::lightAll(VoxelWorld& world)
         }
         all = { std::min(all.x0, column.x0), std::min(all.z0, column.z0), std::max(all.x1, column.x1), std::max(all.z1, column.z1) };
     }
-    return relight(world, all, 0);
+    return relight(world, all, 0, {});
 }
 
-std::vector<Int3> Lighting::lightColumn(VoxelWorld& world, int columnX, int columnZ)
+std::vector<Int3> Lighting::lightColumn(VoxelWorld& world, int columnX, int columnZ, const ColumnFilter& ignored)
 {
     const Rect column{ columnX * ChunkSize, columnZ * ChunkSize, columnX * ChunkSize + ChunkSize - 1, columnZ * ChunkSize + ChunkSize - 1 };
-    return relight(world, column, kReach);
+    return relight(world, column, kReach, ignored);
 }
 
-std::vector<Int3> Lighting::updateAfterEdit(VoxelWorld& world, int x, int y, int z)
+std::vector<Int3> Lighting::updateAfterEdit(VoxelWorld& world, int x, int y, int z, const ColumnFilter& ignored)
 {
     (void)y;
-    return relight(world, { x - kReach, z - kReach, x + kReach, z + kReach }, 1);
+    return relight(world, { x - kReach, z - kReach, x + kReach, z + kReach }, 1, ignored);
 }
 
-std::vector<Int3> Lighting::updateAfterEdits(VoxelWorld& world, int minX, int minZ, int maxX, int maxZ)
+std::vector<Int3> Lighting::updateAfterEdits(VoxelWorld& world, int minX, int minZ, int maxX, int maxZ, const ColumnFilter& ignored)
 {
-    return relight(world, { minX - kReach, minZ - kReach, maxX + kReach, maxZ + kReach }, 1);
+    return relight(world, { minX - kReach, minZ - kReach, maxX + kReach, maxZ + kReach }, 1, ignored);
 }
 }

@@ -403,7 +403,7 @@ inline constexpr std::array<detail::MaterialEntry, kBlockTileCount> kMaterialEnt
     { BlockTile::CoarseDirt, detail::speckle(0x3e1d10, 0x5c3018, 0.5f, 0x6c6258, 0.10f) },
     { BlockTile::OakPlanks, detail::planks(0xa8662f, 0xc9864a, 0x5c3219) },
     { BlockTile::DarkOakPlanks, detail::planks(0x4e2815, 0x6a3a1e, 0x26120a) },
-    { BlockTile::SnowyGrass, detail::sideStrip(0x6e3a1f, 0x8f5230, 0xe6f0fb, 0xf8fbff, 2.0f, 0) },
+    { BlockTile::SnowyGrass, detail::withRelief(detail::sideStrip(0x6e3a1f, 0x8f5230, 0xe6f0fb, 0xf8fbff, 2.0f, 0), 0.3f) },
     { BlockTile::AetherCrystalOre, detail::ore(0x1c2a3c, 0x2c4058, 0x23b6dd, 0x8af0ff, 0.5f, 0.15f, 0.1f, 1.4f) },
     { BlockTile::ShortGrass, detail::plant(0x3f7a14, 0x6aa828) },
     { BlockTile::TallGrass, detail::plant(0x3b7412, 0x68a626) },

@@ -228,15 +228,74 @@ int main()
         const VoxelVertex& vertex = basinMesh.vertices[index];
         if (vertex.normal.y > 0.5f) {
             assert(vertex.position.y > 3.5f && vertex.position.y <= 3.0f + 14.0f / 16.0f);
-            const bool shore =
-                vertex.position.x == 0.0f || vertex.position.x == 3.0f || vertex.position.z == 0.0f || vertex.position.z == 3.0f;
-            assert(vertex.waterDepth == (shore ? 0 : 3));
+            assert(vertex.waterDepth == 3);
             ++surfaceVertices;
         } else {
             assert(vertex.waterDepth == kWaterDepthCap);
         }
     }
     assert(surfaceVertices > 0);
+
+    VoxelWorld shallow;
+    for (int z = 0; z < 3; ++z) {
+        for (int x = 0; x < 3; ++x) {
+            shallow.setBlock(x, 0, z, Blocks::Sand);
+            for (int y = 1; y <= 2; ++y)
+                shallow.setBlock(x, y, z, Blocks::Water);
+        }
+    }
+    const auto shallowMesh = GreedyMesher::build(shallow, { 0, 0, 0 });
+    int shallowVertices = 0;
+    for (const std::uint32_t index : shallowMesh.waterIndices) {
+        const VoxelVertex& vertex = shallowMesh.vertices[index];
+        if (vertex.normal.y <= 0.5f)
+            continue;
+        const bool shore = vertex.position.x == 0.0f || vertex.position.x == 3.0f || vertex.position.z == 0.0f || vertex.position.z == 3.0f;
+        assert(vertex.waterDepth == (shore ? 0 : 2));
+        ++shallowVertices;
+    }
+    assert(shallowVertices > 0);
+
+    VoxelWorld roofed;
+    for (int z = 0; z < 7; ++z) {
+        for (int x = 0; x < 7; ++x) {
+            roofed.setBlock(x, 0, z, Blocks::Sand);
+            for (int y = 1; y <= 3; ++y)
+                roofed.setBlock(x, y, z, Blocks::Water);
+        }
+    }
+    for (int z = 2; z <= 4; ++z)
+        for (int x = 2; x <= 4; ++x)
+            roofed.setBlock(x, 4, z, Blocks::Wood);
+    const auto roofedMesh = GreedyMesher::build(roofed, { 0, 0, 0 });
+    int coveredSurface = 0;
+    for (const std::uint32_t index : roofedMesh.waterIndices) {
+        const VoxelVertex& vertex = roofedMesh.vertices[index];
+        if (vertex.normal.y > 0.5f && vertex.position.x == 3.0f && vertex.position.z == 3.0f && vertex.position.y < 4.0f)
+            ++coveredSurface;
+    }
+    assert(coveredSurface > 0);
+
+    VoxelWorld walled;
+    for (int z = 0; z < 5; ++z) {
+        for (int x = 0; x < 5; ++x) {
+            walled.setBlock(x, 0, z, Blocks::Sand);
+            for (int y = 1; y <= 4; ++y)
+                walled.setBlock(x, y, z, x == 2 && z == 2 ? Blocks::Dirt : Blocks::Water);
+        }
+    }
+    const auto walledMesh = GreedyMesher::build(walled, { 0, 0, 0 });
+    int nearWall = 0;
+    for (const std::uint32_t index : walledMesh.waterIndices) {
+        const VoxelVertex& vertex = walledMesh.vertices[index];
+        if (vertex.normal.y <= 0.5f)
+            continue;
+        if (vertex.position.x >= 2.0f && vertex.position.x <= 3.0f && vertex.position.z >= 2.0f && vertex.position.z <= 3.0f) {
+            assert(vertex.waterDepth >= kShoreDepth);
+            ++nearWall;
+        }
+    }
+    assert(nearWall > 0);
 
     int bedVertices = 0;
     for (const std::uint32_t index : basinMesh.indices) {
