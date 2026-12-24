@@ -7,14 +7,15 @@
 namespace Engine::Voxel {
 void GravityBlocks::notify(Int3 position)
 {
-    pending.push_back(position);
-    pending.push_back({ position.x, position.y + 1, position.z });
+    pending.push_back({ position });
+    pending.push_back({ { position.x, position.y + 1, position.z } });
 }
 
 std::size_t GravityBlocks::step(ChunkManager& world, const std::function<bool(Int3)>& blocked)
 {
-    std::vector<Int3> queue;
+    std::vector<Entry> queue;
     queue.swap(pending);
+    landings.clear();
 
     std::size_t moved = 0;
     for (std::size_t i = 0; i < queue.size(); ++i) {
@@ -22,7 +23,7 @@ std::size_t GravityBlocks::step(ChunkManager& world, const std::function<bool(In
             pending.insert(pending.end(), queue.begin() + static_cast<std::ptrdiff_t>(i), queue.end());
             break;
         }
-        const Int3 at = queue[i];
+        const Int3 at = queue[i].cell;
         const BlockId id = world.getBlock(at.x, at.y, at.z);
         if (!blockDefinition(id).affectedByGravity)
             continue;
@@ -31,18 +32,21 @@ std::size_t GravityBlocks::step(ChunkManager& world, const std::function<bool(In
         if (below.y < WorldMinY)
             continue;
         const BlockId under = world.getBlock(below.x, below.y, below.z);
-        if (!isOpenCell(under) && !isWater(under))
+        if (!isOpenCell(under) && !isWater(under)) {
+            if (queue[i].falling)
+                landings.push_back({ at, Air, id });
             continue;
+        }
         if (blocked && blocked(below)) {
-            pending.push_back(at);
+            pending.push_back(queue[i]);
             continue;
         }
         if (!world.setBlock(below.x, below.y, below.z, id, ChunkManager::LightUpdate::Later))
             continue;
         world.setBlock(at.x, at.y, at.z, Air, ChunkManager::LightUpdate::Later);
         ++moved;
-        pending.push_back(below);
-        pending.push_back({ at.x, at.y + 1, at.z });
+        pending.push_back({ below, true });
+        pending.push_back({ { at.x, at.y + 1, at.z } });
     }
     world.updateLight();
     return moved;

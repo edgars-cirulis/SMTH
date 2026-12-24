@@ -150,6 +150,39 @@ void applyWeather(SkyState& state, float overcast, float precipitation)
     sky.hazeHeight *= 1.0f + 0.30f * falling;
 }
 
+void applyThunder(SkyState& state, float thunder)
+{
+    const float dark = std::clamp(thunder, 0.0f, 1.0f);
+    if (dark <= 0.0f)
+        return;
+    Atmosphere& sky = state.atmosphere;
+    const glm::vec3 slate{ 0.86f, 0.94f, 1.0f };
+    sky.horizon *= glm::mix(glm::vec3(1.0f), slate * 0.46f, dark);
+    sky.zenith *= glm::mix(glm::vec3(1.0f), slate * 0.36f, dark);
+    sky.fog *= glm::mix(glm::vec3(1.0f), slate * 0.52f, dark);
+    sky.ambientSky *= 1.0f - 0.26f * dark;
+    sky.ambientGround *= 1.0f - 0.16f * dark;
+    state.light.intensity *= 1.0f - 0.55f * dark;
+    sky.airLight *= 1.0f - 0.60f * dark;
+    sky.fogScale *= 1.0f - 0.05f * dark;
+}
+
+void applyLightning(SkyState& state, float flash)
+{
+    const float level = std::clamp(flash, 0.0f, 1.0f);
+    if (level <= 0.0f)
+        return;
+    Atmosphere& sky = state.atmosphere;
+    const glm::vec3 glow{ 0.62f, 0.70f, 1.0f };
+    const float lit = level * level * std::sqrt(level);
+    sky.zenith += glow * (0.46f * lit);
+    sky.horizon += glow * (0.70f * lit);
+    sky.fog += glow * (0.50f * lit);
+    sky.ambientSky += glow * (1.50f * lit);
+    sky.ambientGround += glow * (0.65f * lit);
+    sky.starVisibility *= 1.0f - level;
+}
+
 glm::vec3 underwaterFogColor(float dayAmount)
 {
     return glm::vec3(0.035f, 0.17f, 0.25f) * (0.10f + 0.90f * dayAmount);

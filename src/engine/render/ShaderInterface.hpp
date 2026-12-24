@@ -30,6 +30,12 @@ struct FrameUniforms {
     glm::vec4 weatherSky{ 0.0f };
     glm::vec4 airLight{ 0.0f };
     glm::vec4 airDirection{ 0.0f };
+    glm::vec4 wind{ 0.0f };
+    glm::vec4 windDrift{ 0.0f };
+    glm::vec4 storm{ 0.0f };
+    glm::vec4 strikeA{ 0.0f };
+    glm::vec4 strikeB{ 0.0f };
+    glm::vec4 strikeInfo{ 0.0f };
 };
 static_assert(offsetof(FrameUniforms, cascadeViewProj) == 128);
 static_assert(offsetof(FrameUniforms, cameraPosition) == 384);
@@ -37,7 +43,8 @@ static_assert(offsetof(FrameUniforms, cascadeSplits) == 432);
 static_assert(offsetof(FrameUniforms, cameraNear) == 448);
 static_assert(offsetof(FrameUniforms, debugView) == 460);
 static_assert(offsetof(FrameUniforms, skyZenith) == 464);
-static_assert(sizeof(FrameUniforms) == 640);
+static_assert(offsetof(FrameUniforms, wind) == 640);
+static_assert(sizeof(FrameUniforms) == 736);
 
 struct MaterialRecord {
     glm::vec4 base0{ 0.0f };
@@ -56,9 +63,9 @@ struct MaterialBlock {
     glm::uvec4 sprites[Voxel::kPlantTileCount * kSpriteVectors]{};
 };
 static_assert(sizeof(MaterialBlock) == Voxel::kBlockTileCount * 96 + Voxel::kPlantTileCount * kSpriteVectors * 16);
-static_assert(sizeof(MaterialBlock) <= 16384);
 
 inline constexpr std::size_t kAvatarPartCount = 15;
+inline constexpr std::size_t kMaxProps = 192;
 
 struct AvatarInstance {
     glm::vec4 rotation{ 0.0f, 0.0f, 0.0f, 1.0f };
@@ -102,15 +109,26 @@ static_assert(sizeof(SkyPush) == 128);
 struct PostPush {
     glm::vec2 texelSize{};
     float bloomStrength = 0.0f;
-    float vignette = 0.0f;
     std::uint32_t debugView = 0;
     std::uint32_t manualSrgb = 0;
-    float time = 0.0f;
     float threshold = 1.0f;
     float knee = 0.5f;
     std::uint32_t prefilter = 0;
 };
-static_assert(sizeof(PostPush) == 40);
+static_assert(sizeof(PostPush) == 32);
+
+struct EffectPush {
+    glm::mat4 reproject{ 1.0f };
+    glm::vec4 projection{ 1.0f };
+    glm::vec4 depthTerms{ 0.0f };
+    glm::vec2 texelSize{ 1.0f };
+    float historyWeight = 0.0f;
+    std::uint32_t flags = 0;
+    glm::vec4 reflection{ 0.0f };
+};
+static_assert(sizeof(EffectPush) == 128);
+inline constexpr std::uint32_t kEffectHistoryValid = 1u;
+inline constexpr std::uint32_t kEffectBlurVertical = 4u;
 
 struct OutlinePush {
     glm::mat4 viewProj{ 1.0f };
@@ -118,8 +136,9 @@ struct OutlinePush {
     glm::vec4 camera{ 0.0f };
     glm::vec2 viewport{ 1.0f };
     glm::vec2 unused{ 0.0f };
+    glm::vec4 size{ 1.0f, 1.0f, 1.0f, 0.0f };
 };
-static_assert(sizeof(OutlinePush) == 112);
+static_assert(sizeof(OutlinePush) == 128);
 inline constexpr std::uint32_t kOutlineVertexCount = 12 * 6;
 
 struct OverlayPush {

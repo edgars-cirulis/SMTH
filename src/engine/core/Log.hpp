@@ -7,11 +7,17 @@
 
 namespace Engine {
 template <typename... Args>
+void logWarning(std::format_string<Args...> format, Args&&... args)
+{
+    const std::string line = std::format(format, std::forward<Args>(args)...);
+    std::fprintf(stderr, "%s\n", line.c_str());
+}
+
+template <typename... Args>
 void logInfo([[maybe_unused]] std::format_string<Args...> format, [[maybe_unused]] Args&&... args)
 {
 #if defined(ARKVION_DIAGNOSTICS)
-    const std::string line = std::format(format, std::forward<Args>(args)...);
-    std::fprintf(stderr, "%s\n", line.c_str());
+    logWarning(format, std::forward<Args>(args)...);
 #endif
 }
 }

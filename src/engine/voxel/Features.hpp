@@ -14,6 +14,8 @@ struct FeatureStats {
     std::size_t oreBlocks = 0;
     std::size_t plants = 0;
     std::size_t rockBlocks = 0;
+    std::size_t villagePieces = 0;
+    std::size_t pondBlocks = 0;
 };
 
 void placeOres(ColumnBuffer& column, const OverworldConfig& config, FeatureStats& stats);

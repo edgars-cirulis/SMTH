@@ -1,7 +1,6 @@
 #include "ChunkRenderer.hpp"
 
 #include "engine/core/Log.hpp"
-#include "engine/render/FaceCulling.hpp"
 #include "engine/voxel/PackedVertex.hpp"
 
 #include <algorithm>
@@ -17,9 +16,10 @@ namespace Engine::Gfx {
 using Voxel::Int3;
 
 namespace {
-constexpr std::size_t kListCount = static_cast<std::size_t>(DrawList::Count);
-static_assert(kListCount <= 8, "The membership of a chunk in the lists is kept in one byte");
 constexpr std::size_t kColumnsPerFrame = 4;
+constexpr std::size_t kMeshUploadsPerFrame = 8;
+constexpr std::size_t kMeshResultsPerFrame = 48;
+constexpr std::size_t kMaxOutstandingMeshJobs = 64;
 constexpr int kKeepMargin = 4;
 constexpr float kPlantRange = 112.0f;
 constexpr VkMemoryPropertyFlags kHostMemory = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -39,7 +39,7 @@ void ChunkRenderer::uploadAll()
 {
     world.scheduleDirtyMeshes(std::numeric_limits<std::size_t>::max());
     world.waitForMeshingIdle();
-    if (uploadCompletedMeshes(std::numeric_limits<std::size_t>::max()) != 0 || meshes.empty())
+    if (uploadCompletedMeshes(world.takeCompletedMeshResults()).failed != 0 || meshes.empty())
         throw std::runtime_error("Unable to build the chunk meshes of the starter world");
     uploader.submit();
 }
@@ -52,23 +52,26 @@ void ChunkRenderer::update(Int3 centerChunk)
         remove(coord);
         visibility.erase(coord);
     }
-    if (streaming.failedColumns != 0)
-        logInfo("{} terrain column(s) failed; retry is delayed", streaming.failedColumns);
-    uploadCompletedMeshes(8);
-    constexpr std::size_t kMaxOutstandingMeshJobs = 32;
+    for (std::size_t taken = 0, uploaded = 0; taken < kMeshResultsPerFrame && uploaded < kMeshUploadsPerFrame;) {
+        const std::vector<Voxel::ChunkMeshBuildResult> results = world.takeCompletedMeshResults(kMeshUploadsPerFrame - uploaded);
+        if (results.empty())
+            break;
+        taken += results.size();
+        uploaded += uploadCompletedMeshes(results).uploaded;
+    }
     const std::size_t outstanding = world.outstandingMeshJobs();
     if (outstanding < kMaxOutstandingMeshJobs)
         world.scheduleDirtyMeshes(kMaxOutstandingMeshJobs - outstanding);
     uploader.submit();
 }
 
-std::size_t ChunkRenderer::uploadCompletedMeshes(std::size_t maxResults)
+ChunkRenderer::UploadCount ChunkRenderer::uploadCompletedMeshes(std::span<const Voxel::ChunkMeshBuildResult> results)
 {
-    std::size_t failures = 0;
-    for (const Voxel::ChunkMeshBuildResult& result : world.takeCompletedMeshResults(maxResults)) {
+    UploadCount count;
+    for (const Voxel::ChunkMeshBuildResult& result : results) {
         if (!result.buildSucceeded) {
-            logInfo("Meshing failed for chunk ({}, {}, {})", result.coordinate.x, result.coordinate.y, result.coordinate.z);
-            ++failures;
+            logWarning("Meshing failed for chunk ({}, {}, {})", result.coordinate.x, result.coordinate.y, result.coordinate.z);
+            ++count.failed;
             continue;
         }
         if (!world.markMeshUploaded(result))
@@ -85,9 +88,10 @@ std::size_t ChunkRenderer::uploadCompletedMeshes(std::size_t maxResults)
 
         ChunkMesh mesh = upload(result.mesh);
         mesh.revisionToken = result.revisionToken;
-        meshes.emplace(result.coordinate, std::move(mesh));
+        meshes.emplace(result.coordinate, mesh);
+        ++count.uploaded;
     }
-    return failures;
+    return count;
 }
 
 ChunkRenderer::ChunkMesh ChunkRenderer::upload(const Voxel::VoxelMeshData& data)
@@ -140,9 +144,11 @@ void ChunkRenderer::prepareFrame(Int3 originChunk, const Render::Frustum& camera
 {
     residents.clear();
     residentBounds.clear();
+    nearestFirst.clear();
     geometry = {};
     residents.reserve(meshes.size());
     residentBounds.reserve(meshes.size());
+    nearestFirst.reserve(meshes.size());
 
     const Voxel::ChunkManager::StreamArea area = world.streamArea();
 
@@ -172,7 +178,8 @@ void ChunkRenderer::prepareFrame(Int3 originChunk, const Render::Frustum& camera
         std::uint8_t groups = Render::groupsFacing(box, eye);
         if (distanceSquared > kPlantRange * kPlantRange)
             groups = static_cast<std::uint8_t>(groups & ~(1u << Voxel::kPlantGroup));
-        residents.push_back({ &mesh, glm::vec4(offset, 0.0f), box, distanceSquared, visible, groups });
+        nearestFirst.push_back({ distanceSquared, static_cast<std::uint32_t>(residents.size()) });
+        residents.push_back({ &mesh, glm::vec4(offset, 0.0f), box, visible, groups });
         residentBounds.push_back(box);
 
         const std::size_t triangles = (mesh.indexCount + mesh.waterIndexCount) / 3;
@@ -186,8 +193,8 @@ void ChunkRenderer::prepareFrame(Int3 originChunk, const Render::Frustum& camera
             ++geometry.occludedChunks;
         }
     }
-    std::sort(residents.begin(), residents.end(),
-              [](const Resident& a, const Resident& b) { return a.distanceSquared < b.distanceSquared; });
+    std::sort(nearestFirst.begin(), nearestFirst.end(),
+              [](const Order& a, const Order& b) { return a.distanceSquared < b.distanceSquared; });
     geometry.residentBytes = static_cast<std::size_t>(arena.usedBytes());
     geometry.arenaBytes = static_cast<std::size_t>(arena.capacityBytes());
     geometry.arenaPages = arena.pageCount();
@@ -217,121 +224,80 @@ void ChunkRenderer::buildDrawLists(std::uint32_t slot,
 {
     FrameDraws& frame = frames[slot];
     const std::uint8_t shadowGroups = Render::groupsLitBy(towardsSun);
-    std::array<Render::IndexRange, Render::kMaxIndexRanges> ranges;
+    const std::uint32_t cascades = std::min<std::uint32_t>(Render::kShadowCascadeCount, static_cast<std::uint32_t>(cascadeViewProj.size()));
 
-    std::vector<std::uint8_t>& membership = membershipScratch;
-    membership.assign(residents.size(), 0);
-    std::vector<std::uint8_t>& visibleDraws = visibleDrawsScratch;
-    std::vector<std::uint8_t>& shadowDraws = shadowDrawsScratch;
-    visibleDraws.assign(residents.size(), 0);
-    shadowDraws.assign(residents.size(), 0);
-    const auto commandsInList = [&](std::size_t list, std::size_t resident) -> std::size_t {
-        if (list == static_cast<std::size_t>(DrawList::Water))
-            return 1;
-        return list == static_cast<std::size_t>(DrawList::Visible) ? visibleDraws[resident] : shadowDraws[resident];
+    for (std::vector<DrawItem>& items : drawItems)
+        items.clear();
+    std::array<Render::IndexRange, Render::kMaxIndexRanges> ranges;
+    const auto add = [&](DrawList list, std::uint32_t resident, std::uint8_t groups) {
+        const ChunkMesh& mesh = *residents[resident].mesh;
+        const std::size_t count = Render::rangesOf(mesh.firstIndex, mesh.groupStart, groups, ranges);
+        std::uint32_t indices = 0;
+        for (std::size_t r = 0; r < count; ++r) {
+            drawItems[static_cast<std::size_t>(list)].push_back({ resident, ranges[r] });
+            indices += ranges[r].count;
+        }
+        return indices;
     };
-    std::size_t entries = 0;
-    for (std::size_t i = 0; i < residents.size(); ++i) {
-        const Resident& resident = residents[i];
+
+    for (const Order& order : nearestFirst) {
+        const Resident& resident = residents[order.resident];
         const ChunkMesh& mesh = *resident.mesh;
-        std::uint8_t bits = 0;
-        if (resident.visible && mesh.indexCount > 0) {
-            const std::size_t count = Render::solidRanges(mesh.firstIndex, mesh.groupStart, resident.cameraGroups, ranges);
-            visibleDraws[i] = static_cast<std::uint8_t>(count);
-            if (count > 0)
-                bits |= 1u << static_cast<unsigned>(DrawList::Visible);
-            std::size_t drawn = 0;
-            for (std::size_t r = 0; r < count; ++r)
-                drawn += ranges[r].count;
+        if (mesh.indexCount == 0)
+            continue;
+        if (resident.visible) {
+            const std::uint32_t drawn = add(DrawList::Solid, order.resident, resident.cameraGroups & Voxel::kSolidGroups) +
+                                        add(DrawList::Cutout, order.resident, resident.cameraGroups & Voxel::kCutoutGroups);
             geometry.visibleTriangles += drawn / 3;
             geometry.culledTriangles += (mesh.indexCount - drawn) / 3;
         }
-        if (resident.visible && mesh.waterIndexCount > 0) {
-            bits |= 1u << static_cast<unsigned>(DrawList::Water);
-            geometry.visibleTriangles += mesh.waterIndexCount / 3;
+        for (std::uint32_t cascade = 0; cascade < cascades; ++cascade) {
+            if ((redrawCascades & (1u << cascade)) == 0 || !Render::cascadeNeedsCaster(cascadeViewProj[cascade], resident.box))
+                continue;
+            add(shadowSolidList(cascade), order.resident, shadowGroups & Voxel::kSolidGroups);
+            add(shadowCutoutList(cascade), order.resident, shadowGroups & Voxel::kCutoutGroups);
         }
-        if (mesh.indexCount > 0) {
-            const std::size_t count = Render::solidRanges(mesh.firstIndex, mesh.groupStart, shadowGroups, ranges);
-            shadowDraws[i] = static_cast<std::uint8_t>(count);
-            if (count > 0) {
-                for (std::uint32_t cascade = 0; cascade < cascadeViewProj.size() && cascade < Render::kShadowCascadeCount; ++cascade) {
-                    if ((redrawCascades & (1u << cascade)) && Render::cascadeNeedsCaster(cascadeViewProj[cascade], resident.box))
-                        bits |= 1u << static_cast<unsigned>(cascadeList(cascade));
-                }
-            }
-        }
-        membership[i] = bits;
-        for (std::size_t list = 0; list < kListCount; ++list)
-            if (bits & (1u << list))
-                entries += commandsInList(list, i);
+    }
+    for (auto order = nearestFirst.rbegin(); order != nearestFirst.rend(); ++order) {
+        const Resident& resident = residents[order->resident];
+        const ChunkMesh& mesh = *resident.mesh;
+        if (!resident.visible || mesh.waterIndexCount == 0)
+            continue;
+        drawItems[static_cast<std::size_t>(DrawList::Water)].push_back({ order->resident, { mesh.firstWaterIndex, mesh.waterIndexCount } });
+        geometry.visibleTriangles += mesh.waterIndexCount / 3;
     }
 
-    reserve(frame, entries);
-
-    const std::uint32_t pageSlots = static_cast<std::uint32_t>(arena.pageSlots());
-    const auto bucket = [pageSlots](std::size_t list, std::uint32_t page) { return list * pageSlots + page; };
-    std::vector<std::uint32_t>& counts = countScratch;
-    counts.assign(kListCount * pageSlots, 0);
-    for (std::size_t i = 0; i < residents.size(); ++i)
-        for (std::size_t list = 0; list < kListCount; ++list)
-            if (membership[i] & (1u << list))
-                counts[bucket(list, residents[i].mesh->block.page)] += static_cast<std::uint32_t>(commandsInList(list, i));
-
-    commandScratch.resize(entries);
-    instanceScratch.resize(entries);
-    std::vector<std::uint32_t>& next = nextScratch;
-    next.assign(counts.size(), 0);
-    geometry.visibleDraws = geometry.waterDraws = geometry.shadowDraws = 0;
-    std::uint32_t running = 0;
-    for (std::size_t list = 0; list < kListCount; ++list) {
+    commandScratch.clear();
+    instanceScratch.clear();
+    for (std::size_t list = 0; list < kDrawListCount; ++list) {
         std::vector<Run>& runs = frame.runs[list];
         runs.clear();
-        std::size_t drawn = 0;
-        for (std::uint32_t page = 0; page < pageSlots; ++page) {
-            const std::uint32_t count = counts[bucket(list, page)];
-            next[bucket(list, page)] = list == static_cast<std::size_t>(DrawList::Water) ? running + count : running;
-            if (count > 0 && arena.hasPage(page)) {
-                runs.push_back({ page, running, count });
-                drawn += count;
+        const std::vector<DrawItem>& items = drawItems[list];
+        for (std::uint32_t page = 0; page < arena.pageSlots() && !items.empty(); ++page) {
+            const auto first = static_cast<std::uint32_t>(commandScratch.size());
+            for (const DrawItem& item : items) {
+                const Resident& resident = residents[item.resident];
+                if (resident.mesh->block.page != page)
+                    continue;
+                commandScratch.push_back({ .indexCount = item.indices.count,
+                                           .instanceCount = 1,
+                                           .firstIndex = item.indices.first,
+                                           .vertexOffset = static_cast<std::int32_t>(resident.mesh->firstVertex),
+                                           .firstInstance = static_cast<std::uint32_t>(instanceScratch.size()) });
+                instanceScratch.push_back(resident.offset);
             }
-            running += count;
-        }
-        if (list == static_cast<std::size_t>(DrawList::Visible))
-            geometry.visibleDraws = drawn;
-        else if (list == static_cast<std::size_t>(DrawList::Water))
-            geometry.waterDraws = drawn;
-        else
-            geometry.shadowDraws += drawn;
-    }
-
-    const std::size_t waterList = static_cast<std::size_t>(DrawList::Water);
-    for (std::size_t i = 0; i < residents.size(); ++i) {
-        const Resident& resident = residents[i];
-        const ChunkMesh& mesh = *resident.mesh;
-        for (std::size_t list = 0; list < kListCount; ++list) {
-            if (!(membership[i] & (1u << list)))
-                continue;
-            std::uint32_t& position = next[bucket(list, mesh.block.page)];
-            const auto emit = [&](std::uint32_t firstIndex, std::uint32_t indexCount, bool fromEnd) {
-                const std::uint32_t slotIndex = fromEnd ? --position : position++;
-                commandScratch[slotIndex] = { .indexCount = indexCount,
-                                              .instanceCount = 1,
-                                              .firstIndex = firstIndex,
-                                              .vertexOffset = static_cast<std::int32_t>(mesh.firstVertex),
-                                              .firstInstance = slotIndex };
-                instanceScratch[slotIndex] = resident.offset;
-            };
-            if (list == waterList) {
-                emit(mesh.firstWaterIndex, mesh.waterIndexCount, true);
-                continue;
-            }
-            const std::uint8_t groups = list == static_cast<std::size_t>(DrawList::Visible) ? resident.cameraGroups : shadowGroups;
-            const std::size_t count = Render::solidRanges(mesh.firstIndex, mesh.groupStart, groups, ranges);
-            for (std::size_t r = 0; r < count; ++r)
-                emit(ranges[r].first, ranges[r].count, false);
+            if (const auto count = static_cast<std::uint32_t>(commandScratch.size()) - first; count > 0)
+                runs.push_back({ page, first, count });
         }
     }
+    const auto drawsIn = [this](DrawList list) { return drawItems[static_cast<std::size_t>(list)].size(); };
+    geometry.visibleDraws = drawsIn(DrawList::Solid) + drawsIn(DrawList::Cutout);
+    geometry.waterDraws = drawsIn(DrawList::Water);
+    geometry.shadowDraws = 0;
+    for (std::uint32_t cascade = 0; cascade < cascades; ++cascade)
+        geometry.shadowDraws += drawsIn(shadowSolidList(cascade)) + drawsIn(shadowCutoutList(cascade));
 
+    reserve(frame, commandScratch.size());
     if (!commandScratch.empty()) {
         frame.commands.write(commandScratch.data(), commandScratch.size() * sizeof(VkDrawIndexedIndirectCommand));
         frame.instances.write(instanceScratch.data(), instanceScratch.size() * sizeof(glm::vec4));

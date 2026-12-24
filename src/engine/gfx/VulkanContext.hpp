@@ -43,7 +43,6 @@ class VulkanContext {
     const VkPhysicalDeviceLimits& limits() const noexcept { return deviceLimits; }
 
     bool multiDrawIndirect() const noexcept { return multiDrawSupported; }
-    float maxAnisotropy() const noexcept { return anisotropyLimit; }
     VkPipelineCache pipelineCache() const noexcept { return cacheHandle.get(); }
     bool timestampsSupported() const noexcept { return timestampBits > 0; }
     std::uint64_t timestampMask() const noexcept { return timestampBits >= 64 ? ~0ull : (1ull << timestampBits) - 1; }
@@ -145,7 +144,6 @@ class VulkanContext {
     PFN_vkSetDebugUtilsObjectNameEXT setObjectName = nullptr;
 
     bool multiDrawSupported = false;
-    float anisotropyLimit = 1.0f;
     std::uint32_t timestampBits = 0;
     UniquePipelineCache cacheHandle;
 

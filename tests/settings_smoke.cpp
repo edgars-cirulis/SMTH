@@ -46,7 +46,6 @@ int main()
             "target_fps = 144\n"
             "bloom = off\n"
             "bloom_strength = 0.5\n"
-            "vignette = 0.25\n"
             "far_terrain = no\n");
         assert(result.warnings.empty());
         const GraphicsSettings& s = result.settings;
@@ -56,13 +55,13 @@ int main()
         assert(!s.shadowStagger && s.dynamicResolution && s.targetFps == 144);
         assert(GraphicsSettings{}.shadowStagger && !GraphicsSettings{}.dynamicResolution && GraphicsSettings{}.targetFps == 60);
         assert(mentions(parseSettings("target_fps = 5\n"), "target_fps"));
-        assert(std::abs(s.bloomStrength - 0.5f) < 1e-6f && std::abs(s.vignette - 0.25f) < 1e-6f);
+        assert(std::abs(s.bloomStrength - 0.5f) < 1e-6f);
     }
 
     {
-        const SettingsParseResult result = parseSettings("view_distance = 500\nrender_scale = 9\nvignette = -2\nbloom_strength = 0.4\n");
+        const SettingsParseResult result = parseSettings("view_distance = 500\nrender_scale = 9\nwind = -2\nbloom_strength = 0.4\n");
         assert(result.settings.viewDistanceChunks == kMaxViewDistanceChunks);
-        assert(result.settings.renderScale == 2.0f && result.settings.vignette == 0.0f);
+        assert(result.settings.renderScale == 2.0f && result.settings.windStrength == 0.0f);
         assert(std::abs(result.settings.bloomStrength - 0.4f) < 1e-6f);
         assert(result.warnings.size() == 3 && mentions(result, "line 1") && mentions(result, "view_distance"));
         assert(parseSettings("view_distance = 0\n").settings.viewDistanceChunks == kMinViewDistanceChunks);
@@ -101,8 +100,15 @@ int main()
         other.targetFps = 90;
         other.bloom = false;
         other.bloomStrength = 0.75f;
-        other.vignette = 0.0f;
-        other.weather = WeatherMode::Storm;
+        other.ambientOcclusion = 0.4f;
+        other.reflections = false;
+        other.temporalAa = false;
+        other.weather = WeatherMode::Thunder;
+        other.windStrength = 1.5f;
+        other.lightningFlash = 0.4f;
+        other.viewBobbing = 0.0f;
+        other.soundVolume = 0.25f;
+        other.weatherVolume = 0.0f;
         other.volumetricLight = VolumetricLight::High;
         other.hazeAmount = 0.5f;
         const SettingsParseResult again = parseSettings(formatSettings(other));
@@ -120,6 +126,12 @@ int main()
         assert(badVolumetric.settings.hazeAmount == 3.0f);
         assert(parseSettings("weather = clear\n").settings.weather == WeatherMode::Clear);
         assert(parseSettings("weather = storm\n").settings.weather == WeatherMode::Storm);
+        assert(parseSettings("weather = thunder\n").settings.weather == WeatherMode::Thunder);
+        assert(GraphicsSettings{}.windStrength == 1.0f && GraphicsSettings{}.lightningFlash == 1.0f);
+        assert(parseSettings("wind = 0.5\nlightning_flash = 0.25\n").settings.windStrength == 0.5f);
+        assert(parseSettings("wind = 0.5\nlightning_flash = 0.25\n").settings.lightningFlash == 0.25f);
+        const SettingsParseResult strong = parseSettings("wind = 9\nlightning_flash = -3\n");
+        assert(strong.warnings.size() == 2 && strong.settings.windStrength == 2.0f && strong.settings.lightningFlash == 0.0f);
         const SettingsParseResult bad = parseSettings("weather = hail\n");
         assert(bad.warnings.size() == 1 && bad.settings.weather == WeatherMode::Auto);
     }
@@ -129,8 +141,15 @@ int main()
         assert(old.upgraded && old.warnings.empty() && old.settings.msaaSamples == 2);
         const SettingsParseResult unversioned = parseSettings("msaa = 2\nanisotropy = 4\n");
         assert(unversioned.upgraded && unversioned.warnings.empty());
-        const SettingsParseResult current = parseSettings("settings_version = 3\nmsaa = 2\n");
+        const SettingsParseResult current = parseSettings("settings_version = 5\nmsaa = 2\n");
         assert(!current.upgraded && current.warnings.empty());
+        const SettingsParseResult retired = parseSettings("settings_version = 3\nvignette = 0.12\nmsaa = 2\n");
+        assert(retired.upgraded && retired.warnings.empty());
+        const SettingsParseResult previous = parseSettings("settings_version = 4\nmsaa = 2\n");
+        assert(previous.upgraded && previous.settings.msaaSamples == 2 && previous.settings.soundVolume == 0.7f);
+        const SettingsParseResult loud = parseSettings("sound_volume = 4\nweather_volume = 0.5\n");
+        assert(loud.warnings.size() == 1 && loud.settings.soundVolume == 1.0f && loud.settings.weatherVolume == 0.5f);
+        assert(!formatSettings(GraphicsSettings{}).contains("vignette"));
         assert(!formatSettings(GraphicsSettings{}).contains("texture_filter") &&
                !formatSettings(GraphicsSettings{}).contains("anisotropy"));
         assert(!parseSettings("msaa = 2\n").upgraded);

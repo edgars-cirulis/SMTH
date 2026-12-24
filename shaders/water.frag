@@ -4,13 +4,13 @@
 #include "color.glsl"
 #include "shared.glsl"
 #include "shadow_sampling.glsl"
-#include "block_variation.glsl"
 #include "biome_tint.glsl"
 #include "fog.glsl"
 #include "light.glsl"
 #include "sky_common.glsl"
 #include "clouds.glsl"
 #include "volumetric.glsl"
+#include "wind.glsl"
 
 layout(location = 0) in vec3 vNormal;
 layout(location = 1) in vec3 vPosition;
@@ -18,6 +18,7 @@ layout(location = 2) in vec2 vLight;
 layout(location = 3) in float vDepth;
 
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outData;
 
 const float WAVE_STRENGTH = 0.35;
 const float DEPTH_CAP = 8.0;
@@ -26,32 +27,57 @@ float waveVisibility(float footprint, float waveNumber) {
     return 1.0 - smoothstep(0.35, 1.2, footprint * waveNumber);
 }
 
-vec2 waveSlope(vec2 p, float t, float footprint) {
-    vec2 slope = vec2(0.0);
+const vec2 WAVE_DIRECTIONS[12] = vec2[12](
+    vec2(0.9363, 0.3511), vec2(-0.3511, 0.9363), vec2(-0.9363, -0.3511), vec2(0.3511, -0.9363),
+    vec2(-0.4061, 0.9138), vec2(-0.9138, -0.4061), vec2(0.4061, -0.9138), vec2(0.9138, 0.4061),
+    vec2(0.7593, -0.6508), vec2(0.6508, 0.7593), vec2(-0.7593, 0.6508), vec2(-0.6508, -0.7593));
+const float WAVE_NUMBER[3] = float[3](1.62, 3.05, 4.89);
+const float WAVE_FOOTPRINT_NUMBER[3] = float[3](1.9, 3.1, 5.3);
+const float WAVE_SPEED[3] = float[3](1.25, 1.85, 2.35);
+const float WAVE_SLOPE[3] = float[3](0.222, 0.177, 0.092);
+
+vec3 waveField(vec2 p, float t, float footprint, float windy, vec2 windDir) {
+    float influence = smoothstep(0.03, 0.18, windy);
+    float chop = clamp(0.62 + 1.5 * windy, 0.62, 2.0);
+    float gust = smoothstep(0.30, 0.80, windGustField(p));
+    float boost = 1.0 + 0.55 * gust * smoothstep(0.08, 0.40, windy);
     float warpA = valueNoise2(p * 0.23 + vec2(t * 0.03, -t * 0.02)) * 4.5;
     float warpB = valueNoise2(p * 0.61 + vec2(-t * 0.05, t * 0.04) + 9.0) * 4.5;
     float swellPatch = 0.45 + 0.95 * valueNoise2(p * 0.11 + 4.0);
-    slope += vec2(0.80, 0.30) * cos(dot(p, vec2(0.80, 0.30)) * 1.9 + t * 1.25 + warpA) * 0.26 * swellPatch * waveVisibility(footprint, 1.9);
-    slope += vec2(-0.40, 0.90) * cos(dot(p, vec2(-0.40, 0.90)) * 3.1 + t * 1.85 + warpB) * 0.18 * waveVisibility(footprint, 3.1);
-    slope += vec2(0.70, -0.60) * cos(dot(p, vec2(0.70, -0.60)) * 5.3 - t * 2.35 + warpA) * 0.10 * waveVisibility(footprint, 5.3);
 
-    const float e = 0.05;
-    vec2 q = p * 1.7 + vec2(t * 0.22, -t * 0.17);
-    float n = valueNoise2(q);
-    slope += vec2(valueNoise2(q + vec2(e, 0.0)) - n, valueNoise2(q + vec2(0.0, e)) - n) / e * 0.10 * waveVisibility(footprint, 6.0);
+    vec2 slope = vec2(0.0);
+    float height = 0.0;
+    for (int band = 0; band < 3; ++band) {
+        float visible = waveVisibility(footprint, WAVE_FOOTPRINT_NUMBER[band]);
+        if (visible <= 0.0)
+            continue;
+        float k = WAVE_NUMBER[band];
+        float warp = band == 1 ? warpB : warpA;
+        float amplitude = WAVE_SLOPE[band] * visible * (band == 0 ? swellPatch : 1.0) * chop * boost;
+        for (int j = 0; j < 4; ++j) {
+            vec2 d = WAVE_DIRECTIONS[band * 4 + j];
+            float align = max(dot(d, windDir), 0.0);
+            float weight = mix(j == 0 ? 1.0 : 0.0, align * align, influence);
+            if (weight <= 0.001)
+                continue;
+            float arg = dot(p, d) * k - t * WAVE_SPEED[band] + warp;
+            slope += d * (cos(arg) * amplitude * weight);
+            height += sin(arg) * (amplitude * weight / k);
+        }
+    }
+
+    vec2 drift = uFrame.windDrift.xy;
+    slope += valueNoiseSlope2((p - drift * 0.25) * 1.7) * (0.10 * chop * boost * waveVisibility(footprint, 6.0));
 
     float coarse = waveVisibility(footprint, 17.0);
     if (coarse > 0.01) {
-        vec2 r = p * 5.5 + vec2(t * 0.55, t * 0.31);
-        float m = valueNoise2(r);
-        vec2 ripple = vec2(valueNoise2(r + vec2(e, 0.0)) - m, valueNoise2(r + vec2(0.0, e)) - m) / e * coarse;
-        float finer = waveVisibility(footprint, 28.0);
-        vec2 s = p * 9.0 + vec2(-t * 0.42, t * 0.63);
-        float k = valueNoise2(s);
-        ripple += vec2(valueNoise2(s + vec2(e, 0.0)) - k, valueNoise2(s + vec2(0.0, e)) - k) / e * finer;
-        slope += ripple * 0.045;
+        vec2 ripple = valueNoiseSlope2((p - drift * 0.35) * 5.5) * coarse;
+        float fine = waveVisibility(footprint, 28.0);
+        if (fine > 0.01)
+            ripple += valueNoiseSlope2((p - drift * 0.5) * 9.0) * fine;
+        slope += ripple * (0.045 * (0.7 + 0.9 * windy) * boost);
     }
-    return slope;
+    return vec3(slope, height);
 }
 
 vec2 rainRipples(vec2 p, float t, float footprint, float rain) {
@@ -117,12 +143,16 @@ void main() {
     vec3 slopeNormal = normalize(cross(dFdx(vPosition), dFdy(vPosition)));
     if (slopeNormal.y < 0.0)
         slopeNormal = -slopeNormal;
+    float windy = clamp(uFrame.wind.w, 0.0, 1.3);
+    vec2 windDirection = uFrame.wind.xz;
+    vec3 waves = vec3(0.0);
     vec2 downhill = surface ? slopeNormal.xz / max(slopeNormal.y, 0.2) : vec2(0.0);
     float runs = smoothstep(0.03, 0.16, length(downhill));
     float flowAngle = floor(atan(downhill.y, downhill.x) * (4.0 / 3.14159265) + 0.5) * (3.14159265 / 4.0);
     vec2 flowDirection = vec2(cos(flowAngle), sin(flowAngle));
     if (surface) {
-        vec2 slope = waveSlope(worldPosition.xz, time, footprint) + rainRipples(worldPosition.xz, time, footprint, uFrame.weather.x);
+        waves = waveField(worldPosition.xz, time, footprint, windy, windDirection);
+        vec2 slope = waves.xy + rainRipples(worldPosition.xz, time, footprint, uFrame.weather.x);
         N = normalize(vec3(-slope.x * WAVE_STRENGTH, faceNormal.y, -slope.y * WAVE_STRENGTH));
     }
 
@@ -136,6 +166,7 @@ void main() {
     if (underwater) {
         vec3 inside = underwaterFogColor(dayAmount) * 2.2;
         outColor = vec4(toScene(inside * exposure), 0.55);
+        outData = vec4(0.0, 0.0, 0.0, 0.5);
         return;
     }
 
@@ -152,21 +183,20 @@ void main() {
     vec3 reflection = vec3(0.0);
     if (skyBrightness > 0.02) {
         vec3 skyReflection = skyBaseColor(R, normalize(uFrame.sunDirection.xyz));
-        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-        vec4 clouds = cloudLayer(worldPosition, R, time, 6, false, jitter);
+        vec4 clouds = cloudLayer(worldPosition, R, time, 6, false, interleavedGradientNoise(gl_FragCoord.xy));
         reflection = (skyReflection * clouds.a + clouds.rgb) * skyBrightness;
     }
 
     float depth = surface ? vDepth : DEPTH_CAP;
     float deepness = 1.0 - exp(-depth * 0.32);
-    vec3 waterFactor = biomeFactor(worldPosition.xz, 1.0);
+    vec3 waterFactor = biomeFactor(worldPosition.xz, TINT_WATER);
     vec3 shallowTint = vec3(0.08, 0.50, 0.52) * waterFactor;
     vec3 deepTint = vec3(0.025, 0.17, 0.38) * waterFactor;
     vec3 tint = mix(shallowTint, deepTint, deepness);
 
     float upness = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 ambient = mix(uFrame.ambientGround.rgb, uFrame.ambientSky.rgb, upness) * skyBrightness +
-                   BLOCK_LIGHT_COLOR * (BLOCK_LIGHT_INTENSITY * blockBrightness) + CAVE_AMBIENT;
+                   blockLightColor(clamp(vLight.y, 0.0, 1.0)) * (BLOCK_LIGHT_INTENSITY * blockBrightness) + CAVE_AMBIENT;
     vec3 body = tint * (ambient * 0.34 + radiance * max(dot(N, L), 0.0) * sunVisibility * 0.18);
 
     body += shallowTint * radiance * sunVisibility * (1.0 - deepness) * 0.05;
@@ -185,9 +215,16 @@ void main() {
         vec2 foamCoord = worldPosition.xz * 2.6 + vec2(time * 0.30, -time * 0.21);
         float lace = valueNoise2(foamCoord) * 0.6 + valueNoise2(foamCoord * 2.3 + 4.0) * 0.4;
         float lap = 0.5 + 0.5 * sin(time * 1.1 + worldPosition.x * 0.35 + worldPosition.z * 0.27);
-        float reach = 0.55 + 0.35 * lap;
+        float reach = 0.55 + (0.30 + 0.30 * windy) * lap;
         foam = (1.0 - smoothstep(reach - 0.30, reach + 0.10, vDepth + (lace - 0.5) * 0.9)) * smoothstep(0.25, 0.60, lace + 0.15);
         foam *= 1.0 - smoothstep(30.0, 90.0, distanceToCamera);
+
+        float capping = smoothstep(0.40, 0.75, windy);
+        if (capping > 0.0) {
+            float breakup = valueNoise2((worldPosition.xz - uFrame.windDrift.xy * 0.35) * 2.4);
+            float crest = smoothstep(0.55, 1.0, waves.z / (0.20 * (0.62 + 1.5 * windy)) + (breakup - 0.5) * 0.7);
+            foam = max(foam, crest * capping * 0.85 * (1.0 - smoothstep(35.0, 110.0, distanceToCamera)));
+        }
     }
     if (runs > 0.0) {
         float streaks = flowStreaks(worldPosition.xz, flowDirection, time, footprint) * runs;
@@ -209,4 +246,5 @@ void main() {
     alpha = clamp(alpha + length(glint) * 0.05, 0.0, 1.0);
     alpha = max(alpha, foam * 0.92);
     outColor = vec4(toScene(color * exposure), alpha);
+    outData = vec4(0.0, 0.0, 0.0, 0.5);
 }

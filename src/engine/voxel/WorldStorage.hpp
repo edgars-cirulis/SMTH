@@ -71,7 +71,6 @@ class WorldStorage {
         std::uint64_t version = 0;
     };
 
-    static std::uint64_t columnKey(int x, int z) noexcept;
     std::filesystem::path regionPath(int regionX, int regionZ) const;
     RegionFile& region(int regionX, int regionZ);
     void writeColumnNow(const PendingColumn& column);

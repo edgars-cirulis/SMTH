@@ -6,8 +6,10 @@
 #include "engine/voxel/Blocks.hpp"
 #include "engine/voxel/DungeonBuilder.hpp"
 #include "engine/voxel/Noise.hpp"
+#include "engine/voxel/Ponds.hpp"
 #include "engine/voxel/StarterWorld.hpp"
 #include "engine/voxel/Terrain.hpp"
+#include "engine/voxel/Village.hpp"
 #include "engine/voxel/WorldGenerator.hpp"
 
 #include <algorithm>
@@ -141,7 +143,7 @@ Census inspectWorld(std::uint32_t seed)
                         if (id == Blocks::Lava)
                             assert(y < -54);
                         if (id == Blocks::Water)
-                            assert(y < config.seaLevel);
+                            assert(y < config.seaLevel || nearPond(terrain, x, z, 1) || insideVillage(terrain, x, z, 0));
                         if (id == Blocks::Ice)
                             assert(y == config.seaLevel - 1 || y > 40);
 

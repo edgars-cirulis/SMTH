@@ -3,6 +3,7 @@
 #include "FrameStats.hpp"
 #include "ShaderInterface.hpp"
 #include "Weather.hpp"
+#include "engine/voxel/BlockShape.hpp"
 #include "engine/voxel/VoxelTypes.hpp"
 
 #include <array>
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <optional>
+#include <vector>
 
 namespace Engine::Render {
 struct CameraView {
@@ -74,6 +76,8 @@ struct PlayerDiagnostics {
     float timeOfDayHours = 12.0f;
     WeatherMode weatherMode = WeatherMode::Auto;
     WeatherState weather;
+    std::uint32_t strikeCount = 0;
+    const char* soundState = "ON";
 };
 
 inline constexpr std::size_t kHotbarSlots = 9;
@@ -83,7 +87,9 @@ struct HudState {
     std::size_t selected = 0;
     bool saveFailed = false;
     bool loading = false;
+    bool showHint = false;
     bool inventoryOpen = false;
+    std::size_t inventoryTab = 0;
     float cursorX = 0.0f;
     float cursorY = 0.0f;
 };
@@ -98,6 +104,11 @@ struct AvatarDraw {
     bool inScene = true;
 };
 
+struct TargetBoxes {
+    Voxel::Int3 block{};
+    Voxel::BoxList boxes;
+};
+
 struct RenderScene {
     CameraView camera;
     Sun sun;
@@ -108,8 +119,9 @@ struct RenderScene {
     DebugView debugView = DebugView::Off;
     bool caveCulling = true;
     Voxel::Int3 originChunk{};
-    std::optional<Voxel::Int3> targetBlock;
+    std::optional<TargetBoxes> target;
     std::optional<AvatarDraw> avatar;
+    std::vector<AvatarInstance> props;
     HudState hud;
     std::optional<OverlayRequest> overlay;
 };

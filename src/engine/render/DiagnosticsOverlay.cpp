@@ -23,7 +23,7 @@ constexpr Color kBad{ 1.0f, 0.39f, 0.36f, 1.0f };
 constexpr float kPanelX = 12.0f;
 constexpr float kPanelY = 12.0f;
 constexpr float kPanelWidth = 560.0f;
-constexpr float kPanelHeight = 588.0f;
+constexpr float kPanelHeight = 660.0f;
 constexpr float kPadding = 12.0f;
 constexpr float kTextScale = 1.42f;
 constexpr float kRowHeight = 16.0f;
@@ -50,6 +50,40 @@ void drawFrameGraph(OverlayCanvas& canvas, const FrameStats& frames)
         canvas.rect(x + float(i) * slotWidth, y + height - barHeight - 1.0f, barWidth, barHeight, color);
     }
     canvas.rect(x, y + height - (kFrameBudgetMs / kGraphMaxMs) * usableHeight, width, 0.8f, kGraphGuide);
+}
+
+void drawWindArrow(OverlayCanvas& canvas, float centerX, float centerY, float directionX, float directionZ, float strength)
+{
+    constexpr float radius = 21.0f;
+    canvas.rect(centerX - radius, centerY - radius, 2.0f * radius, 2.0f * radius, kGraphBackground);
+    canvas.text(centerX - 3.5f, centerY - radius + 2.0f, "N", 1.0f, kMuted);
+
+    const float reach = 6.0f + 9.0f * std::clamp(strength, 0.0f, 1.0f);
+    const Point along{ directionX, directionZ };
+    const Point across{ -directionZ, directionX };
+    const auto at = [&](float forward, float side) {
+        return Point{ centerX + 3.0f + along.x * forward + across.x * side, centerY + 3.0f + along.y * forward + across.y * side };
+    };
+    const Color color = strength > 0.6f ? kWarning : kGood;
+    canvas.quad({ at(-reach, 1.3f), at(-reach, -1.3f), at(reach - 6.0f, -1.3f), at(reach - 6.0f, 1.3f) }, color);
+    const Point left = at(reach - 7.0f, 4.5f);
+    const Point right = at(reach - 7.0f, -4.5f);
+    canvas.quad({ at(reach, 0.0f), left, right, right }, color);
+}
+
+const char* weatherModeName(WeatherMode mode)
+{
+    switch (mode) {
+        case WeatherMode::Auto:
+            return "AUTO";
+        case WeatherMode::Clear:
+            return "CLEAR";
+        case WeatherMode::Storm:
+            return "STORM";
+        case WeatherMode::Thunder:
+            return "THUNDER";
+    }
+    return "AUTO";
 }
 
 const char* debugViewName(DebugView view)
@@ -116,7 +150,8 @@ void drawDiagnosticsOverlay(OverlayCanvas& canvas, const DiagnosticsData& data)
         line(kMuted,
              std::format("GPU MS TOTAL {:.2f}   SHADOW {:.2f}   SCENE {:.2f}", data.gpu.totalMs, data.gpu.shadowMs, data.gpu.sceneMs));
         line(kMuted, std::format("       VOXELS {:.2f}   SKY {:.2f}   WATER {:.2f}", data.gpu.voxelsMs, data.gpu.skyMs, data.gpu.waterMs));
-        line(kMuted, std::format("       BLOOM {:.2f}   FINAL {:.2f}", data.gpu.bloomMs, data.gpu.compositeMs));
+        line(kMuted, std::format("       EFFECTS {:.2f}   BLOOM {:.2f}   FINAL {:.2f}", data.gpu.effectsMs, data.gpu.bloomMs,
+                                 data.gpu.compositeMs));
     } else {
         line(kMuted, "GPU MS NOT AVAILABLE");
         line(kMuted, "");
@@ -144,13 +179,25 @@ void drawDiagnosticsOverlay(OverlayCanvas& canvas, const DiagnosticsData& data)
                             player.keyRight, player.keyJump, player.keySneak, player.keySprint));
     line(kMuted, std::format("MOVE {:.2f} M/S   VY {:.2f}   {}", player.horizontalSpeed, player.verticalSpeed,
                              player.flying ? "FLYING" : (player.sneaking ? "SNEAKING" : (player.sprinting ? "SPRINTING" : "WALKING"))));
-    line(kMuted, "WASD MOVE  SPACE JUMP, TWICE: FLY  SHIFT SNEAK  CTRL SPRINT");
+    line(kMuted, "WASD MOVE  SPACE JUMP, TWICE: FLY  SHIFT SNEAK  CTRL OR W W SPRINT");
     line(kMuted, std::format("ESC RELEASE MOUSE  E INVENTORY  C ZOOM  F5 VIEW: {}", player.cameraName));
-    line(kMuted, "LEFT BREAK  RIGHT PLACE  MIDDLE PICK  1-9 OR WHEEL");
+    line(kMuted, "LEFT BREAK  RIGHT PLACE  MIDDLE PICK  CTRL+Z UNDO  CTRL+Y REDO");
     const int minutesOfDay = static_cast<int>(player.timeOfDayHours * 60.0f) % (24 * 60);
-    line(kMuted, std::format("TIME {:02d}:{:02d}   [ ] CHANGE TIME  P PAUSE", minutesOfDay / 60, minutesOfDay % 60));
-    const char* mode = player.weatherMode == WeatherMode::Auto ? "AUTO" : (player.weatherMode == WeatherMode::Clear ? "CLEAR" : "STORM");
-    line(kMuted, std::format("WEATHER {}  RAIN {:.2f} SNOW {:.2f} WET {:.2f}  F6 CHANGES", mode, player.weather.rain, player.weather.snow,
-                             player.weather.wetness));
+    line(kMuted, std::format("TIME {:02d}:{:02d}   [ ] CHANGE TIME  P PAUSE   M SOUND: {}", minutesOfDay / 60, minutesOfDay % 60,
+                             player.soundState));
+    const WeatherState& air = player.weather;
+    line(kMuted, std::format("WEATHER {}  RAIN {:.2f} SNOW {:.2f} WET {:.2f}  F6 CHANGES", weatherModeName(player.weatherMode), air.rain,
+                             air.snow, air.wetness));
+    drawWindArrow(canvas, kPanelX + kPanelWidth - 36.0f, lineY + 12.0f, air.wind.directionX, air.wind.directionZ, air.wind.strength());
+    line(kBody, std::format("WIND {:.1f} M/S FROM {}   {}", air.wind.speed, windSource(air.wind.directionX, air.wind.directionZ),
+                            windDescription(air.wind.speed)));
+    line(kMuted, std::format("GUST {:+.0f}%   CLOUDS DRIFT {:.1f} M/S", 100.0f * air.wind.gust, cloudSpeed(air.wind.mean)));
+    float nearest = -1.0f;
+    for (const Strike& strike : air.strikes)
+        if (strike.active && (nearest < 0.0f || strike.distance < nearest))
+            nearest = strike.distance;
+    const std::string closest = nearest < 0.0f ? std::string("NONE NOW") : std::format("{:.0f} M AWAY", nearest);
+    line(air.thunder > 0.05f ? kWarning : kMuted,
+         std::format("THUNDER {:.2f}   STRIKES {}   LIGHTNING {}", air.thunder, player.strikeCount, closest));
 }
 }

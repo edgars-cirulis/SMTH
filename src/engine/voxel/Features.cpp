@@ -1,6 +1,9 @@
 #include "Features.hpp"
 
 #include "Biomes.hpp"
+#include "Ponds.hpp"
+#include "Random.hpp"
+#include "Village.hpp"
 #include "WorldGenerator.hpp"
 
 #include <algorithm>
@@ -10,24 +13,6 @@
 
 namespace Engine::Voxel {
 namespace {
-class Random {
-   public:
-    explicit Random(std::uint32_t seed) : state(seed ? seed : 0x9e3779b9u) {}
-    std::uint32_t next() noexcept
-    {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        return state;
-    }
-    float unit() noexcept { return static_cast<float>(next() >> 8) * (1.0f / 16777216.0f); }
-    int range(int low, int high) noexcept { return low + static_cast<int>(next() % static_cast<std::uint32_t>(high - low + 1)); }
-    bool chance(float probability) noexcept { return unit() < probability; }
-
-   private:
-    std::uint32_t state;
-};
-
 struct OreType {
     BlockId inStone;
     BlockId inDeepslate;
@@ -151,6 +136,7 @@ void placeOres(ColumnBuffer& column, const OverworldConfig& config, FeatureStats
 namespace {
 constexpr int kTreeCell = 4;
 constexpr int kTreeReach = 7;
+constexpr int kPondClearMargin = 2;
 
 bool isLeaf(BlockId id) noexcept
 {
@@ -452,12 +438,14 @@ void growIceSpike(ColumnBuffer& column, Random& random, int x, int base, int z)
 }
 
 namespace {
-bool inClearing(const OverworldConfig& config, int x, int z) noexcept
+bool inClearing(const OverworldConfig& config, const TerrainModel& terrain, int x, int z)
 {
     for (const TreeClearing& area : config.treeClearings)
         if (x >= area.minX - kTreeReach && x <= area.maxX + kTreeReach && z >= area.minZ - kTreeReach && z <= area.maxZ + kTreeReach)
             return true;
-    return false;
+    if (config.generatePonds && nearPond(terrain, x, z, kPondClearMargin))
+        return true;
+    return config.generateVillages && insideVillage(terrain, x, z, kVillageClearMargin);
 }
 }
 
@@ -478,7 +466,7 @@ void placeTrees(ColumnBuffer& column, const OverworldConfig& config, const Terra
             if (roll >= 72)
                 continue;
 
-            if (inClearing(config, rootX, rootZ))
+            if (inClearing(config, terrain, rootX, rootZ))
                 continue;
             const int top = terrain.topSolid(rootX, rootZ);
             if (top < sea)
@@ -663,7 +651,7 @@ void placeRocks(ColumnBuffer& column, const OverworldConfig& config, const Terra
                 const int rootX = cellX * kRockCell + static_cast<int>(hash % static_cast<std::uint32_t>(kRockCell));
                 const int rootZ = cellZ * kRockCell + static_cast<int>((hash >> 8) % static_cast<std::uint32_t>(kRockCell));
                 const int roll = static_cast<int>((hash >> 16) % 100u);
-                if (roll >= 45 || inClearing(config, rootX, rootZ))
+                if (roll >= 45 || inClearing(config, terrain, rootX, rootZ))
                     continue;
                 const int top = terrain.topSolid(rootX, rootZ);
                 if (top < sea)

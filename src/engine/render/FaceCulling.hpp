@@ -12,7 +12,7 @@ namespace Engine::Render {
 inline std::uint8_t groupsFacing(const Aabb& box, const glm::vec3& eye)
 {
     constexpr float kMargin = 0.05f;
-    std::uint8_t groups = (1u << Voxel::kCutoutGroup) | (1u << Voxel::kPlantGroup);
+    std::uint8_t groups = Voxel::kCutoutGroups;
     for (int axis = 0; axis < 3; ++axis) {
         if (eye[axis] > box.min[axis] - kMargin)
             groups |= 1u << Voxel::faceOf(axis, 1);
@@ -41,10 +41,10 @@ struct IndexRange {
 };
 inline constexpr std::size_t kMaxIndexRanges = (Voxel::kFaceGroups + 1) / 2;
 
-inline std::size_t solidRanges(std::uint32_t firstIndex,
-                               const std::array<std::uint32_t, Voxel::kFaceGroups + 1>& groupStart,
-                               std::uint8_t groups,
-                               std::array<IndexRange, kMaxIndexRanges>& out)
+inline std::size_t rangesOf(std::uint32_t firstIndex,
+                            const std::array<std::uint32_t, Voxel::kFaceGroups + 1>& groupStart,
+                            std::uint8_t groups,
+                            std::array<IndexRange, kMaxIndexRanges>& out)
 {
     std::size_t count = 0;
     std::uint32_t end = 0;

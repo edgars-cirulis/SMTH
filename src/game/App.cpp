@@ -6,6 +6,7 @@
 #include "engine/render/AvatarModel.hpp"
 #include "engine/render/Hud.hpp"
 #include "engine/voxel/Biomes.hpp"
+#include "engine/voxel/BlockPlacement.hpp"
 #include "engine/voxel/Blocks.hpp"
 #include "engine/voxel/Fluids.hpp"
 #include "engine/voxel/LegacyWorldImport.hpp"
@@ -17,13 +18,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <ctime>
 #include <exception>
 #include <filesystem>
 #include <functional>
-#include <limits>
 #include <numbers>
+#include <span>
 #include <stdexcept>
 
 namespace Game {
@@ -34,6 +34,8 @@ constexpr float kMaxFrameSeconds = 0.25f;
 constexpr float kSprintFovFactor = 1.10f;
 constexpr float kFovResponse = 10.0f;
 constexpr float kZoomFactor = 0.22f;
+constexpr float kHeldSway = 0.10f;
+constexpr float kHintSeconds = 12.0f;
 
 constexpr float kSpawnYaw = -0.65f;
 constexpr float kSpawnPitch = -0.08f;
@@ -55,12 +57,12 @@ constexpr float kRepeatIntervalSeconds = 0.18f;
 constexpr const char* kLegacySaveFile = "world.sav";
 constexpr const char* kSettingsFile = "settings.ini";
 constexpr auto kAutosaveInterval = std::chrono::seconds(5);
-constexpr std::size_t kColumnsPerAutosave = 32;
+constexpr std::size_t kColumnsPerFrameSaved = 1;
 
 namespace Blocks = Engine::Voxel::Blocks;
 constexpr std::array<Engine::Voxel::BlockId, Engine::Render::kHotbarSlots> kHotbar{
-    Blocks::Grass, Blocks::Dirt,   Blocks::Stone, Blocks::Cobblestone, Blocks::Brick,
-    Blocks::Wood,  Blocks::Leaves, Blocks::Sand,  Blocks::Glowstone,
+    Blocks::OakPlanks, Blocks::Cobblestone, Blocks::StoneBricks, Blocks::Glass,     Blocks::FirstStairs,
+    Blocks::FirstSlab, Blocks::OakDoor,     Blocks::Torch,       Blocks::Glowstone,
 };
 }
 
@@ -68,7 +70,7 @@ Engine::GraphicsSettings App::readSettings()
 {
     const Engine::SettingsParseResult result = Engine::loadSettingsFile(kSettingsFile);
     for (const std::string& warning : result.warnings)
-        std::fprintf(stderr, "%s\n", warning.c_str());
+        Engine::logWarning("{}", warning);
     return result.settings;
 }
 
@@ -86,14 +88,14 @@ std::optional<Engine::Voxel::PlayerState> App::openWorld()
     namespace fs = std::filesystem;
     std::optional<Engine::Voxel::LevelData> level = storage.readLevel();
     if (!level && storage.hasLevelFiles())
-        std::fprintf(stderr, "The level file in %s could not be read; the world continues with default settings.\n",
-                     storage.directory().string().c_str());
+        Engine::logWarning("The level file in {} could not be read; the world continues with default settings.",
+                           storage.directory().string());
 
     if (level && (level->generatorVersion != Engine::Voxel::kGeneratorVersion || level->seed != Engine::Voxel::kDefaultWorldSeed)) {
         const fs::path moved = unusedName(storage.directory().string() + ".outdated");
         fs::rename(storage.directory(), moved);
-        std::fprintf(stderr, "%s was made for different terrain; it is kept as %s and a new world is started.\n",
-                     storage.directory().string().c_str(), moved.string().c_str());
+        Engine::logWarning("{} was made for different terrain; it is kept as {} and a new world is started.", storage.directory().string(),
+                           moved.string());
         return std::nullopt;
     }
     if (level || storage.hasLevelFiles())
@@ -113,18 +115,17 @@ std::optional<Engine::Voxel::PlayerState> App::openWorld()
             throw std::runtime_error(storage.lastError());
         const fs::path kept = unusedName(legacy.string() + ".imported");
         fs::rename(legacy, kept);
-        std::fprintf(stderr, "%s was converted: %zu changed chunk columns now live in %s. The original is kept as %s.\n",
-                     legacy.string().c_str(), columns, storage.directory().string().c_str(), kept.string().c_str());
+        Engine::logWarning("{} was converted: {} changed chunk columns now live in {}. The original is kept as {}.", legacy.string(),
+                           columns, storage.directory().string(), kept.string());
         return saved->player;
     } catch (const Engine::Voxel::OutdatedWorldSave&) {
         const fs::path kept = unusedName(legacy.string() + ".old");
         fs::rename(legacy, kept);
-        std::fprintf(stderr, "%s was made for older terrain; it is kept as %s and a new world is started.\n", legacy.string().c_str(),
-                     kept.string().c_str());
+        Engine::logWarning("{} was made for older terrain; it is kept as {} and a new world is started.", legacy.string(), kept.string());
     } catch (const std::exception& problem) {
         const fs::path kept = unusedName(legacy.string() + ".damaged");
         fs::rename(legacy, kept);
-        std::fprintf(stderr, "%s; it is kept as %s and a new world is started.\n", problem.what(), kept.string().c_str());
+        Engine::logWarning("{}; it is kept as {} and a new world is started.", problem.what(), kept.string());
     }
     return std::nullopt;
 }
@@ -167,7 +168,7 @@ App::App()
     }
     renderer.emplace(vulkan, world, settings);
     avatarAnimator.reset(player.pose().yaw);
-    player.unstick([this](int x, int y, int z) { return world.isSolidBlock(x, y, z); });
+    player.unstick(Player::BoxQuery([this](int x, int y, int z) { return world.blockBoxes(x, y, z, Engine::Voxel::BoxKind::Collision); }));
 
     Engine::logInfo("World ready: {} chunks, {} blocks, {} trees, {} crypt blocks at Y={}, {} mesh workers", stats.chunks, stats.blocks,
                     stats.overworld.treesCreated, stats.cryptBlocksPlaced, stats.cryptFloorY, world.workerCount());
@@ -177,7 +178,8 @@ App::~App()
 {
     try {
         saveEdits(true);
-    } catch (...) {
+    } catch (const std::exception& problem) {
+        Engine::logWarning("Could not save the world on exit: {}", problem.what());
     }
 }
 
@@ -231,7 +233,7 @@ void App::updateWeather(const Pose& pose, float frameSeconds)
     const float follow = 1.0f - std::exp(-frameSeconds / 4.0f);
     airTemperature += (sampledTemperature - airTemperature) * follow;
     airHumidity += (sampledHumidity - airHumidity) * follow;
-    weather.update(frameSeconds, airTemperature, airHumidity);
+    weather.update(frameSeconds, airTemperature, airHumidity, { pose.position.x, pose.position.y, pose.position.z });
 
     const std::uint8_t light = world.getLight(static_cast<int>(std::floor(pose.position.x)), static_cast<int>(std::floor(pose.position.y)),
                                               static_cast<int>(std::floor(pose.position.z)));
@@ -256,14 +258,20 @@ void App::handleToggleKeys()
         weather.cycleMode();
     if (caveCullingKey(input.keyDown(GLFW_KEY_F9)))
         caveCulling = !caveCulling;
+    if (muteKey(input.keyDown(GLFW_KEY_M)))
+        audio.toggleMuted();
     if (cameraKey(input.keyDown(GLFW_KEY_F5)))
         cameraMode = static_cast<CameraMode>((static_cast<int>(cameraMode) + 1) % 3);
 }
 
 Pose App::cameraPose(const Pose& eye) const
 {
-    if (cameraMode == CameraMode::FirstPerson)
-        return eye;
+    if (cameraMode == CameraMode::FirstPerson) {
+        const glm::vec2 offset = strideOffset();
+        Pose view = eye;
+        view.position += glm::dvec3(eye.right() * offset.x + glm::vec3(0.0f, offset.y, 0.0f));
+        return view;
+    }
     const bool front = cameraMode == CameraMode::ThirdPersonFront;
     Pose view = eye;
     if (front) {
@@ -272,36 +280,34 @@ Pose App::cameraPose(const Pose& eye) const
     }
     const glm::dvec3 away = glm::dvec3(front ? eye.forward() : -eye.forward());
     const glm::dvec3 wanted = glm::normalize(away + glm::dvec3(0.0, kThirdPersonLift / kThirdPersonDistance, 0.0));
-    const auto blocked = [this](const glm::dvec3& at) {
+    const auto blocked = [](Engine::Voxel::BlockView& blocks, const glm::dvec3& at) {
         for (int corner = 0; corner < 8; ++corner) {
             const glm::dvec3 probe =
                 at + glm::dvec3(corner & 1 ? kCameraClearance : -kCameraClearance, corner & 2 ? kCameraClearance : -kCameraClearance,
                                 corner & 4 ? kCameraClearance : -kCameraClearance);
-            if (world.isSolidBlock(static_cast<int>(std::floor(probe.x)), static_cast<int>(std::floor(probe.y)),
-                                   static_cast<int>(std::floor(probe.z))))
+            const Engine::Voxel::BlockId id = blocks.get(static_cast<int>(std::floor(probe.x)), static_cast<int>(std::floor(probe.y)),
+                                                         static_cast<int>(std::floor(probe.z)));
+            if (Engine::Voxel::blockDefinition(id).solid)
                 return true;
         }
         return false;
     };
-    double distance = 0.0;
-    while (distance + kCameraStep <= kThirdPersonDistance && !blocked(eye.position + wanted * (distance + kCameraStep)))
-        distance += kCameraStep;
+    const double distance = world.read([&](Engine::Voxel::BlockView& blocks) {
+        double clear = 0.0;
+        while (clear + kCameraStep <= kThirdPersonDistance && !blocked(blocks, eye.position + wanted * (clear + kCameraStep)))
+            clear += kCameraStep;
+        return clear;
+    });
     view.position = eye.position + wanted * std::max(distance - kCameraMargin, 0.0);
     return view;
 }
 
 void App::updateAvatar(const Pose& eye, const glm::dvec3& feet, float frameSeconds)
 {
-    const glm::dvec3 chest = feet + glm::dvec3(0.0, 1.0, 0.0);
-    const std::uint8_t light =
-        world.getLight(static_cast<int>(std::floor(chest.x)), static_cast<int>(std::floor(chest.y)), static_cast<int>(std::floor(chest.z)));
-    const float sky =
-        light == Engine::Voxel::kUnknownLight ? 1.0f : float(Engine::Voxel::skyLightOf(light)) / float(Engine::Voxel::MaxLight);
-    const float block =
-        light == Engine::Voxel::kUnknownLight ? 0.0f : float(Engine::Voxel::blockLightOf(light)) / float(Engine::Voxel::MaxLight);
+    const BlockLight here = lightAt(feet + glm::dvec3(0.0, 1.0, 0.0));
     const float follow = 1.0f - std::exp(-frameSeconds / 0.12f);
-    avatarSky += (sky - avatarSky) * follow;
-    avatarBlock += (block - avatarBlock) * follow;
+    avatarLight.sky += (here.sky - avatarLight.sky) * follow;
+    avatarLight.block += (here.block - avatarLight.block) * follow;
 
     avatarAnimator.update(frameSeconds, { .velocity = player.velocityPerSecond(),
                                           .viewYaw = eye.yaw,
@@ -313,14 +319,68 @@ void App::updateAvatar(const Pose& eye, const glm::dvec3& feet, float frameSecon
                                           .swimSprinting = player.swimSprinting() });
 }
 
+BlockLight App::lightAt(const glm::dvec3& position) const
+{
+    using namespace Engine::Voxel;
+    const glm::ivec3 cell(glm::floor(position));
+    const std::uint8_t light = world.getLight(cell.x, cell.y, cell.z);
+    if (light == kUnknownLight)
+        return {};
+    return { float(skyLightOf(light)) / float(MaxLight), float(blockLightOf(light)) / float(MaxLight) };
+}
+
+void App::updateStride(float frameSeconds)
+{
+    stride.update(frameSeconds, { .horizontalSpeed = player.horizontalSpeed(),
+                                  .verticalSpeed = player.verticalSpeed(),
+                                  .grounded = player.grounded(),
+                                  .flying = player.flying(),
+                                  .inWater = player.inWater(),
+                                  .climbing = player.climbing() });
+}
+
+glm::vec2 App::strideOffset() const
+{
+    return settings.viewBobbing * stride.viewOffset();
+}
+
+void App::updateSound(const FrameView& view, float frameSeconds)
+{
+    Soundscape* scene = audio.scene();
+    if (!scene)
+        return;
+    const Hearing hearing{ .ears = view.camera, .feet = view.feet, .submerged = submerged, .sneaking = player.sneaking() };
+    scene->moved(stride.events(), hearing, weather.state(), world);
+    scene->update(frameSeconds, hearing, weather.state(), world);
+}
+
+bool App::eyesUnderwater(const glm::dvec3& eyes) const
+{
+    const auto blockAt = [this](int x, int y, int z) { return world.getBlock(x, y, z); };
+    const double eyeLevel = eyes.y - 1.0 / 9.0;
+    const int eyeBlock = static_cast<int>(std::floor(eyeLevel));
+    const double depth =
+        Engine::Voxel::waterHeight(blockAt, static_cast<int>(std::floor(eyes.x)), eyeBlock, static_cast<int>(std::floor(eyes.z)));
+    return static_cast<double>(eyeBlock) + depth > eyeLevel;
+}
+
+void App::updateDebris(float frameSeconds)
+{
+    if (debris.count() == 0)
+        return;
+    world.read([&](Engine::Voxel::BlockView& blocks) {
+        debris.update(frameSeconds, [&blocks](int x, int y, int z) { return Engine::Voxel::blockDefinition(blocks.get(x, y, z)).solid; });
+    });
+}
+
 std::optional<Engine::Voxel::RayHit> App::findTarget(const Pose& pose) const
 {
     const glm::dvec3 direction{ pose.forward() };
-    return Engine::Voxel::raycast({ pose.position.x, pose.position.y, pose.position.z }, { direction.x, direction.y, direction.z }, kReach,
-                                  [this](int x, int y, int z) {
-                                      const Engine::Voxel::BlockId id = world.getBlock(x, y, z);
-                                      return id != Engine::Voxel::Air && !Engine::Voxel::isWater(id);
-                                  });
+    return world.read([&](Engine::Voxel::BlockView& blocks) {
+        return Engine::Voxel::raycastBoxes(
+            { pose.position.x, pose.position.y, pose.position.z }, { direction.x, direction.y, direction.z }, kReach,
+            [&blocks](int x, int y, int z) { return blocks.boxes(x, y, z, Engine::Voxel::BoxKind::Selection); });
+    });
 }
 
 bool App::editBlocks(const Engine::Voxel::RayHit& target, float frameSeconds)
@@ -332,29 +392,76 @@ bool App::editBlocks(const Engine::Voxel::RayHit& target, float frameSeconds)
     const bool placeNow = input.secondaryClicked() || (input.secondaryHeld() && placeCooldown <= 0.0f);
     if (breakNow || placeNow)
         avatarAnimator.swing();
+    const auto blockAt = [this](int x, int y, int z) { return world.getBlock(x, y, z); };
+    const Int3 front{ target.block.x + target.normal.x, target.block.y + target.normal.y, target.block.z + target.normal.z };
+    const BlockLight light = lightAt(glm::dvec3(front.x, front.y, front.z) + 0.5);
     if (breakNow) {
         breakCooldown = input.primaryClicked() ? kRepeatDelaySeconds : kRepeatIntervalSeconds;
-        if (target.block.y > WorldMinY && world.setBlock(target.block.x, target.block.y, target.block.z, Air))
-            return true;
-    } else if (placeNow && (target.normal != Int3{} || isPlant(world.getBlock(target.block.x, target.block.y, target.block.z)))) {
-        placeCooldown = input.secondaryClicked() ? kRepeatDelaySeconds : kRepeatIntervalSeconds;
-        const bool aimedAtPlant = isPlant(world.getBlock(target.block.x, target.block.y, target.block.z));
-        const Int3 cell =
-            aimedAtPlant ? target.block
-                         : Int3{ target.block.x + target.normal.x, target.block.y + target.normal.y, target.block.z + target.normal.z };
-        const BlockId current = world.getBlock(cell.x, cell.y, cell.z);
-        const BlockId placed = hud.hotbar[hud.selected];
-        if (isPlant(placed) && !canSupportPlant(world.getBlock(cell.x, cell.y - 1, cell.z)))
-            return false;
-        if ((isOpenCell(current) || isWater(current)) && !player.occupies(cell) && world.setBlock(cell.x, cell.y, cell.z, placed))
-            return true;
+        const PlacedBlock emptied{ target.block, Air };
+        return target.block.y > WorldMinY && applyEdit({ &emptied, 1 }, light);
     }
-    return false;
+    if (!placeNow)
+        return false;
+    if (isInteractive(blockAt(target.block.x, target.block.y, target.block.z)) && !player.sneaking()) {
+        if (!input.secondaryClicked())
+            return false;
+        const std::vector<PlacedBlock> changes = toggleInteractive(target.block, blockAt);
+        EditHistory::Changes moved;
+        if (changes.empty() || !world.setBlocks(changes, ChunkManager::LightUpdate::Now, &moved))
+            return false;
+        showChanges(moved, light);
+        return true;
+    }
+    const PlacementRequest request{ hud.hotbar[hud.selected], target.block, target.normal, target.point, player.pose().yaw };
+    const std::optional<PlacementResult> plan = planPlacement(request, blockAt);
+    if (!plan)
+        return false;
+    placeCooldown = input.secondaryClicked() ? kRepeatDelaySeconds : kRepeatIntervalSeconds;
+    return std::ranges::all_of(*plan, [this](const PlacedBlock& block) { return leavesPlayerFree(block); }) &&
+           applyEdit({ plan->blocks.data(), static_cast<std::size_t>(plan->count) }, light);
+}
+
+bool App::leavesPlayerFree(const Engine::Voxel::PlacedBlock& block) const
+{
+    return !player.intersects(block.cell, Engine::Voxel::shapeBoxes(block.id, Engine::Voxel::BoxKind::Collision));
+}
+
+bool App::applyEdit(std::span<const Engine::Voxel::PlacedBlock> blocks, BlockLight light)
+{
+    using namespace Engine::Voxel;
+    EditHistory::Changes changes;
+    if (!world.setBlocks(blocks, ChunkManager::LightUpdate::Now, &changes))
+        return false;
+    showChanges(changes, light);
+    history.record(std::move(changes));
+    return true;
+}
+
+void App::showChanges(std::span<const Engine::Voxel::BlockChange> changes, BlockLight light)
+{
+    using namespace Engine::Voxel;
+    for (const BlockChange& change : changes)
+        if (change.after == Air)
+            debris.burst(change.cell, change.before, shapeBoxes(change.before, BoxKind::Visual), light);
+    if (Soundscape* scene = audio.scene())
+        scene->blocksChanged(changes);
+}
+
+void App::stepThroughHistory()
+{
+    const bool control = input.mouseCaptured() && (input.keyDown(GLFW_KEY_LEFT_CONTROL) || input.keyDown(GLFW_KEY_RIGHT_CONTROL));
+    const bool undo = undoKey(control && input.keyDown(GLFW_KEY_Z));
+    const bool redo = redoKey(control && input.keyDown(GLFW_KEY_Y));
+    const EditHistory::CellCheck mayPlace = [this](const Engine::Voxel::PlacedBlock& block) { return leavesPlayerFree(block); };
+    if (undo)
+        showChanges(history.undo(world, mayPlace), avatarLight);
+    else if (redo)
+        showChanges(history.redo(world, mayPlace), avatarLight);
 }
 
 void App::pickBlock(const Engine::Voxel::RayHit& target)
 {
-    const Engine::Voxel::BlockId id = world.getBlock(target.block.x, target.block.y, target.block.z);
+    const Engine::Voxel::BlockId id = Engine::Voxel::itemOf(world.getBlock(target.block.x, target.block.y, target.block.z));
     const auto& creative = Engine::Voxel::kCreativeBlocks;
     if (std::find(creative.begin(), creative.end(), id) == creative.end())
         return;
@@ -378,7 +485,9 @@ void App::handleInventoryClick()
     const float y = static_cast<float>(input.cursorY());
     if (const auto slot = Engine::Render::hotbarSlotAt(x, y, extent.width, extent.height)) {
         hud.selected = *slot;
-    } else if (const auto block = Engine::Render::inventorySlotAt(x, y, extent.width, extent.height)) {
+    } else if (const auto tab = Engine::Render::inventoryTabAt(x, y, extent.width, extent.height)) {
+        hud.inventoryTab = *tab;
+    } else if (const auto block = Engine::Render::inventorySlotAt(x, y, extent.width, extent.height, hud.inventoryTab)) {
         hud.hotbar[hud.selected] = Engine::Voxel::kCreativeBlocks[*block];
     }
 }
@@ -394,9 +503,10 @@ Engine::Voxel::PlayerState App::playerState() const
 {
     const Pose& pose = player.pose();
     Engine::Voxel::PlayerState state;
-    state.x = pose.position.x;
-    state.y = pose.position.y;
-    state.z = pose.position.z;
+    const glm::dvec3 eyes = player.standingEyes();
+    state.x = eyes.x;
+    state.y = eyes.y;
+    state.z = eyes.z;
     state.yaw = std::remainder(pose.yaw, 2.0f * std::numbers::pi_v<float>);
     state.pitch = pose.pitch;
     state.flying = player.flying();
@@ -406,39 +516,48 @@ Engine::Voxel::PlayerState App::playerState() const
     return state;
 }
 
-bool App::playerNeedsSave(const Engine::Voxel::PlayerState& now, bool finish) const
+bool App::playerNeedsSave(const Engine::Voxel::PlayerState& now) const
 {
     if (!savedPlayer)
         return true;
     const Engine::Voxel::PlayerState& was = *savedPlayer;
     if (now.hotbar != was.hotbar || now.selectedSlot != was.selectedSlot || now.flying != was.flying)
         return true;
-    const double moved = std::hypot(std::hypot(now.x - was.x, now.y - was.y), now.z - was.z);
-    if (moved > kSavePlayerDistance)
-        return true;
-    return finish && (moved > 0.01 || now.yaw != was.yaw || now.pitch != was.pitch || now.timeOfDayHours != was.timeOfDayHours);
+    return std::hypot(now.x - was.x, now.y - was.y, now.z - was.z) > kSavePlayerDistance;
 }
 
 void App::saveEdits(bool finish)
 {
     using Clock = std::chrono::steady_clock;
-    if (!finish && Clock::now() - lastSaveAttempt < kAutosaveInterval)
-        return;
-
-    const Engine::Voxel::PlayerState now = playerState();
-    if (world.unsavedColumns() > 0 || playerNeedsSave(now, finish)) {
-        lastSaveAttempt = Clock::now();
-        world.saveModifiedColumns(finish ? std::numeric_limits<std::size_t>::max() : kColumnsPerAutosave);
-        storage.writeLevel(levelFor(now));
-        savedPlayer = now;
-    }
     if (finish) {
+        columnsToSave = 0;
+        world.saveModifiedColumns();
+        savePlayer(true);
         if (!storage.flush())
-            std::fprintf(stderr, "Could not save the world: %s\n", storage.lastError().c_str());
+            Engine::logWarning("Could not save the world: {}", storage.lastError());
         if (storage.damagedColumns() > 0)
-            std::fprintf(stderr, "%zu saved chunk columns could not be read and were regenerated.\n", storage.damagedColumns());
+            Engine::logWarning("{} saved chunk columns could not be read and were regenerated.", storage.damagedColumns());
+        return;
     }
+    if (columnsToSave > 0) {
+        const std::size_t batch = std::min(columnsToSave, kColumnsPerFrameSaved);
+        columnsToSave = world.saveModifiedColumns(batch) == 0 ? 0 : columnsToSave - batch;
+    }
+    if (Clock::now() - lastSaveAttempt < kAutosaveInterval)
+        return;
+    lastSaveAttempt = Clock::now();
+    columnsToSave = world.unsavedColumns();
+    savePlayer(columnsToSave > 0);
     hud.saveFailed = !storage.lastError().empty();
+}
+
+void App::savePlayer(bool always)
+{
+    const Engine::Voxel::PlayerState now = playerState();
+    if (!always && !playerNeedsSave(now))
+        return;
+    storage.writeLevel(levelFor(now));
+    savedPlayer = now;
 }
 
 void App::run()
@@ -447,6 +566,8 @@ void App::run()
     const auto blockAt = [this](int x, int y, int z) { return world.getBlock(x, y, z); };
     Player::Surroundings around;
     around.isSolid = [this](int x, int y, int z) { return world.isSolidBlock(x, y, z); };
+    around.boxes = [this](int x, int y, int z) { return world.blockBoxes(x, y, z, Engine::Voxel::BoxKind::Collision); };
+    around.climbable = [blockAt](int x, int y, int z) { return Engine::Voxel::isClimbable(blockAt(x, y, z)); };
     around.waterHeight = [blockAt](int x, int y, int z) { return Engine::Voxel::waterHeight(blockAt, x, y, z); };
     around.waterFlow = [blockAt](int x, int y, int z) { return Engine::Voxel::waterFlow(blockAt, x, y, z); };
     around.friction = [blockAt](int x, int y, int z) { return Engine::Voxel::blockDefinition(blockAt(x, y, z)).friction; };
@@ -486,6 +607,7 @@ void App::run()
 
         const bool hasGround = playerHasGround();
         hud.loading = !hasGround;
+        hud.showHint = !showOverlay && std::chrono::duration<float>(now - start).count() < kHintSeconds;
         accumulator = std::min(accumulator + std::min(frameSeconds, kMaxFrameSeconds), kTickSeconds * kMaxTicksPerFrame);
         const MoveInput move = readMoveInput();
         while (accumulator >= kTickSeconds) {
@@ -496,6 +618,8 @@ void App::run()
                 fluids.notify(changed);
             }
             gravity.step(world, playerIsThere);
+            if (Soundscape* scene = audio.scene(); scene && !gravity.landed().empty())
+                scene->blocksLanded(gravity.landed());
             fluids.step(world);
             accumulator -= kTickSeconds;
         }
@@ -503,14 +627,19 @@ void App::run()
         vulkan.updateSwapchain();
         const Pose pose = player.poseAt(accumulator / kTickSeconds);
         const glm::dvec3 feet = player.feetAt(accumulator / kTickSeconds);
-        updateAvatar(pose, feet, std::min(frameSeconds, kMaxFrameSeconds));
-        updateWeather(pose, std::min(frameSeconds, kMaxFrameSeconds));
+        const float step = std::min(frameSeconds, kMaxFrameSeconds);
+        updateAvatar(pose, feet, step);
+        updateStride(step);
+        updateDebris(step);
+        updateWeather(pose, step);
+        heldItem.update(step, hud.hotbar[hud.selected]);
         const bool zooming = input.mouseCaptured() && input.keyDown(GLFW_KEY_C);
         const float fovTarget = (player.sprinting() ? kSprintFovFactor : 1.0f) * (zooming ? kZoomFactor : 1.0f);
         fovScale += (fovTarget - fovScale) * std::min(1.0f, kFovResponse * frameSeconds);
 
         std::optional<Engine::Voxel::RayHit> target;
         if (!inventoryOpen && hasGround) {
+            stepThroughHistory();
             target = findTarget(pose);
             if (target) {
                 if (input.middleClicked())
@@ -522,6 +651,8 @@ void App::run()
         if (!target && input.mouseCaptured() && !inventoryOpen && (input.primaryClicked() || input.secondaryClicked()))
             avatarAnimator.swing();
         const FrameView view{ .eye = pose, .camera = cameraPose(pose), .feet = feet };
+        submerged = eyesUnderwater(view.camera.position);
+        updateSound(view, step);
         renderer->drawFrame(buildScene(view, std::chrono::duration<float>(now - start).count(), target));
 
         saveEdits();
@@ -557,30 +688,30 @@ Engine::Render::RenderScene App::buildScene(const FrameView& view,
     const Engine::Render::WeatherState& state = weather.state();
     Engine::Render::applyHaze(sky, airTemperature, airHumidity);
     Engine::Render::applyWeather(sky, state.overcast, state.precipitation());
+    Engine::Render::applyThunder(sky, state.thunder);
+    Engine::Render::applyLightning(sky, state.flash * settings.lightningFlash);
     scene.weather = state;
     scene.sun = sky.light;
     scene.atmosphere = sky.atmosphere;
     scene.atmosphere.cameraSky = cameraSky;
-    {
-        const auto blockAt = [this](int x, int y, int z) { return world.getBlock(x, y, z); };
-        const double eyeLevel = pose.position.y - 1.0 / 9.0;
-        const int eyeBlock = int(std::floor(eyeLevel));
-        const double surface = double(eyeBlock) + Engine::Voxel::waterHeight(blockAt, int(std::floor(pose.position.x)), eyeBlock,
-                                                                             int(std::floor(pose.position.z)));
-        scene.atmosphere.underwater = surface > eyeLevel ? 1.0f : 0.0f;
-    }
+    scene.atmosphere.underwater = submerged ? 1.0f : 0.0f;
     scene.exposure = kExposure * (1.0f + 0.25f * state.overcast);
     scene.timeSeconds = timeSeconds;
     scene.debugView = debugView;
     scene.caveCulling = caveCulling;
     scene.hud = hud;
     if (target)
-        scene.targetBlock = target->block;
+        scene.target = Engine::Render::TargetBoxes{ target->block, world.blockBoxes(target->block.x, target->block.y, target->block.z,
+                                                                                    Engine::Voxel::BoxKind::Selection) };
     {
         const Engine::Render::AvatarBuild avatar =
-            Engine::Render::buildAvatar(avatarAnimator.pose(), glm::vec3(view.feet - origin), avatarSky, avatarBlock);
+            Engine::Render::buildAvatar(avatarAnimator.pose(), glm::vec3(view.feet - origin), avatarLight.sky, avatarLight.block);
         scene.avatar = Engine::Render::AvatarDraw{ .parts = avatar.parts, .inScene = cameraMode != CameraMode::FirstPerson };
     }
+
+    debris.append(scene.props, origin);
+    if (cameraMode == CameraMode::FirstPerson)
+        heldItem.append(scene.props, pose, origin, avatarAnimator.swingProgress(), kHeldSway * strideOffset(), avatarLight);
 
     if (showOverlay) {
         const MoveInput keys = readMoveInput();
@@ -607,7 +738,9 @@ Engine::Render::RenderScene App::buildScene(const FrameView& view,
                                           : (cameraMode == CameraMode::ThirdPersonBack ? "THIRD BACK" : "THIRD FRONT"),
                         .timeOfDayHours = timeOfDayHours,
                         .weatherMode = weather.mode(),
-                        .weather = weather.state() },
+                        .weather = weather.state(),
+                        .strikeCount = weather.strikeCount(),
+                        .soundState = !audio.available() ? "NONE" : (audio.isMuted() ? "OFF" : "ON") },
         };
     }
     return scene;

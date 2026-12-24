@@ -1,10 +1,8 @@
 layout(push_constant) uniform PostPush {
     vec2 texelSize;
     float bloomStrength;
-    float vignette;
     uint debugView;
     uint manualSrgb;
-    float time;
     float threshold;
     float knee;
     uint prefilter;

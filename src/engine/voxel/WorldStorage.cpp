@@ -356,7 +356,7 @@ class RegionFile {
             const std::size_t first = entry >> 8;
             const std::size_t count = entry & 0xffu;
             if (first < kHeaderSectors || count == 0 || first + count > sectors || overlaps(first, count)) {
-                logInfo("Ignoring a damaged entry in {}", path.string());
+                logWarning("Ignoring a damaged entry in {}", path.string());
                 continue;
             }
             markUsed(first, count, true);
@@ -434,11 +434,6 @@ WorldStorage::~WorldStorage()
         writer.join();
 }
 
-std::uint64_t WorldStorage::columnKey(int x, int z) noexcept
-{
-    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) | static_cast<std::uint32_t>(z);
-}
-
 std::filesystem::path WorldStorage::regionPath(int regionX, int regionZ) const
 {
     return root / kRegionFolder / ("r." + std::to_string(regionX) + "." + std::to_string(regionZ) + ".reg");
@@ -498,7 +493,7 @@ std::optional<std::string> WorldStorage::readColumn(int chunkX, int chunkZ)
             damaged.fetch_add(1);
         return data;
     } catch (const std::exception& problem) {
-        logInfo("Cannot read column ({}, {}): {}", chunkX, chunkZ, problem.what());
+        logWarning("Cannot read column ({}, {}): {}", chunkX, chunkZ, problem.what());
         return std::nullopt;
     }
 }
@@ -515,7 +510,7 @@ void WorldStorage::writeColumn(int chunkX, int chunkZ, std::string data)
 
 void WorldStorage::noteDamaged(int chunkX, int chunkZ)
 {
-    logInfo("Saved column ({}, {}) is unreadable", chunkX, chunkZ);
+    logWarning("Saved column ({}, {}) is unreadable", chunkX, chunkZ);
     damaged.fetch_add(1);
 }
 

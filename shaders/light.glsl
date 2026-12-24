@@ -11,7 +11,10 @@ float sunExposure(float skyLevel) {
 
 const vec3 CAVE_AMBIENT = vec3(0.016, 0.018, 0.028);
 
-const vec3 BLOCK_LIGHT_COLOR = vec3(1.00, 0.72, 0.42);
 const float BLOCK_LIGHT_INTENSITY = 1.35;
+
+vec3 blockLightColor(float level) {
+    return mix(vec3(1.00, 0.50, 0.22), vec3(1.00, 0.80, 0.54), smoothstep(0.28, 0.95, level));
+}
 
 #endif

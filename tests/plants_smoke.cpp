@@ -21,7 +21,7 @@ void testBlocks()
 {
     assert(isPlant(Blocks::ShortGrass) && isPlant(Blocks::Heather) && isPlant(Blocks::SugarCane));
     assert(!isPlant(Air) && !isPlant(Blocks::Stone) && !isPlant(Blocks::Leaves) && !isPlant(Blocks::AetherCrystalOre));
-    for (BlockId id = Blocks::FirstPlant; id <= Blocks::LastBlock; ++id) {
+    for (BlockId id = Blocks::FirstPlant; id <= Blocks::LastPlant; ++id) {
         const BlockDefinition& block = blockDefinition(id);
         assert(isRegisteredBlock(id) && isPlant(id));
         assert(!block.solid && !block.occludesFaces && block.lightOpacity == 0 && !block.affectedByGravity);
@@ -32,7 +32,7 @@ void testBlocks()
     assert(canSupportPlant(Blocks::Grass) && canSupportPlant(Blocks::Sand) && canSupportPlant(Blocks::Dirt));
     assert(!canSupportPlant(Air) && !canSupportPlant(Blocks::Water) && !canSupportPlant(Blocks::Leaves));
     assert(isOpenCell(Air) && !isOpenCell(Blocks::Stone) && !isOpenCell(Blocks::Water));
-    for (BlockId id = Blocks::FirstPlant; id <= Blocks::LastBlock; ++id) {
+    for (BlockId id = Blocks::FirstPlant; id <= Blocks::LastPlant; ++id) {
         bool found = false;
         for (const BlockId creative : kCreativeBlocks)
             found = found || creative == id;

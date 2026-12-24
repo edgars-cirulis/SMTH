@@ -32,7 +32,6 @@ class MeshArena {
 
     std::size_t pageSlots() const noexcept { return pages.size(); }
     VkBuffer buffer(std::uint32_t page) const { return pages[page]->buffer.handle(); }
-    bool hasPage(std::uint32_t page) const noexcept { return page < pages.size() && pages[page].has_value(); }
 
     std::size_t pageCount() const noexcept;
     VkDeviceSize usedBytes() const noexcept;

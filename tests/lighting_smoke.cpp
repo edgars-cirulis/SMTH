@@ -156,7 +156,7 @@ void editsMatchFullRelight()
         const int y = 4 + static_cast<int>(random() % 10);
         const int z = static_cast<int>(random() % 50) - 10;
         world.setBlock(x, y, z, palette[random() % palette.size()]);
-        Lighting::updateAfterEdit(world, x, y, z);
+        Lighting::updateAfterEdit(world, { x, y, z });
     }
 
     VoxelWorld reference = world;
@@ -266,22 +266,81 @@ void batchedEditsMatchFullRelight()
         VoxelWorld world = makeFlatWorld();
         Lighting::lightAll(world);
         const BlockId palette[]{ Blocks::Stone, Blocks::Leaves, Blocks::Glowstone, Blocks::Water, Air, Air };
-        int minX = 1000;
-        int maxX = -1000;
-        int minZ = 1000;
-        int maxZ = -1000;
+        std::vector<Int3> edits;
         for (int i = 0; i < 40; ++i) {
             const int x = static_cast<int>(random() % 25) - 12;
             const int z = static_cast<int>(random() % 25) - 12;
             const int y = 2 + static_cast<int>(random() % 12);
             world.setBlock(x, y, z, palette[random() % std::size(palette)]);
-            minX = std::min(minX, x);
-            maxX = std::max(maxX, x);
-            minZ = std::min(minZ, z);
-            maxZ = std::max(maxZ, z);
+            edits.push_back({ x, y, z });
         }
-        Lighting::updateAfterEdits(world, minX, minZ, maxX, maxZ);
+        Lighting::updateAfterEdits(world, edits);
 
+        VoxelWorld reference = world;
+        Lighting::lightAll(reference);
+        assert(sameLight(world, reference));
+        assert(sameLight(reference, world));
+    }
+}
+
+VoxelWorld makeTallWorld(std::mt19937& random)
+{
+    constexpr int kTop = 11 * ChunkSize;
+    VoxelWorld world;
+    for (int cz = -2; cz <= 1; ++cz)
+        for (int cx = -2; cx <= 1; ++cx)
+            for (int cy = WorldMinChunkY; cy < 9; ++cy)
+                world.ensureChunk({ cx, cy, cz });
+    for (int z = -32; z < 32; ++z)
+        for (int x = -32; x < 32; ++x)
+            for (int y = WorldMinY; y <= 20; ++y)
+                world.setBlock(x, y, z, Blocks::Stone);
+    const std::array<BlockId, 6> palette{
+        Blocks::Stone, Blocks::Leaves, Blocks::Water, Blocks::Glowstone, Blocks::FirstSlab, Blocks::Stone
+    };
+    for (int plate = 0; plate < 26; ++plate) {
+        const int x0 = static_cast<int>(random() % 50) - 30;
+        const int z0 = static_cast<int>(random() % 50) - 30;
+        const int y = 24 + static_cast<int>(random() % (kTop - 60));
+        const int size = 3 + static_cast<int>(random() % 22);
+        const BlockId id = palette[random() % palette.size()];
+        for (int z = z0; z < std::min(z0 + size, 32); ++z)
+            for (int x = x0; x < std::min(x0 + size, 32); ++x)
+                if (random() % 12 != 0)
+                    world.setBlock(x, y, z, id);
+    }
+    for (int shaft = 0; shaft < 6; ++shaft) {
+        const int x = static_cast<int>(random() % 50) - 25;
+        const int z = static_cast<int>(random() % 50) - 25;
+        for (int y = -40; y <= 20; ++y)
+            world.setBlock(x, y, z, Air);
+        for (int side = 0; side < 9; ++side)
+            world.setBlock(x + side, -40, z, Air);
+    }
+    Lighting::lightAll(world);
+    return world;
+}
+
+void editsInATallWorldMatchFullRelight()
+{
+    std::mt19937 random(91);
+    const std::array<BlockId, 7> palette{ Air, Air, Blocks::Stone, Blocks::Leaves, Blocks::Glowstone, Blocks::Water, Blocks::FirstSlab };
+    for (int round = 0; round < 4; ++round) {
+        VoxelWorld world = makeTallWorld(random);
+        for (int step = 0; step < 40; ++step) {
+            const std::size_t count = step % 4 == 0 ? 1 + random() % 24 : 1;
+            const int baseY = -45 + static_cast<int>(random() % 215);
+            std::vector<Int3> edits;
+            for (std::size_t i = 0; i < count; ++i) {
+                Int3 cell{ static_cast<int>(random() % 60) - 30, 0, static_cast<int>(random() % 60) - 30 };
+                cell.y = baseY;
+                while (count == 1 && step % 3 != 0 && cell.y > WorldMinY + 1 && world.getBlock(cell.x, cell.y, cell.z) == Air)
+                    --cell.y;
+                if (world.setBlock(cell.x, cell.y, cell.z, palette[random() % palette.size()]))
+                    edits.push_back(cell);
+            }
+            Lighting::updateAfterEdits(world, edits);
+        }
         VoxelWorld reference = world;
         Lighting::lightAll(reference);
         assert(sameLight(world, reference));
@@ -304,7 +363,8 @@ void ignoredColumnsAreTreatedAsWalls()
     }
     const auto unlit = [](int x, int z) { return x == 1 && z == 0; };
     world.setBlock(1, 10, 0, Blocks::Stone);
-    Lighting::updateAfterEdits(world, 1, 0, 1, 0, unlit);
+    const std::array<Int3, 1> edit{ { { 1, 10, 0 } } };
+    Lighting::updateAfterEdits(world, edit, unlit);
 
     for (int x = 14; x <= 15; ++x) {
         assert(sky(world, x, 1, 0) == 0);
@@ -313,7 +373,7 @@ void ignoredColumnsAreTreatedAsWalls()
     assert(sky(world, 16, 1, 0) == 15);
     assert(sky(world, 17, 1, 0) == 15);
 
-    Lighting::updateAfterEdits(world, 1, 0, 1, 0);
+    Lighting::updateAfterEdits(world, edit);
     assert(sky(world, 15, 1, 0) > 0);
 }
 
@@ -380,6 +440,7 @@ int main()
     meshCarriesSmoothLight();
     breakingARoofLetsTheLightIn();
     batchedEditsMatchFullRelight();
+    editsInATallWorldMatchFullRelight();
     ignoredColumnsAreTreatedAsWalls();
     deferredLightingMatchesImmediate();
     editsOutsideTheLoadedWorldAreRefused();

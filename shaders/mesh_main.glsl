@@ -41,8 +41,14 @@ layout(location = 7) in vec3 vPixelPosition;
 #endif
 
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outData;
 
 const float PI = 3.14159265359;
+#ifdef AVATAR
+const float SMALLEST_COVERAGE = 0.5;
+#else
+const float SMALLEST_COVERAGE = 0.02;
+#endif
 
 float distributionGGX(vec3 N, vec3 H, float roughness) {
     float a = roughness * roughness;
@@ -71,36 +77,32 @@ vec3 cascadeColor(float viewDepth) {
     return colors[cascadeForDepth(viewDepth)];
 }
 
-float reliefAmbient(vec3 n, vec3 faceN, vec3 sunDir) {
-    vec3 skyDir = normalize(vec3(sunDir.x * 0.6, 1.0, sunDir.z * 0.6));
-    float detail = clamp(dot(n, skyDir), -0.2, 1.0) * 0.7 + 0.55;
-    float flat_ = clamp(dot(faceN, skyDir), -0.2, 1.0) * 0.7 + 0.55;
-    return clamp(detail / flat_, 0.6, 1.5);
-}
-
 void main() {
     vec3 faceNormal = normalize(vNormal);
     vec3 world = vPosition + uFrame.worldOrigin.xyz;
     float footprint = max(length(dFdx(FOOTPRINT_POSITION)), length(dFdy(FOOTPRINT_POSITION)));
     vec3 V = normalize(uFrame.cameraPosition.xyz - vPosition);
     vec3 L = normalize(uFrame.sunDirection.xyz);
+    vec3 foliageTint = materialHas(vTextureTile, MATERIAL_BIOME_TINT) ? biomeFactor(world.xz, TINT_PLANTS) : vec3(1.0);
 #ifdef AVATAR
     Surface surface = evaluateMaterial(vTextureTile, vLocalPosition, vLocalNormal, vUv, footprint, rotateByQuaternion(conjugate(vRotation), V),
-                                       rotateByQuaternion(conjugate(vRotation), L), uFrame.fogRange.w);
+                                       rotateByQuaternion(conjugate(vRotation), L), uFrame.fogRange.w, foliageTint);
     surface.normal = normalize(rotateByQuaternion(vRotation, surface.normal));
 #else
-    Surface surface = evaluateMaterial(vTextureTile, world, faceNormal, vUv, footprint, V, L, uFrame.fogRange.w);
+    Surface surface = evaluateMaterial(vTextureTile, world, faceNormal, vUv, footprint, V, L, uFrame.fogRange.w, foliageTint);
 #endif
-    bool foliage = (surface.flags & MATERIAL_CUTOUT) != 0u;
-    if (foliage && surface.alpha < 0.02)
-        discard;
-    vec3 painted = surface.albedo;
-    if ((surface.flags & MATERIAL_BIOME_TINT) != 0u)
-        painted = tintVegetation(painted, vPosition.xz + uFrame.worldOrigin.xz);
-#ifdef AVATAR
-    vec3 albedo = painted;
+#ifdef SOLID_ONLY
+    const bool foliage = false;
 #else
-    vec3 albedo = painted * blockColorVariation(world, faceNormal, vTextureTile);
+    bool foliage = (surface.flags & MATERIAL_CUTOUT) != 0u;
+    if (foliage && surface.alpha < SMALLEST_COVERAGE)
+        discard;
+#endif
+#ifdef AVATAR
+    vec3 albedo = surface.albedo;
+#else
+    uint blockHash = hashBlock(ivec3(floor(world - faceNormal * 0.5)));
+    vec3 albedo = surface.albedo * blockColorVariation(blockHash, world.xz, (surface.flags & MATERIAL_PATCHY) != 0u);
 #endif
 
     vec3 N = surface.normal;
@@ -108,17 +110,18 @@ void main() {
     float metallic = surface.metallic;
 
     float openSky = smoothstep(0.80, 1.0, clamp(vLight.x, 0.0, 1.0));
+    float wetSheen = 0.0;
     float wetness = uFrame.weather.z;
     float snowCover = uFrame.weather.w;
     if ((wetness > 0.002 || snowCover > 0.002) && openSky > 0.0) {
         float facing = smoothstep(0.35, 0.85, faceNormal.y);
         float wet = wetness * openSky * mix(0.55, 1.0, facing);
+        wetSheen = wetness * openSky * facing;
         albedo *= mix(1.0, 0.66, wet);
         roughness = mix(roughness, 0.14, wet * 0.8);
 #ifndef AVATAR
         if (snowCover > 0.002 && !isPlantTile(vTextureTile)) {
-            vec3 cell = floor(vPosition + uFrame.worldOrigin.xyz - faceNormal * 0.01);
-            float luck = fract(sin(dot(cell.xz, vec2(12.9898, 78.233)) + cell.y * 3.1) * 43758.5453);
+            float luck = hashToUnit(blockHash);
             float coat = facing * openSky * smoothstep(luck - 0.15, luck + 0.15, snowCover * 1.25);
             albedo = mix(albedo, vec3(0.86, 0.90, 0.96), coat);
             roughness = mix(roughness, 0.85, coat);
@@ -139,6 +142,7 @@ void main() {
     if (sunReaches || uFrame.debugView != 0u)
         sunVisibility = sampleSunShadow(vPosition, faceNormal, L) * surface.selfShadow;
 
+    outData = vec4(0.0);
     if (uFrame.debugView == 1u) {
         outColor = vec4(cascadeColor(-(uFrame.view * vec4(vPosition, 1.0)).z), 1.0);
         return;
@@ -151,11 +155,11 @@ void main() {
     float skyBrightness = lightCurve(skyLevel);
     float blockBrightness = lightCurve(clamp(vLight.y, 0.0, 1.0));
     if (sunReaches && sunVisibility > 0.0)
-        sunVisibility *= cloudShadow(vPosition + uFrame.worldOrigin.xyz, L, uFrame.fogRange.w);
+        sunVisibility *= cloudShadow(world, L, uFrame.fogRange.w);
 
     vec3 radiance = uFrame.sunColor.rgb * uFrame.sunDirection.w * exposure;
     float water = max(vSubmerged - 1.0, 0.0);
-    vec2 onSurface = vPosition.xz + uFrame.worldOrigin.xz + L.xz / max(L.y, 0.25) * water;
+    vec2 onSurface = world.xz + L.xz / max(L.y, 0.25) * water;
     float causticFootprint = max(length(dFdx(onSurface)), length(dFdy(onSurface)));
     if (vSubmerged > 0.5 && NoL > 0.0 && sunVisibility > 0.0) {
         float net = causticLight(onSurface, uFrame.fogRange.w, causticFootprint);
@@ -169,8 +173,8 @@ void main() {
     vec3 color = (diffuse + specular) * radiance * NoL * sunVisibility;
 
     float upness = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 irradiance = mix(uFrame.ambientGround.rgb, uFrame.ambientSky.rgb, pow(upness, 0.90)) * skyBrightness * reliefAmbient(N, faceNormal, L);
-    irradiance += BLOCK_LIGHT_COLOR * (BLOCK_LIGHT_INTENSITY * blockBrightness) + CAVE_AMBIENT;
+    vec3 irradiance = mix(uFrame.ambientGround.rgb, uFrame.ambientSky.rgb, pow(upness, 0.90)) * skyBrightness;
+    irradiance += blockLightColor(clamp(vLight.y, 0.0, 1.0)) * (BLOCK_LIGHT_INTENSITY * blockBrightness) + CAVE_AMBIENT;
     if (foliage) {
         float backlight = pow(max(dot(-N, L), 0.0), 2.0);
         irradiance = irradiance * 1.22 + radiance * (0.035 * backlight);
@@ -178,11 +182,15 @@ void main() {
 
     float occlusion = surface.occlusion;
     float voxelAo = clamp(vVoxelAo, 0.839, 1.0);
-    color += (albedo / PI) * irradiance * (occlusion * voxelAo);
+    vec3 ambientLight = (albedo / PI) * irradiance * (occlusion * voxelAo);
+    color += ambientLight;
     color += F0 * 0.022 * (occlusion * mix(1.0, voxelAo, 0.20)) * max(skyBrightness, blockBrightness);
 
-    if (surface.glow > 0.0)
+    float ambientShare = dot(ambientLight, vec3(0.2126, 0.7152, 0.0722)) / max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+    if (surface.glow > 0.0) {
         color = color * (1.0 - min(surface.glow, 1.0)) + albedo * (2.4 * surface.glow);
+        ambientShare *= 1.0 - min(surface.glow, 1.0);
+    }
 
     vec3 toFragment = vPosition - uFrame.cameraPosition.xyz;
     float fragmentDistance = length(toFragment);
@@ -193,6 +201,13 @@ void main() {
     color *= max(uFrame.sunColor.w, 0.0001);
 
     outColor = vec4(toScene(color), foliage ? surface.alpha : 1.0);
+#ifdef AVATAR
+    outData = vec4(0.0);
+#else
+    vec3 reflectance = fresnelSchlick(NoV, F0);
+    float reflectivity = clamp(dot(reflectance, vec3(0.2126, 0.7152, 0.0722)) * (1.0 + 2.5 * wetSheen) + 0.05 * wetSheen, 0.0, 1.0);
+    outData = vec4(clamp(ambientShare, 0.0, 1.0), reflectivity, roughness, 1.0);
+#endif
 }
 
 #endif

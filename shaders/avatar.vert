@@ -28,5 +28,5 @@ void main() {
     vTextureTile = avatarTile(inTiles, corner.face);
     vLight = vec2(inSize.w, inBase.w);
     vRotation = inRotation;
-    gl_Position = uFrame.proj * uFrame.view * vec4(vPosition, 1.0);
+    gl_Position = uFrame.proj * (uFrame.view * vec4(vPosition, 1.0));
 }

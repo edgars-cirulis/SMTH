@@ -46,7 +46,8 @@ void GpuTimer::collect(std::uint32_t slot)
     const float voxels = between(ShadowsDone, VoxelsDone);
     const float sky = between(VoxelsDone, SkyDone);
     const float water = between(SkyDone, WaterDone);
-    const float bloom = between(SceneDone, BloomDone);
+    const float effects = between(SceneDone, EffectsDone);
+    const float bloom = between(EffectsDone, BloomDone);
     const float composite = between(BloomDone, FrameEnd);
     const float total = between(FrameStart, FrameEnd);
 
@@ -56,6 +57,7 @@ void GpuTimer::collect(std::uint32_t slot)
     smoothed.voxelsMs = blend(smoothed.voxelsMs, voxels);
     smoothed.skyMs = blend(smoothed.skyMs, sky);
     smoothed.waterMs = blend(smoothed.waterMs, water);
+    smoothed.effectsMs = blend(smoothed.effectsMs, effects);
     smoothed.bloomMs = blend(smoothed.bloomMs, bloom);
     smoothed.compositeMs = blend(smoothed.compositeMs, composite);
     smoothed.totalMs = blend(smoothed.totalMs, total);

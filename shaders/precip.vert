@@ -12,7 +12,7 @@ const float SPAN_XZ = 48.0;
 const float SPAN_Y = 40.0;
 const float RAIN_SPEED = 26.0;
 const float SNOW_SPEED = 1.7;
-const vec3 WIND = vec3(0.10, 0.0, 0.04);
+const float RAIN_DRIFT = 1.2;
 
 vec4 hash4(uint n) {
     uvec4 v = uvec4(n, n * 747796405u + 2891336453u, n ^ 0x9e3779b9u, n + 0x85ebca6bu);
@@ -45,7 +45,8 @@ void main() {
     vec3 camera = uFrame.cameraPosition.xyz + uFrame.worldOrigin.xyz;
     vec3 span = vec3(SPAN_XZ, SPAN_Y, SPAN_XZ);
 
-    vec3 fall = vec3(WIND.x, -1.0, WIND.z) * speed * time;
+    vec2 drift = flake ? uFrame.windDrift.zw * 0.5 : uFrame.windDrift.zw;
+    vec3 fall = vec3(drift.x, -speed * time, drift.y);
     vec3 lattice = vec3(r.x, r.y, r.z) * span + fall;
     vec3 lower = vec3(SPAN_XZ * 0.5, SPAN_Y * 0.62, SPAN_XZ * 0.5);
     vec3 offset = lattice - camera + lower;
@@ -67,7 +68,8 @@ void main() {
         center += (right * corner.x + up * corner.y) * size;
         alpha = 0.85;
     } else {
-        vec3 axis = normalize(vec3(WIND.x, -1.0, WIND.z));
+        vec2 slant = uFrame.wind.xz * (uFrame.wind.y * RAIN_DRIFT / RAIN_SPEED);
+        vec3 axis = normalize(vec3(slant.x, -1.0, slant.y));
         vec3 side = normalize(cross(axis, toCamera));
         float streak = 0.55 * (0.7 + 0.6 * q.w);
         float width = max(0.022, dist * 0.0013);
@@ -81,5 +83,5 @@ void main() {
     vDrop = vec4(drop, flake ? 1.0 : 0.0);
     vAlpha = alpha;
     vDistance = dist;
-    gl_Position = uFrame.proj * uFrame.view * vec4(center, 1.0);
+    gl_Position = uFrame.proj * (uFrame.view * vec4(center, 1.0));
 }

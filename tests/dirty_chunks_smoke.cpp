@@ -57,21 +57,19 @@ void testCandidatesMatchTheFlags()
                 world.insertChunk(coord, VoxelChunk{});
                 break;
             case 5:
-                if (std::optional<VoxelChunk> extracted = world.extractChunk(coord))
-                    assert(extracted->dirtyMesh() || !extracted->dirtyMesh());
+                world.extractChunk(coord);
                 break;
             case 6:
-                if (VoxelChunk* chunk = world.findChunk(coord)) {
-                    (void)chunk;
-                    world.markChunkMeshClean(coord, world.meshRevisionToken(coord));
-                }
+                world.markChunkMeshClean(coord, world.meshRevisionToken(coord));
                 break;
             default:
                 world.markLightChanged(coord);
                 break;
         }
-        if (step % 50 == 0)
+        if (step % 50 == 0) {
+            assert(world.dirtyChunkCount() == dirtyByScanning(world).size());
             assert(dirtyByCandidates(world) == dirtyByScanning(world));
+        }
     }
     assert(dirtyByCandidates(world) == dirtyByScanning(world));
 

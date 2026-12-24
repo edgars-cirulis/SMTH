@@ -181,7 +181,7 @@ Counts checkCamera(Scene& scene, const Camera& camera, std::size_t* raysCast)
             continue;
         ++counts.reached;
         std::array<Engine::Render::IndexRange, Engine::Render::kMaxIndexRanges> ranges;
-        const std::size_t n = Engine::Render::solidRanges(0, mesh.groupStart, Engine::Render::groupsFacing(box, camera.eye), ranges);
+        const std::size_t n = Engine::Render::rangesOf(0, mesh.groupStart, Engine::Render::groupsFacing(box, camera.eye), ranges);
         std::size_t drawn = mesh.waterIndices.size();
         for (std::size_t r = 0; r < n; ++r)
             drawn += ranges[r].count;
@@ -232,7 +232,7 @@ void checkFaceGroups(const Scene& scene)
             }
             std::array<Engine::Render::IndexRange, Engine::Render::kMaxIndexRanges> ranges;
             const std::uint8_t groups = static_cast<std::uint8_t>(random() & 0xFF);
-            const std::size_t count = Engine::Render::solidRanges(7, mesh.groupStart, groups, ranges);
+            const std::size_t count = Engine::Render::rangesOf(7, mesh.groupStart, groups, ranges);
             std::size_t expected = 0;
             for (int group = 0; group < kFaceGroups; ++group)
                 if (groups & (1u << group))

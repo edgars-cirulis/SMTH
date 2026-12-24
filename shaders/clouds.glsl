@@ -4,7 +4,8 @@
 const float CLOUD_BASE = 200.0;
 const float CLOUD_TOP = 292.0;
 const float CLOUD_SIGMA = 0.060;
-const vec2 CLOUD_WIND = vec2(3.0, 1.2);
+const float CIRRUS_DRIFT = 0.87;
+const vec3 LIGHTNING_TINT = vec3(0.60, 0.72, 1.0);
 
 const float NOISE_SIZE = 128.0;
 
@@ -22,7 +23,7 @@ float cloudThreshold(float time) {
 }
 
 float cloudPatches(vec2 xz, float time) {
-    vec2 q = (xz + CLOUD_WIND * time) * 0.0019;
+    vec2 q = (xz - uFrame.windDrift.xy) * 0.0019;
     return cloudNoise(vec3(q, 1.7)) * 0.56 + cloudNoise(vec3(q * 2.3 + 9.1, 3.1)) * 0.29 + cloudNoise(vec3(q * 5.1 + 2.7, 5.3)) * 0.15;
 }
 
@@ -47,7 +48,7 @@ float cloudDensity(vec3 p, float time, float threshold, int detail, out float em
     if (ceiling * 3.2 <= 0.004)
         return 0.0;
 
-    vec3 q = vec3(p.x + CLOUD_WIND.x * time, p.y * 1.3, p.z + CLOUD_WIND.y * time) * 0.0235;
+    vec3 q = vec3(p.x - uFrame.windDrift.x, p.y * 1.3, p.z - uFrame.windDrift.y) * 0.0235;
     float coarse = cloudNoise(q);
     float fine = mix(coarse, 1.0 - abs(2.0 * coarse - 1.0), 0.45) * 0.60;
     if (detail > 1)
@@ -100,6 +101,19 @@ vec2 cloudSlab(vec3 ro, vec3 rd) {
     return vec2(t0, t1);
 }
 
+float cloudLightning(vec3 p, vec3 strikeA, vec3 strikeB, float glowA, float glowB) {
+    float light = 0.0;
+    if (glowA > 0.003) {
+        float d = length(p - strikeA);
+        light += glowA * glowA * (exp(-d / 420.0) + 0.10 * exp(-d / 1500.0));
+    }
+    if (glowB > 0.003) {
+        float d = length(p - strikeB);
+        light += glowB * glowB * (exp(-d / 420.0) + 0.10 * exp(-d / 1500.0));
+    }
+    return light;
+}
+
 vec4 cloudLayer(vec3 ro, vec3 rd, float time, int steps, bool lit, float jitter) {
     if (abs(rd.y) <= 0.010)
         return vec4(0.0, 0.0, 0.0, 1.0);
@@ -118,6 +132,16 @@ vec4 cloudLayer(vec3 ro, vec3 rd, float time, int steps, bool lit, float jitter)
     vec3 sunRadiance = uFrame.sunColor.rgb * uFrame.sunDirection.w;
     vec3 skyTop = uFrame.ambientSky.rgb;
     vec3 skyBottom = mix(uFrame.ambientGround.rgb, uFrame.skyHorizon.rgb * 1.2, 0.55 * uFrame.skyHorizon.w + 0.15);
+
+    vec3 cameraAbsolute = uFrame.cameraPosition.xyz + uFrame.worldOrigin.xyz;
+    float cloudMid = CLOUD_BASE + 0.35 * (CLOUD_TOP - CLOUD_BASE);
+    vec3 strikeA = cameraAbsolute + vec3(uFrame.strikeA.x, 0.0, uFrame.strikeA.z);
+    vec3 strikeB = cameraAbsolute + vec3(uFrame.strikeB.x, 0.0, uFrame.strikeB.z);
+    strikeA.y = cloudMid;
+    strikeB.y = cloudMid;
+    float glowA = uFrame.strikeInfo.z;
+    float glowB = uFrame.strikeInfo.w;
+    float gloom = 1.0 - 0.35 * uFrame.storm.z;
 
     vec3 color = vec3(0.0);
     float transmittance = 1.0;
@@ -143,8 +167,10 @@ vec4 cloudLayer(vec3 ro, vec3 rd, float time, int steps, bool lit, float jitter)
             lightDepth = tau * CLOUD_SIGMA;
         }
         vec3 direct = sunRadiance * cloudScatter(phases, lightDepth);
-        vec3 ambient = mix(skyBottom, skyTop, h) * 0.36 * (1.0 - 2.4 * uFrame.weatherSky.x * (1.0 - 0.6 * h));
+        vec3 ambient = mix(skyBottom, skyTop, h) * 0.36 * (1.0 - 2.4 * uFrame.weatherSky.x * (1.0 - 0.6 * h)) * mix(gloom, 1.0, h);
         vec3 scattered = direct + ambient;
+        if (glowA + glowB > 0.003)
+            scattered += LIGHTNING_TINT * (7.0 * cloudLightning(p, strikeA, strikeB, glowA, glowB));
 
         float absorbed = 1.0 - exp(-density * CLOUD_SIGMA * stepLength);
         color += transmittance * absorbed * scattered;
@@ -166,7 +192,7 @@ vec4 cirrusLayer(vec3 ro, vec3 rd, float time) {
     if (rd.y <= 0.015)
         return vec4(0.0, 0.0, 0.0, 1.0);
     float t = (CIRRUS_HEIGHT - ro.y) / rd.y;
-    vec2 p = ro.xz + rd.xz * t + vec2(2.6, 0.9) * time;
+    vec2 p = ro.xz + rd.xz * t - uFrame.windDrift.xy * CIRRUS_DRIFT;
     vec2 q = p * vec2(0.0019, 0.0070);
     q.x += 1.4 * cloudNoise(vec3(p * 0.0011, 11.0));
     float streaks = cloudNoise(vec3(q, 7.3)) * 0.46 + cloudNoise(vec3(q * 2.1 + 3.7, 8.1)) * 0.26 + cloudNoise(vec3(q * 4.6 + 1.3, 9.4)) * 0.16 +

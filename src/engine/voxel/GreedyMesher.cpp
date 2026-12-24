@@ -1,5 +1,6 @@
 #include "GreedyMesher.hpp"
 
+#include "BlockShapes.hpp"
 #include "Blocks.hpp"
 #include "ChunkVisibility.hpp"
 #include "Fluids.hpp"
@@ -99,7 +100,7 @@ FaceLight cornerLight(const VoxelChunkSnapshot& snapshot, const std::array<int, 
         p[u] += du;
         p[v] += dv;
         Cell cell;
-        cell.opaque = blockDefinition(snapshot.get(p[0], p[1], p[2])).lightOpacity >= MaxLight;
+        cell.opaque = blockDefinition(snapshot.get(p[0], p[1], p[2])).blocksLight();
         const std::uint8_t packed = snapshot.lightAt(p[0], p[1], p[2]);
         if (packed != kUnknownLight) {
             cell.sky = skyLightOf(packed);
@@ -242,14 +243,14 @@ Face faceBetween(const VoxelChunkSnapshot& snapshot, int axis, std::array<int, 3
     if (a == b || (isWater(a) && isWater(b)))
         return {};
 
-    if (a != Air && !isPlant(a) && !blockDefinition(b).occludesFaces) {
+    if (a != Air && !isPlant(a) && !isShaped(a) && !blockDefinition(b).occludesFaces) {
         if (slice < 0)
             return {};
         if (isWater(a) && slice + 1 >= ChunkSize && snapshot.sideUnloaded(axis, 1))
             return {};
         return makeFace(snapshot, lower, a, axis, 1);
     }
-    if (b != Air && !isPlant(b) && !blockDefinition(a).occludesFaces) {
+    if (b != Air && !isPlant(b) && !isShaped(b) && !blockDefinition(a).occludesFaces) {
         if (slice + 1 >= ChunkSize)
             return {};
         if (isWater(b) && slice < 0 && snapshot.sideUnloaded(axis, -1))
@@ -266,6 +267,27 @@ bool coversWater(const VoxelChunkSnapshot& snapshot, const std::array<int, 3>& l
         return false;
     const BlockId above = snapshot.get(lower[0], slice + 1, lower[2]);
     return above != Air && !isWater(above) && !isPlant(above) && blockDefinition(above).occludesFaces;
+}
+
+void pushQuadIndices(std::vector<std::uint32_t>& indices,
+                     std::uint32_t base,
+                     const CornerAo& ao,
+                     const CornerLight& sky,
+                     const CornerLight& blockLight,
+                     int sign)
+{
+    const auto brightness = [&](std::size_t corner) {
+        return float(ao[corner]) * float(std::max(sky[corner], blockLight[corner])) / 255.0f;
+    };
+    const bool flip = std::abs(brightness(1) - brightness(3)) < std::abs(brightness(0) - brightness(2));
+    std::array<std::uint32_t, 6> order =
+        flip ? std::array<std::uint32_t, 6>{ 0, 1, 3, 1, 2, 3 } : std::array<std::uint32_t, 6>{ 0, 1, 2, 0, 2, 3 };
+    if (sign < 0) {
+        std::swap(order[1], order[2]);
+        std::swap(order[4], order[5]);
+    }
+    for (const std::uint32_t corner : order)
+        indices.push_back(base + corner);
 }
 
 void emitQuad(VoxelMeshData& mesh, IndexGroups& groups, const Face& face, const Quad& quad)
@@ -307,21 +329,154 @@ void emitQuad(VoxelMeshData& mesh, IndexGroups& groups, const Face& face, const 
                                   face.block_light[i], face.depth[i], corner });
     }
 
-    const auto brightness = [&](std::size_t corner) {
-        return float(face.ao[corner]) * float(std::max(face.sky[corner], face.block_light[corner])) / 255.0f;
-    };
-    const bool flip = std::abs(brightness(1) - brightness(3)) < std::abs(brightness(0) - brightness(2));
-    std::array<std::uint32_t, 6> order =
-        flip ? std::array<std::uint32_t, 6>{ 0, 1, 3, 1, 2, 3 } : std::array<std::uint32_t, 6>{ 0, 1, 2, 0, 2, 3 };
-    if (face.sign < 0) {
-        std::swap(order[1], order[2]);
-        std::swap(order[4], order[5]);
-    }
     const bool bothSides = !blockDefinition(face.block).occludesFaces;
     std::vector<std::uint32_t>& indices =
         isWater(face.block) ? mesh.waterIndices : groups[static_cast<std::size_t>(bothSides ? kCutoutGroup : faceOf(quad.axis, face.sign))];
-    for (const std::uint32_t corner : order)
-        indices.push_back(base + corner);
+    pushQuadIndices(indices, base, face.ao, face.sky, face.block_light, face.sign);
+}
+
+BlockId safeBlock(const VoxelChunkSnapshot& snapshot, int x, int y, int z)
+{
+    constexpr int low = -1;
+    constexpr int high = ChunkSize;
+    if (x < low || x > high || y < low || y > high || z < low || z > high)
+        return Air;
+    return snapshot.get(x, y, z);
+}
+
+std::uint8_t snapOcclusion(float value)
+{
+    std::uint8_t best = kAoLevels[0];
+    float bestDistance = 1.0e9f;
+    for (const std::uint8_t level : kAoLevels) {
+        const float distance = std::abs(float(level) - value);
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = level;
+        }
+    }
+    return best;
+}
+
+bool boxFaceHidden(const VoxelChunkSnapshot& snapshot,
+                   const std::array<int, 3>& block,
+                   const Box& box,
+                   const BoxList& siblings,
+                   int axis,
+                   int sign)
+{
+    if (sameBoxFaceHidden(box, axis, sign, siblings))
+        return true;
+    const int plane = sign > 0 ? boxMax(box, axis) : boxMin(box, axis);
+    if (plane != (sign > 0 ? 16 : 0))
+        return false;
+    std::array<int, 3> outside = block;
+    outside[axis] += sign;
+    const BlockId neighbor = safeBlock(snapshot, outside[0], outside[1], outside[2]);
+    if (isSturdy(neighbor))
+        return true;
+    if (!isShaped(neighbor))
+        return false;
+    const BoxList neighborBoxes = shapeBoxes(neighbor, BoxKind::Visual, [&](int dx, int dy, int dz) {
+        return safeBlock(snapshot, outside[0] + dx, outside[1] + dy, outside[2] + dz);
+    });
+    return faceCoveredBy(box, axis, sign, neighborBoxes);
+}
+
+void emitBoxFace(const VoxelChunkSnapshot& snapshot,
+                 VoxelMeshData& mesh,
+                 IndexGroups& groups,
+                 const std::array<int, 3>& block,
+                 BlockId id,
+                 const Box& box,
+                 int axis,
+                 int sign)
+{
+    const int u = (axis + 1) % 3;
+    const int v = (axis + 2) % 3;
+    const int plane = sign > 0 ? boxMax(box, axis) : boxMin(box, axis);
+    const bool boundary = plane == (sign > 0 ? 16 : 0);
+
+    std::array<int, 3> sample = block;
+    if (!boundary)
+        sample[axis] -= sign;
+    const FaceLight light = cornerLight(snapshot, sample, axis, sign);
+    CornerAo ao{ kAoLevels[0], kAoLevels[0], kAoLevels[0], kAoLevels[0] };
+    if (boundary)
+        ao = cornerAmbientOcclusion(snapshot, block, axis, sign);
+    const CornerDepth depth = boundary ? submergedDepth(snapshot, block, axis, sign) : CornerDepth{};
+
+    const BlockDefinition& definition = blockDefinition(id);
+    const BlockTile tile = axis == 1 ? (sign > 0 ? definition.top : definition.bottom) : definition.side;
+
+    const std::array<std::array<int, 2>, 4> corners{ { { boxMin(box, u), boxMin(box, v) },
+                                                       { boxMax(box, u), boxMin(box, v) },
+                                                       { boxMax(box, u), boxMax(box, v) },
+                                                       { boxMin(box, u), boxMax(box, v) } } };
+    std::array<float, 3> n{};
+    n[static_cast<std::size_t>(axis)] = float(sign);
+    const Float3 normal{ n[0], n[1], n[2] };
+
+    CornerAo packedAo{};
+    CornerLight packedSky{};
+    CornerLight packedBlock{};
+    const auto base = static_cast<std::uint32_t>(mesh.vertices.size());
+    for (std::size_t i = 0; i < 4; ++i) {
+        const float fu = float(corners[i][0]) / 16.0f;
+        const float fv = float(corners[i][1]) / 16.0f;
+        const auto blend = [&](const auto& values) {
+            return (1.0f - fu) * (1.0f - fv) * float(values[0]) + fu * (1.0f - fv) * float(values[1]) + fu * fv * float(values[2]) +
+                   (1.0f - fu) * fv * float(values[3]);
+        };
+        packedAo[i] = snapOcclusion(blend(ao));
+        packedSky[i] = static_cast<std::uint8_t>(std::lround(blend(light.sky)));
+        packedBlock[i] = static_cast<std::uint8_t>(std::lround(blend(light.block)));
+
+        std::array<float, 3> p{};
+        p[static_cast<std::size_t>(axis)] = float(block[static_cast<std::size_t>(axis)]) + float(plane) / 16.0f;
+        p[static_cast<std::size_t>(u)] = float(block[static_cast<std::size_t>(u)]) + fu;
+        p[static_cast<std::size_t>(v)] = float(block[static_cast<std::size_t>(v)]) + fv;
+        const float facing = float(sign);
+        const Float2 uv = axis == 0   ? Float2{ -facing * p[2], -p[1] }
+                          : axis == 1 ? Float2{ facing * p[2], -p[0] }
+                                      : Float2{ facing * p[0], -p[1] };
+        const std::uint8_t corner = static_cast<std::uint8_t>((i == 1 || i == 2 ? 1 : 0) | (i >= 2 ? 2 : 0));
+        mesh.vertices.push_back({ { p[0], p[1], p[2] },
+                                  normal,
+                                  uv,
+                                  static_cast<std::uint32_t>(tile),
+                                  float(packedAo[i]) / 255.0f,
+                                  packedSky[i],
+                                  packedBlock[i],
+                                  depth[i],
+                                  corner });
+    }
+    std::vector<std::uint32_t>& indices = groups[static_cast<std::size_t>(definition.cutout ? kCutoutGroup : faceOf(axis, sign))];
+    pushQuadIndices(indices, base, packedAo, packedSky, packedBlock, sign);
+}
+
+void emitShapes(const VoxelChunkSnapshot& snapshot, VoxelMeshData& mesh, IndexGroups& groups)
+{
+    for (int y = 0; y < ChunkSize; ++y) {
+        for (int z = 0; z < ChunkSize; ++z) {
+            for (int x = 0; x < ChunkSize; ++x) {
+                const BlockId id = snapshot.get(x, y, z);
+                if (!isShaped(id))
+                    continue;
+                const BoxList boxes =
+                    shapeBoxes(id, BoxKind::Visual, [&](int dx, int dy, int dz) { return safeBlock(snapshot, x + dx, y + dy, z + dz); });
+                const std::array<int, 3> block{ x, y, z };
+                for (const Box& box : boxes) {
+                    for (int axis = 0; axis < 3; ++axis) {
+                        for (const int sign : { -1, 1 }) {
+                            if (!boxFaceHidden(snapshot, block, box, boxes, axis, sign))
+                                emitBoxFace(snapshot, mesh, groups, block, id, box, axis, sign);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 void emitPlants(const VoxelChunkSnapshot& snapshot, VoxelMeshData& mesh, IndexGroups& groups)
@@ -456,6 +611,7 @@ VoxelMeshData GreedyMesher::build(const VoxelChunkSnapshot& snapshot)
     }
 
     emitPlants(snapshot, mesh, groups);
+    emitShapes(snapshot, mesh, groups);
 
     std::size_t total = 0;
     for (const std::vector<std::uint32_t>& group : groups)

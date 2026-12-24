@@ -20,8 +20,6 @@ class ShadowSchedule {
 
     Plan plan(const ShadowCascades& fitted, const glm::vec3& towardsSun, bool staggered);
 
-    void invalidate() noexcept { valid = false; }
-
    private:
     bool valid = false;
     std::uint64_t frame = 0;

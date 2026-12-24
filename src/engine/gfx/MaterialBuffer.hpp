@@ -1,12 +1,13 @@
 #pragma once
 
 #include "Resources.hpp"
+#include "Uploader.hpp"
 #include "VulkanContext.hpp"
 
 namespace Engine::Gfx {
 class MaterialBuffer {
    public:
-    explicit MaterialBuffer(VulkanContext& context);
+    MaterialBuffer(VulkanContext& context, Uploader& uploader);
 
     VkDescriptorSetLayout setLayout() const noexcept { return layout.get(); }
     VkDescriptorSet set() const noexcept { return descriptor; }

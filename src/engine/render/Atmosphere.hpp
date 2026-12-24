@@ -18,6 +18,10 @@ void applyHaze(SkyState& sky, float temperature, float humidity);
 
 void applyWeather(SkyState& sky, float overcast, float precipitation);
 
+void applyThunder(SkyState& sky, float thunder);
+
+void applyLightning(SkyState& sky, float flash);
+
 glm::vec3 underwaterFogColor(float dayAmount);
 
 struct FogRange {

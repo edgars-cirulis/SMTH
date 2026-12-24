@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BlockShape.hpp"
 #include "VoxelChunk.hpp"
 
 #include <array>
@@ -39,6 +40,7 @@ class VoxelWorld {
     using ChunkNode = ChunkMap::node_type;
 
     VoxelChunk& ensureChunk(Int3 coord);
+    void fillColumnBelow(int x, int y, int z);
     bool insertChunk(Int3 coord, VoxelChunk chunk);
     bool insertNode(ChunkNode&& node);
     std::optional<VoxelChunk> extractChunk(Int3 coord);
@@ -67,9 +69,10 @@ class VoxelWorld {
     BlockId getBlock(int x, int y, int z) const noexcept;
     bool setBlock(int x, int y, int z, BlockId id);
     std::uint8_t getLight(int x, int y, int z) const noexcept;
-    void markLightChanged(Int3 coord) noexcept;
+    void markLightChanged(Int3 coord);
 
     std::size_t chunkCount() const noexcept { return chunks.size(); }
+    std::size_t dirtyChunkCount() const noexcept;
     std::size_t blockCount() const noexcept;
     void clear() noexcept
     {
@@ -81,10 +84,55 @@ class VoxelWorld {
     std::vector<Int3> chunkCoordinates() const;
 
    private:
-    void markNeighboursDirty(Int3 coord) noexcept;
+    void markDirty(Int3 coord);
+    void markNeighboursDirty(Int3 coord);
 
     ChunkMap chunks;
     std::unordered_set<Int3, Int3Hash> meshCandidates;
+};
+
+class BlockView {
+   public:
+    explicit BlockView(const VoxelWorld& world) noexcept : world(world) {}
+
+    BlockId get(int x, int y, int z)
+    {
+        if (!isInsideWorld(x, y, z))
+            return Air;
+        const Int3 coord{ floorDiv(x, ChunkSize), floorDiv(y, ChunkSize), floorDiv(z, ChunkSize) };
+        if (!cached || coord != section) {
+            chunk = world.findChunk(coord);
+            section = coord;
+            cached = true;
+        }
+        return chunk ? chunk->data()[VoxelChunk::indexOf(floorMod(x, ChunkSize), floorMod(y, ChunkSize), floorMod(z, ChunkSize))] : Air;
+    }
+
+    BlockId getOr(int x, int y, int z, BlockId missing)
+    {
+        return columnLoaded(floorDiv(x, ChunkSize), floorDiv(z, ChunkSize)) ? get(x, y, z) : missing;
+    }
+
+    bool columnLoaded(int chunkX, int chunkZ)
+    {
+        if (!columnCached || chunkX != column.x || chunkZ != column.z) {
+            column = { chunkX, chunkZ };
+            loaded = world.findChunk({ chunkX, TerrainMinChunkY, chunkZ }) != nullptr;
+            columnCached = true;
+        }
+        return loaded;
+    }
+
+    BoxList boxes(int x, int y, int z, BoxKind kind);
+
+   private:
+    const VoxelWorld& world;
+    const VoxelChunk* chunk = nullptr;
+    Int3 section{};
+    ColumnPosition column{};
+    bool cached = false;
+    bool columnCached = false;
+    bool loaded = false;
 };
 
 constexpr bool chunkOrder(const Int3& a, const Int3& b) noexcept

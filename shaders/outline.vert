@@ -6,6 +6,7 @@ layout(push_constant) uniform OutlinePush {
     vec4 camera;
     vec2 viewport;
     vec2 unused;
+    vec4 size;
 } pc;
 
 const float kOutside = 0.0015;
@@ -35,8 +36,8 @@ void main() {
     vec3 finish = start;
     start[along] = 0.0;
     finish[along] = 1.0;
-    start = start * (1.0 + 2.0 * kOutside) - kOutside;
-    finish = finish * (1.0 + 2.0 * kOutside) - kOutside;
+    start = start * (pc.size.xyz + 2.0 * kOutside) - kOutside;
+    finish = finish * (pc.size.xyz + 2.0 * kOutside) - kOutside;
 
     vec4 clipStart = pc.viewProj * vec4(nearerToCamera(pc.block.xyz + start), 1.0);
     vec4 clipFinish = pc.viewProj * vec4(nearerToCamera(pc.block.xyz + finish), 1.0);

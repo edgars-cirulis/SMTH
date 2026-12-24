@@ -1,5 +1,7 @@
 #include "VoxelWorld.hpp"
 
+#include "BlockShapes.hpp"
+
 #include <algorithm>
 #include <utility>
 
@@ -81,21 +83,30 @@ std::optional<VoxelChunk> VoxelWorld::extractChunk(Int3 coord)
     return std::move(node.mapped());
 }
 
-void VoxelWorld::markNeighboursDirty(Int3 coord) noexcept
+void VoxelWorld::fillColumnBelow(int x, int y, int z)
 {
-    forEachNeighbour(coord, [&](Int3 neighbourCoord) {
-        if (VoxelChunk* neighbour = findChunk(neighbourCoord))
-            neighbour->markMeshDirty();
-    });
+    Int3 coord = chunkOf(x, y, z);
+    for (--coord.y; coord.y >= WorldMinChunkY && !findChunk(coord); --coord.y)
+        ensureChunk(coord);
+}
+
+void VoxelWorld::markDirty(Int3 coord)
+{
+    if (VoxelChunk* chunk = findChunk(coord)) {
+        chunk->markMeshDirty();
+        meshCandidates.insert(coord);
+    }
+}
+
+void VoxelWorld::markNeighboursDirty(Int3 coord)
+{
+    forEachNeighbour(coord, [this](Int3 neighbour) { markDirty(neighbour); });
 }
 
 VoxelChunk* VoxelWorld::findChunk(Int3 coord) noexcept
 {
     const auto it = chunks.find(coord);
-    if (it == chunks.end())
-        return nullptr;
-    meshCandidates.insert(coord);
-    return &it->second;
+    return it == chunks.end() ? nullptr : &it->second;
 }
 
 const VoxelChunk* VoxelWorld::findChunk(Int3 coord) const noexcept
@@ -226,8 +237,7 @@ bool VoxelWorld::setBlock(int x, int y, int z, BlockId id)
             for (int dx = -1; dx <= 1; ++dx) {
                 if (!affectsNeighbour(local.x, dx) || (dx == 0 && dy == 0 && dz == 0))
                     continue;
-                if (VoxelChunk* neighbour = findChunk({ coord.x + dx, coord.y + dy, coord.z + dz }))
-                    neighbour->markMeshDirty();
+                markDirty({ coord.x + dx, coord.y + dy, coord.z + dz });
             }
         }
     }
@@ -242,11 +252,30 @@ std::uint8_t VoxelWorld::getLight(int x, int y, int z) const noexcept
     return chunk ? chunk->light(floorMod(x, ChunkSize), floorMod(y, ChunkSize), floorMod(z, ChunkSize)) : kUnknownLight;
 }
 
-void VoxelWorld::markLightChanged(Int3 coord) noexcept
+void VoxelWorld::markLightChanged(Int3 coord)
 {
-    if (VoxelChunk* chunk = findChunk(coord))
-        chunk->markMeshDirty();
+    markDirty(coord);
     markNeighboursDirty(coord);
+}
+
+std::size_t VoxelWorld::dirtyChunkCount() const noexcept
+{
+    return static_cast<std::size_t>(std::count_if(meshCandidates.begin(), meshCandidates.end(), [this](Int3 coord) {
+        const VoxelChunk* chunk = findChunk(coord);
+        return chunk && chunk->dirtyMesh();
+    }));
+}
+
+BoxList BlockView::boxes(int x, int y, int z, BoxKind kind)
+{
+    const BlockId id = get(x, y, z);
+    const BlockDefinition& definition = blockDefinition(id);
+    if (definition.isShaped())
+        return shapeBoxes(id, kind, [&](int dx, int dy, int dz) { return get(x + dx, y + dy, z + dz); });
+    BoxList list;
+    if (kind == BoxKind::Collision ? definition.solid : (id != Air && !isWater(id)))
+        list.add(0, 0, 0, 16, 16, 16);
+    return list;
 }
 
 std::size_t VoxelWorld::blockCount() const noexcept

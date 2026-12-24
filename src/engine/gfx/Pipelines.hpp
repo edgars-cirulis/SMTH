@@ -15,11 +15,12 @@ enum class Blend {
 
 struct PipelineDesc {
     const char* vertexShader;
-    const char* fragmentShader;
+    const char* fragmentShader = nullptr;
     VkPipelineLayout layout;
     std::span<const VkVertexInputBindingDescription> bindings;
     std::span<const VkVertexInputAttributeDescription> attributes;
     VkFormat colorFormat = VK_FORMAT_UNDEFINED;
+    VkFormat dataFormat = VK_FORMAT_UNDEFINED;
     VkFormat depthFormat = VK_FORMAT_UNDEFINED;
     bool depthTest = false;
     bool depthWrite = true;
@@ -27,7 +28,7 @@ struct PipelineDesc {
     Blend blend = Blend::None;
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     bool alphaToCoverage = false;
-    bool writeAlpha = true;
+    bool writeData = false;
 };
 
 UniquePipeline createPipeline(const VulkanContext& context, const PipelineDesc& desc);
@@ -44,10 +45,12 @@ PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout fra
 
 struct Pipelines {
     UniquePipeline sky;
-    UniquePipeline voxel;
+    UniquePipeline voxelSolid;
+    UniquePipeline voxelCutout;
     UniquePipeline water;
     UniquePipeline precipitation;
-    UniquePipeline shadow;
+    UniquePipeline shadowSolid;
+    UniquePipeline shadowCutout;
     UniquePipeline avatar;
     UniquePipeline avatarShadow;
     UniquePipeline overlay;
@@ -56,6 +59,7 @@ struct Pipelines {
 
 struct PipelineTargets {
     VkFormat sceneFormat = VK_FORMAT_UNDEFINED;
+    VkFormat dataFormat = VK_FORMAT_UNDEFINED;
     VkSampleCountFlagBits sceneSamples = VK_SAMPLE_COUNT_1_BIT;
     VkFormat outputFormat = VK_FORMAT_UNDEFINED;
 };

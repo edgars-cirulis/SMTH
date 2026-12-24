@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace Engine::Voxel {
@@ -17,7 +18,24 @@ class PrecipitationCeiling {
 
     PrecipitationCeiling() : cells(static_cast<std::size_t>(kSize) * kSize, 0) {}
 
-    static bool stopsPrecipitation(BlockId id) noexcept { return id != Air && !isPlant(id); }
+    static bool stopsPrecipitation(BlockId id) noexcept
+    {
+        if (id == Air || isPlant(id))
+            return false;
+        switch (blockDefinition(id).shape) {
+            case BlockShape::Fence:
+            case BlockShape::Pane:
+            case BlockShape::Ladder:
+            case BlockShape::Torch:
+            case BlockShape::Carpet:
+            case BlockShape::Lantern:
+            case BlockShape::Sign:
+            case BlockShape::Banner:
+                return false;
+            default:
+                return true;
+        }
+    }
 
     static std::uint16_t encode(int y) noexcept
     {
@@ -41,19 +59,21 @@ class PrecipitationCeiling {
     }
 
     template <class BlockAt>
-    void refresh(BlockAt&& blockAt, int cameraX, int cameraY, int cameraZ, int sweep)
+    bool refresh(BlockAt&& blockAt, int cameraX, int cameraY, int cameraZ, int sweep)
     {
         const int top = cameraY + kReachAbove;
         const int bottom = cameraY - kReachBelow;
+        bool changed = false;
         for (int dz = -2; dz <= 2; ++dz)
             for (int dx = -2; dx <= 2; ++dx)
-                store(blockAt, cameraX + dx, cameraZ + dz, top, bottom);
+                changed |= store(blockAt, cameraX + dx, cameraZ + dz, top, bottom);
         const int originX = cameraX - kSize / 2;
         const int originZ = cameraZ - kSize / 2;
         for (int i = 0; i < sweep; ++i) {
             cursor = (cursor + 1) % (kSize * kSize);
-            store(blockAt, originX + cursor % kSize, originZ + cursor / kSize, top, bottom);
+            changed |= store(blockAt, originX + cursor % kSize, originZ + cursor / kSize, top, bottom);
         }
+        return changed;
     }
 
     std::uint16_t at(int x, int z) const noexcept { return cells[index(x, z)]; }
@@ -68,10 +88,11 @@ class PrecipitationCeiling {
     }
 
     template <class BlockAt>
-    void store(BlockAt&& blockAt, int x, int z, int top, int bottom)
+    bool store(BlockAt&& blockAt, int x, int z, int top, int bottom)
     {
         const int found = ceilingAt(blockAt, x, z, top, bottom);
-        cells[index(x, z)] = found < bottom ? std::uint16_t{ 0 } : encode(found);
+        const std::uint16_t value = found < bottom ? std::uint16_t{ 0 } : encode(found);
+        return std::exchange(cells[index(x, z)], value) != value;
     }
 
     std::vector<std::uint16_t> cells;

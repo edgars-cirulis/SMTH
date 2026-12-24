@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/platform/KeyPress.hpp"
+#include "engine/voxel/BlockShape.hpp"
 #include "engine/voxel/Fluids.hpp"
 #include "engine/voxel/VoxelTypes.hpp"
 
@@ -40,12 +41,15 @@ struct MoveInput {
 class Player {
    public:
     using SolidQuery = std::function<bool(int x, int y, int z)>;
+    using BoxQuery = std::function<Engine::Voxel::BoxList(int x, int y, int z)>;
     using WaterHeightQuery = std::function<double(int x, int y, int z)>;
     using WaterFlowQuery = std::function<Engine::Voxel::WaterFlow(int x, int y, int z)>;
     using FrictionQuery = std::function<float(int x, int y, int z)>;
 
     struct Surroundings {
         SolidQuery isSolid;
+        BoxQuery boxes;
+        SolidQuery climbable;
         WaterHeightQuery waterHeight;
         WaterFlowQuery waterFlow;
         FrictionQuery friction;
@@ -55,6 +59,7 @@ class Player {
 
     void spawn(const glm::dvec3& eyePosition, float yaw, float pitch, bool flying = false);
     void unstick(const SolidQuery& isSolid);
+    void unstick(const BoxQuery& boxes);
     void look(double dx, double dy);
     void tick(const MoveInput& input, const Surroundings& around);
     void tick(const MoveInput& input, const SolidQuery& isSolid, const SolidQuery& isWater = {});
@@ -62,6 +67,7 @@ class Player {
     const Pose& pose() const noexcept { return current; }
     Pose poseAt(float t) const;
     glm::dvec3 feetAt(float t) const;
+    glm::dvec3 standingEyes() const;
 
     bool grounded() const noexcept { return onGround; }
     bool inWater() const noexcept { return swimming; }
@@ -74,14 +80,16 @@ class Player {
     float verticalSpeed() const noexcept { return static_cast<float>(moved.y) / kTickSeconds; }
     glm::vec3 velocityPerSecond() const noexcept { return glm::vec3(moved) / kTickSeconds; }
     bool occupies(Engine::Voxel::Int3 cell) const;
+    bool intersects(Engine::Voxel::Int3 cell, const Engine::Voxel::BoxList& boxes) const;
+    bool climbing() const noexcept { return onLadder; }
 
    private:
     double bodyHeight() const noexcept;
-    bool collides(const glm::dvec3& feetPosition, double height, const SolidQuery& isSolid) const;
-    bool collidesAt(const glm::dvec3& offset, const SolidQuery& isSolid) const;
-    double clearDistance(int axis, double distance, const SolidQuery& isSolid) const;
-    void moveBody(glm::dvec3 wanted, const SolidQuery& isSolid, bool& blockedHorizontally, bool& blockedBelow);
-    glm::dvec3 keepOnEdge(glm::dvec3 wanted, const SolidQuery& isSolid) const;
+    bool collides(const glm::dvec3& feetPosition, double height, const BoxQuery& boxes) const;
+    bool collidesAt(const glm::dvec3& offset, const BoxQuery& boxes) const;
+    double clearDistance(int axis, double distance, const BoxQuery& boxes) const;
+    void moveBody(glm::dvec3 wanted, const BoxQuery& boxes, bool& blockedHorizontally, bool& blockedBelow);
+    glm::dvec3 keepOnEdge(glm::dvec3 wanted, const BoxQuery& boxes) const;
     void accelerate(float speed, float strafe, float ahead);
     struct WaterContact {
         double height = 0.0;
@@ -98,6 +106,7 @@ class Player {
     glm::dvec3 previousEye{ 0.0 };
     glm::dvec3 previousFeet{ 0.0 };
     double eyeHeight = 1.62;
+    double stepLag = 0.0;
     bool onGround = false;
     bool swimming = false;
     bool eyesUnderwater = false;
@@ -107,8 +116,11 @@ class Player {
     bool isSneaking = false;
     bool isSprinting = false;
     bool horizontalCollision = false;
+    bool onLadder = false;
     int jumpDelay = 0;
     int flyTapTimer = 0;
+    int sprintTapTimer = 0;
     Engine::Platform::KeyPress jumpPress;
+    Engine::Platform::KeyPress forwardPress;
 };
 }

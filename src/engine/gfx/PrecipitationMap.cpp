@@ -46,13 +46,15 @@ void PrecipitationMap::update(VkCommandBuffer cmd,
                               double z,
                               bool active)
 {
-    if (!active && uploaded)
-        return;
+    bool changed = !uploaded;
     if (active) {
-        const auto blockAt = [&world](int bx, int by, int bz) { return world.getBlockOr(bx, by, bz, Voxel::Air); };
-        ceiling.refresh(blockAt, static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)), static_cast<int>(std::floor(z)),
-                        kColumnsPerFrame);
+        changed |= world.read([&](Voxel::BlockView& blocks) {
+            return ceiling.refresh([&blocks](int bx, int by, int bz) { return blocks.get(bx, by, bz); }, static_cast<int>(std::floor(x)),
+                                   static_cast<int>(std::floor(y)), static_cast<int>(std::floor(z)), kColumnsPerFrame);
+        });
     }
+    if (!changed)
+        return;
     Buffer& buffer = staging[slot];
     std::memcpy(buffer.mapped(), ceiling.texels().data(), ceiling.texels().size() * sizeof(std::uint16_t));
 

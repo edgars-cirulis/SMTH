@@ -4,6 +4,7 @@
 #include "shared.glsl"
 #include "voxel_push.glsl"
 #include "voxel_vertex.glsl"
+#include "wind.glsl"
 
 layout(location = 0) in uvec2 inVertex;
 layout(location = 1) in vec4 inChunkOffset;
@@ -25,7 +26,16 @@ uint hashCell(ivec2 cell) {
     return h;
 }
 
-const uint SUGAR_CANE_TILE = 81u;
+vec2 plantBend(vec3 world, uint hash) {
+    float time = uFrame.fogRange.w;
+    vec2 direction = uFrame.wind.xz;
+    float strength = uFrame.wind.w;
+    float swell = smoothstep(0.25, 0.80, windGustField(world.xz));
+    float lean = (0.018 + 0.105 * strength) * (0.35 + 0.65 * swell);
+    float phase = float(hash >> 16) * (6.2831853 / 65536.0);
+    float flutter = sin(time * 4.2 + phase) * (0.006 + 0.030 * strength * strength) * (0.5 + 0.5 * swell);
+    return direction * lean + vec2(-direction.y, direction.x) * flutter;
+}
 
 vec3 plantPosition(VoxelVertex v, vec3 chunkOffset) {
     float cornerX = float(v.corner.x);
@@ -34,16 +44,14 @@ vec3 plantPosition(VoxelVertex v, vec3 chunkOffset) {
     vec3 world = block + chunkOffset + uFrame.worldOrigin.xyz;
     uint hash = hashCell(ivec2(floor(world.xz + 0.5)));
     vec2 jitter = (vec2(float(hash & 255u), float((hash >> 8) & 255u)) / 255.0 - 0.5) * 0.4;
-    float wind = 0.0;
-    float time = uFrame.fogRange.w;
-    wind = sin(time * 1.6 + world.x * 0.35 + world.z * 0.22) * 0.045 + sin(time * 2.9 + world.x * 0.9 - world.z * 0.7) * 0.015;
-    if (v.tile == SUGAR_CANE_TILE) {
+    vec2 bend = vec2(0.0);
+    if (v.tile != SUGAR_CANE_TILE)
+        bend = plantBend(world, hash);
+    else
         jitter = vec2(0.0);
-        wind = 0.0;
-    }
     vec3 position = v.position;
     position.xz += jitter;
-    position.xz += vec2(wind, wind * 0.6) * cornerY;
+    position.xz += bend * cornerY;
     return position;
 }
 
@@ -59,5 +67,5 @@ void main() {
     vVoxelAo = v.occlusion;
     vLight = v.light;
     vSubmerged = v.waterDepth;
-    gl_Position = uFrame.proj * uFrame.view * vec4(vPosition, 1.0);
+    gl_Position = uFrame.proj * (uFrame.view * vec4(vPosition, 1.0));
 }

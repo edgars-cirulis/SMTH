@@ -25,8 +25,10 @@ float hudScale(std::uint32_t height) noexcept;
 HudRect hotbarSlotRect(std::size_t index, std::uint32_t width, std::uint32_t height);
 HudRect inventorySlotRect(std::size_t index, std::uint32_t width, std::uint32_t height);
 HudRect inventoryPanelRect(std::uint32_t width, std::uint32_t height);
+HudRect inventoryTabRect(std::size_t tab, std::uint32_t width, std::uint32_t height);
+std::optional<std::size_t> inventoryTabAt(float x, float y, std::uint32_t width, std::uint32_t height);
 std::optional<std::size_t> hotbarSlotAt(float x, float y, std::uint32_t width, std::uint32_t height);
-std::optional<std::size_t> inventorySlotAt(float x, float y, std::uint32_t width, std::uint32_t height);
+std::optional<std::size_t> inventorySlotAt(float x, float y, std::uint32_t width, std::uint32_t height, std::size_t tab);
 
 void drawHud(OverlayCanvas& canvas, const HudState& hud, std::uint32_t width, std::uint32_t height);
 }

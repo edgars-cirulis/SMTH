@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <functional>
 #include <iostream>
 #include <numbers>
 
@@ -23,6 +24,156 @@ void simulate(Player& player, const MoveInput& input, int ticks, const Player::S
 bool near(double value, double expected, double tolerance = 0.05)
 {
     return std::abs(value - expected) <= tolerance;
+}
+}
+
+namespace {
+Player::BoxQuery boxWorld(std::function<Engine::Voxel::BoxList(int, int, int)> shape)
+{
+    return [shape](int x, int y, int z) {
+        Engine::Voxel::BoxList boxes;
+        if (y < 0)
+            boxes.add(0, 0, 0, 16, 16, 16);
+        else
+            boxes = shape(x, y, z);
+        return boxes;
+    };
+}
+
+void simulateBoxes(Player& player,
+                   const MoveInput& input,
+                   int ticks,
+                   const Player::BoxQuery& boxes,
+                   const Player::SolidQuery& climbable = {})
+{
+    Player::Surroundings around;
+    around.isSolid = [](int, int y, int) { return y < 0; };
+    around.boxes = boxes;
+    around.climbable = climbable;
+    for (int i = 0; i < ticks; ++i)
+        player.tick(input, around);
+}
+
+void testShapedCollision()
+{
+    using Engine::Voxel::BoxList;
+    constexpr double kEyes = 1.62;
+    MoveInput walk;
+    walk.forward = true;
+
+    const auto slabWall = boxWorld([](int x, int y, int) {
+        BoxList boxes;
+        if (x >= 3 && y == 0)
+            boxes.add(0, 0, 0, 16, 8, 16);
+        return boxes;
+    });
+    Player stepper;
+    stepper.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.0f);
+    simulateBoxes(stepper, {}, 5, slabWall);
+    simulateBoxes(stepper, walk, 40, slabWall);
+    assert(stepper.grounded());
+    assert(stepper.pose().position.x > 4.5);
+    assert(near(stepper.pose().position.y, kEyes + 0.5, 0.02));
+
+    const auto fullWall = boxWorld([](int x, int y, int) {
+        BoxList boxes;
+        if (x >= 3 && y == 0)
+            boxes.add(0, 0, 0, 16, 16, 16);
+        return boxes;
+    });
+    Player blocked;
+    blocked.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.0f);
+    simulateBoxes(blocked, {}, 5, fullWall);
+    simulateBoxes(blocked, walk, 40, fullWall);
+    assert(near(blocked.pose().position.x, 3.0 - 0.3, 0.001));
+    assert(near(blocked.pose().position.y, kEyes, 0.001));
+
+    const auto stairs = boxWorld([](int x, int y, int) {
+        BoxList boxes;
+        if (x >= 3 && x <= 5 && y == x - 3) {
+            boxes.add(0, 0, 0, 16, 8, 16);
+            boxes.add(8, 8, 0, 16, 16, 16);
+        } else if (x >= 3 && x <= 5 && y < x - 3) {
+            boxes.add(0, 0, 0, 16, 16, 16);
+        }
+        return boxes;
+    });
+    Player climber;
+    climber.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.0f);
+    simulateBoxes(climber, {}, 5, stairs);
+    simulateBoxes(climber, walk, 24, stairs);
+    assert(climber.grounded() && climber.pose().position.y > kEyes + 2.5);
+
+    const auto fence = boxWorld([](int x, int y, int) {
+        BoxList boxes;
+        if (x == 3 && y == 0)
+            boxes.add(6, 0, 6, 10, 24, 10);
+        return boxes;
+    });
+    Player jumper;
+    jumper.spawn({ 0.5, kEyes, 0.5 }, 0.0f, 0.0f);
+    simulateBoxes(jumper, {}, 5, fence);
+    MoveInput hop = walk;
+    hop.jump = true;
+    simulateBoxes(jumper, hop, 30, fence);
+    assert(jumper.pose().position.x < 3.0751 && jumper.pose().position.x > 3.0);
+    Player passer;
+    passer.spawn({ 0.5, kEyes, 0.0 }, 0.0f, 0.0f);
+    simulateBoxes(passer, {}, 5, fence);
+    simulateBoxes(passer, walk, 40, fence);
+    assert(passer.pose().position.x > 4.0);
+
+    Player overlap;
+    overlap.spawn({ 2.5, kEyes, 2.5 }, 0.0f, 0.0f);
+    BoxList slab;
+    slab.add(0, 0, 0, 16, 8, 16);
+    BoxList head;
+    head.add(0, 8, 0, 16, 16, 16);
+    BoxList torch;
+    torch.add(7, 0, 7, 9, 10, 9);
+    assert(overlap.intersects({ 2, 0, 2 }, slab) && overlap.intersects({ 2, 1, 2 }, head));
+    assert(!overlap.intersects({ 2, 2, 2 }, slab) && !overlap.intersects({ 3, 0, 2 }, slab));
+    assert(!overlap.intersects({ 2, 0, 2 }, BoxList{}));
+    overlap.spawn({ 2.5, 1.0 + kEyes, 2.5 }, 0.0f, 0.0f);
+    assert(!overlap.intersects({ 2, 0, 2 }, slab) && overlap.intersects({ 2, 1, 2 }, slab));
+
+    const Player::SolidQuery ladder = [](int x, int y, int z) { return x == 0 && z == 0 && y >= 0 && y < 6; };
+    const auto ladderWall = boxWorld([](int x, int y, int z) {
+        BoxList boxes;
+        if (x == -1 && z == 0 && y >= 0 && y < 6)
+            boxes.add(0, 0, 0, 16, 16, 16);
+        if (x == 0 && z == 0 && y >= 0 && y < 6)
+            boxes.add(0, 0, 0, 3, 16, 16);
+        return boxes;
+    });
+    Player rider;
+    rider.spawn({ 0.5, kEyes, 0.5 }, std::numbers::pi_v<float>, 0.0f);
+    simulateBoxes(rider, {}, 5, ladderWall, ladder);
+    assert(near(rider.pose().position.y, kEyes, 0.01));
+    simulateBoxes(rider, walk, 15, ladderWall, ladder);
+    assert(rider.climbing());
+    const double climbed = rider.pose().position.y;
+    assert(climbed > kEyes + 1.5);
+    MoveInput up;
+    up.jump = true;
+    simulateBoxes(rider, up, 8, ladderWall, ladder);
+    assert(rider.pose().position.y > climbed + 1.0);
+    MoveInput hold;
+    hold.sneak = true;
+    simulateBoxes(rider, hold, 10, ladderWall, ladder);
+    const double held = rider.pose().position.y;
+    simulateBoxes(rider, hold, 20, ladderWall, ladder);
+    assert(near(rider.pose().position.y, held, 0.01));
+    simulateBoxes(rider, {}, 10, ladderWall, ladder);
+    assert(rider.pose().position.y < held - 0.5);
+    assert(rider.verticalSpeed() > -3.2f);
+    simulateBoxes(rider, {}, 80, ladderWall, ladder);
+    assert(near(rider.pose().position.y, kEyes, 0.05));
+
+    Player faller;
+    faller.spawn({ 5.5, 10.0, 0.5 }, 0.0f, 0.0f);
+    simulateBoxes(faller, {}, 8, ladderWall, ladder);
+    assert(!faller.climbing() && faller.verticalSpeed() < -1.0f);
 }
 }
 
@@ -321,6 +472,7 @@ int main()
     const Pose halfway = interpolate({ {}, 3.0f, 0.0f }, { {}, -3.0f, 0.0f }, 0.5f);
     assert(near(std::abs(halfway.yaw), std::numbers::pi, 1.0e-3));
 
+    testShapedCollision();
     std::cout << "Player smoke passed\n";
     return 0;
 }

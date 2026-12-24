@@ -5,10 +5,12 @@
 #include "engine/render/Hud.hpp"
 #include "engine/voxel/Blocks.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <iostream>
 #include <utility>
+#include <vector>
 
 using namespace Engine::Render;
 
@@ -50,14 +52,22 @@ void clicksFindTheSlotThatWasDrawn()
             assert(hotbarSlotAt(slot.x, slot.y, width, height) == std::optional<std::size_t>(i));
             assert(!hotbarSlotAt(slot.x + slot.width * 0.5f, slot.y - 1.0f, width, height));
         }
-        for (std::size_t i = 0; i < Engine::Voxel::kCreativeBlocks.size(); ++i) {
-            const HudRect slot = inventorySlotRect(i, width, height);
-            const auto found = inventorySlotAt(slot.x + slot.width * 0.5f, slot.y + slot.height * 0.5f, width, height);
-            assert(found && *found == i);
+        for (std::size_t tab = 0; tab < Engine::Voxel::kCreativeTabs.size(); ++tab) {
+            const HudRect rect = inventoryTabRect(tab, width, height);
+            assert(inventoryTabAt(rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f, width, height) ==
+                   std::optional<std::size_t>(tab));
+            const Engine::Voxel::CreativeTab& page = Engine::Voxel::kCreativeTabs[tab];
+            for (std::size_t i = 0; i < page.count; ++i) {
+                const HudRect slot = inventorySlotRect(i, width, height);
+                const auto found = inventorySlotAt(slot.x + slot.width * 0.5f, slot.y + slot.height * 0.5f, width, height, tab);
+                assert(found && *found == page.first + i);
+            }
+            const HudRect after = inventorySlotRect(page.count, width, height);
+            assert(!inventorySlotAt(after.x + after.width * 0.5f, after.y + after.height * 0.5f, width, height, tab));
         }
         assert(!hotbarSlotAt(-5.0f, -5.0f, width, height));
-        assert(!inventorySlotAt(-5.0f, -5.0f, width, height));
-        assert(!inventorySlotAt(static_cast<float>(width) + 5.0f, static_cast<float>(height) + 5.0f, width, height));
+        assert(!inventorySlotAt(-5.0f, -5.0f, width, height, 0));
+        assert(!inventorySlotAt(static_cast<float>(width) + 5.0f, static_cast<float>(height) + 5.0f, width, height, 0));
     }
 }
 
@@ -81,12 +91,22 @@ void layoutHasNoOverlaps()
         assert(firstHotbar.x + (lastHotbar.x + lastHotbar.width - firstHotbar.x) * 0.5f >= static_cast<float>(width) * 0.5f - 1.0f);
         assert(firstHotbar.x + (lastHotbar.x + lastHotbar.width - firstHotbar.x) * 0.5f <= static_cast<float>(width) * 0.5f + 1.0f);
 
-        for (std::size_t i = 0; i < Engine::Voxel::kCreativeBlocks.size(); ++i) {
+        std::size_t largest = 0;
+        for (const Engine::Voxel::CreativeTab& tab : Engine::Voxel::kCreativeTabs)
+            largest = std::max(largest, tab.count);
+        for (std::size_t i = 0; i < largest; ++i) {
             const HudRect slot = inventorySlotRect(i, width, height);
             assert(slot.x >= panel.x && slot.x + slot.width <= panel.x + panel.width);
             assert(slot.y >= panel.y && slot.y + slot.height <= panel.y + panel.height);
-            if (i + 1 < Engine::Voxel::kCreativeBlocks.size())
+            if (i + 1 < largest)
                 assert(!overlaps(slot, inventorySlotRect(i + 1, width, height)));
+        }
+        for (std::size_t tab = 0; tab < Engine::Voxel::kCreativeTabs.size(); ++tab) {
+            const HudRect rect = inventoryTabRect(tab, width, height);
+            assert(rect.x >= panel.x && rect.x + rect.width <= panel.x + panel.width);
+            assert(rect.y >= panel.y && rect.y + rect.height <= inventorySlotRect(0, width, height).y);
+            if (tab + 1 < Engine::Voxel::kCreativeTabs.size())
+                assert(!overlaps(rect, inventoryTabRect(tab + 1, width, height)));
         }
     }
 }
@@ -94,7 +114,7 @@ void layoutHasNoOverlaps()
 void inventoryListsEveryPlaceableBlock()
 {
     using namespace Engine::Voxel;
-    std::array<int, 256> seen{};
+    std::vector<int> seen(static_cast<std::size_t>(Blocks::LastBlock) + 1, 0);
     for (const BlockId id : kCreativeBlocks) {
         assert(id != Air && !(isWater(id) && id != Blocks::Water));
         assert(isRegisteredBlock(id));
@@ -102,23 +122,29 @@ void inventoryListsEveryPlaceableBlock()
         ++seen[id];
     }
     for (BlockId id = 1; id <= Blocks::LastBlock; ++id) {
+        const BlockDefinition& block = blockDefinition(id);
         const bool flowing = isWater(id) && id != Blocks::Water;
-        assert(seen[id] == (flowing ? 0 : 1));
+        const bool listed = !flowing && block.item == id && block.category != BlockCategory::Hidden;
+        assert(seen[id] == (listed ? 1 : 0));
+        assert(block.item == id || block.category == BlockCategory::Hidden || flowing);
     }
 }
 
 void drawingWorks()
 {
     for (const bool inventoryOpen : { false, true }) {
-        OverlayCanvas canvas;
-        HudState hud;
-        hud.inventoryOpen = inventoryOpen;
-        hud.cursorX = 640.0f;
-        hud.cursorY = 300.0f;
-        hud.hotbar = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
-        drawHud(canvas, hud, 1280, 720);
-        assert(!canvas.vertices().empty());
-        assert(canvas.vertices().size() % 3 == 0);
+        for (std::size_t tab = 0; tab < (inventoryOpen ? Engine::Voxel::kCreativeTabs.size() : 1); ++tab) {
+            OverlayCanvas canvas;
+            HudState hud;
+            hud.inventoryOpen = inventoryOpen;
+            hud.inventoryTab = tab;
+            hud.cursorX = 640.0f;
+            hud.cursorY = 300.0f;
+            hud.hotbar = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+            drawHud(canvas, hud, 1280, 720);
+            assert(!canvas.vertices().empty());
+            assert(canvas.vertices().size() % 3 == 0);
+        }
     }
 }
 }

@@ -78,14 +78,21 @@ constexpr PlantSprite grassBlades(int minHeight, int spread, std::uint32_t seed)
 {
     PlantSprite sprite;
     std::uint32_t state = seed;
-    for (int x = 0; x < kSpriteSize; ++x) {
-        if (nextRandom(state) % 5 == 0)
-            continue;
+    for (int root = 1; root < kSpriteSize - 1; root += 2) {
         const int height = minHeight + static_cast<int>(nextRandom(state) % static_cast<std::uint32_t>(spread));
-        for (int y = 0; y < height; ++y)
-            sprite.set(x, y, y >= height - 2 ? kShade : kBase);
-        if (nextRandom(state) % 3 == 0)
-            sprite.set(x + (nextRandom(state) % 2 == 0 ? 1 : -1), height, kShade);
+        const int outward = root < kSpriteSize / 2 ? -1 : 1;
+        const int lean = outward * static_cast<int>(nextRandom(state) % 4) + static_cast<int>(nextRandom(state) % 3) - 1;
+        const std::uint8_t body = nextRandom(state) % 3 == 0 ? kShade : kBase;
+        int previous = root;
+        for (int y = 0; y < height; ++y) {
+            const int x = root + lean * y * y / (height * height);
+            const int step = x > previous ? 1 : -1;
+            for (; previous != x; previous += step)
+                sprite.set(previous, y, kShade);
+            sprite.set(x, y, 3 * y >= 2 * height ? kShade : body);
+            if (3 * y < height)
+                sprite.set(x + 1, y, kBase);
+        }
     }
     return sprite;
 }

@@ -15,22 +15,11 @@
 
 namespace Engine::Voxel {
 namespace {
-void fillColumnUpTo(VoxelWorld& world, int x, int y, int z)
-{
-    const int columnX = floorDiv(x, ChunkSize);
-    const int columnZ = floorDiv(z, ChunkSize);
-    for (int cy = floorDiv(y, ChunkSize) - 1; cy >= WorldMinChunkY; --cy) {
-        if (world.findChunk({ columnX, cy, columnZ }))
-            break;
-        world.ensureChunk({ columnX, cy, columnZ });
-    }
-}
-
 void applyColumnEdits(VoxelWorld& world, const WorldEdits::Column& column)
 {
     for (const auto& [position, id] : column) {
         if (id != Air)
-            fillColumnUpTo(world, position.x, position.y, position.z);
+            world.fillColumnBelow(position.x, position.y, position.z);
         world.setBlock(position.x, position.y, position.z, id);
         for (int above = position.y + 1;
              !canSupportPlant(id) && above <= WorldMaxY && isPlant(world.getBlock(position.x, above, position.z)); ++above)

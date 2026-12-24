@@ -88,15 +88,17 @@ class Reader {
     Reader(GraphicsSettings& settings, std::vector<std::string>& warnings) : settings(settings), warnings(warnings) {}
 
     int version = 1;
-    bool retiredTextureKey = false;
+    bool retiredKey = false;
+    bool versionStated = false;
 
     void line(int index, std::string_view key, const std::string& value)
     {
         lineNumber = index;
         currentKey = key;
-        if (key == "settings_version")
+        if (key == "settings_version") {
             integer(value, version, 1, kSettingsVersion);
-        else if (key == "view_distance")
+            versionStated = true;
+        } else if (key == "view_distance")
             integer(value, settings.viewDistanceChunks, kMinViewDistanceChunks, kMaxViewDistanceChunks);
         else if (key == "msaa")
             choice(value, settings.msaaSamples, { 1, 2, 4, 8 });
@@ -106,8 +108,8 @@ class Reader {
             present(value);
         else if (key == "render_scale")
             real(value, settings.renderScale, 0.5f, 2.0f);
-        else if (key == "anisotropy" || key == "texture_filter")
-            retiredTextureKey = true;
+        else if (key == "anisotropy" || key == "texture_filter" || key == "vignette")
+            retiredKey = true;
         else if (key == "cave_culling")
             flag(value, settings.caveCulling);
         else if (key == "shadow_stagger")
@@ -120,10 +122,24 @@ class Reader {
             flag(value, settings.bloom);
         else if (key == "bloom_strength")
             real(value, settings.bloomStrength, 0.0f, 1.0f);
-        else if (key == "vignette")
-            real(value, settings.vignette, 0.0f, 1.0f);
+        else if (key == "ambient_occlusion")
+            real(value, settings.ambientOcclusion, 0.0f, 1.0f);
+        else if (key == "reflections")
+            flag(value, settings.reflections);
+        else if (key == "temporal_aa")
+            flag(value, settings.temporalAa);
         else if (key == "weather")
             weather(value);
+        else if (key == "wind")
+            real(value, settings.windStrength, 0.0f, 2.0f);
+        else if (key == "lightning_flash")
+            real(value, settings.lightningFlash, 0.0f, 1.0f);
+        else if (key == "view_bobbing")
+            real(value, settings.viewBobbing, 0.0f, 1.0f);
+        else if (key == "sound_volume")
+            real(value, settings.soundVolume, 0.0f, 1.0f);
+        else if (key == "weather_volume")
+            real(value, settings.weatherVolume, 0.0f, 1.0f);
         else if (key == "volumetric_light")
             volumetric(value);
         else if (key == "haze")
@@ -221,8 +237,10 @@ class Reader {
             settings.weather = WeatherMode::Clear;
         else if (value == "storm")
             settings.weather = WeatherMode::Storm;
+        else if (value == "thunder")
+            settings.weather = WeatherMode::Thunder;
         else
-            warn("weather must be auto, clear or storm, got '" + value + "'");
+            warn("weather must be auto, clear, storm or thunder, got '" + value + "'");
     }
 
     void volumetric(const std::string& value)
@@ -252,6 +270,8 @@ const char* weatherName(WeatherMode mode)
             return "clear";
         case WeatherMode::Storm:
             return "storm";
+        case WeatherMode::Thunder:
+            return "thunder";
     }
     return "auto";
 }
@@ -312,7 +332,7 @@ SettingsParseResult parseSettings(std::string_view text)
         const std::string value = lower(trim(line.substr(equals + 1)));
         reader.line(lineNumber, key, value);
     }
-    if (reader.version < kSettingsVersion && reader.retiredTextureKey)
+    if (reader.version < kSettingsVersion && (reader.versionStated || reader.retiredKey))
         result.upgraded = true;
     return result;
 }
@@ -320,7 +340,7 @@ SettingsParseResult parseSettings(std::string_view text)
 std::string formatSettings(const GraphicsSettings& s)
 {
     std::ostringstream out;
-    out << "# ARKVION graphics settings. Edit, save and restart the game.\n"
+    out << "# ARKVION settings. Edit, save and restart the game.\n"
            "# Delete a line to get its default. Lines starting with # are ignored.\n\n"
            "# The version of this file's format. Leave it as it is.\n"
            "settings_version = "
@@ -345,11 +365,24 @@ std::string formatSettings(const GraphicsSettings& s)
         << "dynamic_resolution = " << (s.dynamicResolution ? "on" : "off") << "\ntarget_fps = " << s.targetFps
         << "\n\n# Glow around very bright light (the sun, glowstone, glints on water): on or off, and how strong (0 to 1).\n"
         << "bloom = " << (s.bloom ? "on" : "off") << "\nbloom_strength = " << number(s.bloomStrength)
-        << "\n\n# Darkening of the screen corners (0 to 1).\n"
-        << "vignette = " << number(s.vignette)
+        << "\n\n# Soft shadow in corners and under roofs where light cannot reach (0 to 1). 0 turns it off.\n"
+        << "ambient_occlusion = " << number(s.ambientOcclusion)
+        << "\n\n# Mirror-like reflections of the scene on glass, polished blocks and wet ground: on or off.\n"
+        << "reflections = " << (s.reflections ? "on" : "off")
+        << "\n\n# Smooths shimmering on fine patterns and distant blocks by blending frames: on or off.\n"
+        << "temporal_aa = " << (s.temporalAa ? "on" : "off")
         << "\n\n# Rain and snow. auto: fronts pass over the world from time to time (F6 changes it while playing).\n"
            "# clear: never. storm: always, wherever it can rain or snow (not in a desert).\n"
+           "# thunder: always a thunderstorm with lightning wherever it can rain.\n"
         << "weather = " << weatherName(s.weather)
+        << "\n\n# How strong the wind is (0 to 2). It bends plants, slants rain, drives clouds and roughens the water. 0 is still air.\n"
+        << "wind = " << number(s.windStrength)
+        << "\n\n# How bright the flashes of lightning light up the sky and the ground (0 to 1). 0 keeps the bolts but no flash.\n"
+        << "lightning_flash = " << number(s.lightningFlash) << "\n\n# How much the view sways while walking (0 to 1). 0 keeps it still.\n"
+        << "view_bobbing = " << number(s.viewBobbing)
+        << "\n\n# How loud the game is (0 to 1). 0 turns sound off. M mutes it while playing.\n"
+        << "sound_volume = " << number(s.soundVolume) << "\n\n# How loud rain, wind and thunder are next to everything else (0 to 1).\n"
+        << "weather_volume = " << number(s.weatherVolume)
         << "\n\n# Sunbeams through the haze, found by looking for shade along every ray. off: none, and the fastest.\n"
            "# low: a few steps per pixel. high: more steps, smoother beams.\n"
         << "volumetric_light = " << volumetricName(s.volumetricLight)

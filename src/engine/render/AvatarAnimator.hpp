@@ -28,7 +28,6 @@ class AvatarAnimator {
 
     const AvatarPose& pose() const noexcept { return current; }
     float bodyYaw() const noexcept { return heading; }
-    float gaitPhase() const noexcept { return phase; }
     float planarSpeed() const noexcept { return speed; }
     float crouchAmount() const noexcept { return crouch; }
     float airAmount() const noexcept { return air; }

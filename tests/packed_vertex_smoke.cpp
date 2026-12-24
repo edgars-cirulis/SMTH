@@ -39,15 +39,15 @@ int main()
         std::mt19937 random(7);
         for (int i = 0; i < 20000; ++i) {
             VoxelVertex vertex;
-            vertex.position = { float(random() % 17), float(random() % 273) / 16.0f, float(random() % 17) };
+            vertex.position = { float(random() % 273) / 16.0f, float(random() % 273) / 16.0f, float(random() % 273) / 16.0f };
             const int axis = int(random() % 3);
             const float sign = (random() & 1) ? 1.0f : -1.0f;
             vertex.normal = { axis == 0 ? sign : 0.0f, axis == 1 ? sign : 0.0f, axis == 2 ? sign : 0.0f };
             vertex.textureTile = random() % 256;
-            vertex.ambientOcclusion = float(random() % 256) / 255.0f;
+            vertex.ambientOcclusion = float(kAoLevels[random() % kAoLevels.size()]) / 255.0f;
             vertex.skyLight = static_cast<std::uint8_t>(random() % 256);
             vertex.blockLight = static_cast<std::uint8_t>(random() % 256);
-            vertex.waterDepth = static_cast<std::uint8_t>(random() % 256);
+            vertex.waterDepth = static_cast<std::uint8_t>(random() % 16);
             vertex.corner = static_cast<std::uint8_t>(random() % 4);
 
             const VoxelVertex back = unpackVertex(packVertex(vertex));
@@ -74,8 +74,20 @@ int main()
         VoxelVertex vertex;
         vertex.normal = { 0.0f, 1.0f, 0.0f };
         VoxelVertex bad = vertex;
-        bad.position = { 0.5f, 0.0f, 0.0f };
+        bad.position = { 0.53f, 0.0f, 0.0f };
         assert(throwsLogicError([&] { packVertex(bad); }));
+        bad = vertex;
+        bad.waterDepth = 16;
+        assert(throwsLogicError([&] { packVertex(bad); }));
+        bad = vertex;
+        bad.ambientOcclusion = 0.5f;
+        assert(throwsLogicError([&] { packVertex(bad); }));
+        bad = vertex;
+        bad.position = { 0.0625f, 0.0f, 31.9375f };
+        assert(!throwsLogicError([&] { packVertex(bad); }));
+        bad = vertex;
+        bad.position = { 0.5f, 0.0f, 0.0f };
+        assert(!throwsLogicError([&] { packVertex(bad); }));
         bad = vertex;
         bad.position = { 32.0f, 0.0f, 0.0f };
         assert(throwsLogicError([&] { packVertex(bad); }));

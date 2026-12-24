@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BlockShape.hpp"
 #include "StarterWorld.hpp"
 #include "WorldStorage.hpp"
 
@@ -9,6 +10,7 @@
 #include <deque>
 #include <limits>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -73,13 +75,25 @@ class ChunkManager {
 
     enum class LightUpdate { Now, Later };
     bool setBlock(int x, int y, int z, BlockId id, LightUpdate lightUpdate = LightUpdate::Now);
+    bool setBlocks(std::span<const PlacedBlock> blocks,
+                   LightUpdate lightUpdate = LightUpdate::Now,
+                   std::vector<BlockChange>* changes = nullptr);
     void updateLight();
     bool isColumnLoaded(int chunkX, int chunkZ) const;
     bool columnHasGap(int chunkX, int chunkZ) const;
+    template <class Visit>
+    auto read(Visit&& visit) const
+    {
+        std::lock_guard lock(worldMutex);
+        BlockView blocks(world);
+        return visit(blocks);
+    }
+
     BlockId getBlock(int x, int y, int z) const;
     BlockId getBlockOr(int x, int y, int z, BlockId missing) const;
     std::vector<Int3> takeChanges();
     bool isSolidBlock(int x, int y, int z) const;
+    BoxList blockBoxes(int x, int y, int z, BoxKind kind) const;
     std::uint8_t getLight(int x, int y, int z) const;
     struct StreamArea {
         Int3 center{};
@@ -127,6 +141,7 @@ class ChunkManager {
         std::vector<std::pair<Int3, VoxelChunk>> chunks;
         bool buildSucceeded = true;
         bool fromStorage = false;
+        bool repaired = false;
         std::vector<Int3> active;
     };
     struct LightEntry {
@@ -165,7 +180,6 @@ class ChunkManager {
     bool restoreColumn(int x, int z, ChunkStreamingStats& stats);
     bool hasTerrain(int x, int z) const;
     bool columnBroken(int x, int z) const;
-    void repairColumns(std::size_t maxPending, std::vector<GenerationJob>& queued);
     void restoreSavedStarterColumns();
     void wakeCells(const std::vector<Int3>& cells);
     void trackActiveCell(Int3 position);
@@ -206,13 +220,12 @@ class ChunkManager {
     std::unordered_map<std::uint64_t, std::uint64_t> columnTouched;
     std::uint64_t touchCounter = 0;
     std::size_t runningLightJobs = 0;
+    std::uint64_t finishedLightJobs = 0;
     bool asyncLighting = true;
     std::condition_variable lightCv;
     std::vector<Int3> changeLog;
     std::unordered_set<std::uint64_t> pendingColumns;
     std::unordered_map<std::uint64_t, std::chrono::steady_clock::time_point> generationRetryAfter;
-    std::unordered_set<std::uint64_t> repairedColumns;
-    std::size_t repairCursor = 0;
     Int3 streamCenter{};
     int renderRadius = 2;
     bool streamingSettled = false;

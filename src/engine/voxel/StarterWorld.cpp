@@ -1,6 +1,7 @@
 #include "StarterWorld.hpp"
 
 #include "DungeonBuilder.hpp"
+#include "Village.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,6 +13,7 @@ constexpr int kStarterRadius = 2;
 constexpr int kSpawnClearRadius = 4;
 constexpr int kSpawnPadRadius = 2;
 constexpr int kCryptDistance = 14;
+constexpr int kCryptVillageMargin = 12;
 constexpr int kCryptSearchStep = 4;
 
 bool isTreeBlock(BlockId id)
@@ -127,6 +129,9 @@ StarterPlan planStarterWorld(const OverworldConfig& base)
             const bool nearSpawn = site.x >= x - kCryptDistance && site.x <= x + crypt.width() - 1 + kCryptDistance &&
                                    site.z >= z - kCryptDistance && site.z <= z + crypt.depth() - 1 + kCryptDistance;
             if (nearSpawn)
+                continue;
+            if (plan.config.generateVillages && insideVillage(terrain, x + crypt.width() / 2, z + crypt.depth() / 2,
+                                                              std::max(crypt.width(), crypt.depth()) / 2 + kCryptVillageMargin))
                 continue;
             const double score = cryptScore(terrain, x, z, crypt.width(), crypt.depth(), site.x, site.z, plan.config.seaLevel);
             if (score < best) {

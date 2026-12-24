@@ -46,10 +46,14 @@ add_library(voxel_core STATIC
   src/engine/voxel/Terrain.cpp
   src/engine/voxel/Biomes.cpp
   src/engine/voxel/BiomeColors.cpp
+  src/engine/voxel/BiomeTintField.cpp
   src/engine/voxel/Features.cpp
   src/engine/voxel/WorldGenerator.cpp
   src/engine/voxel/DungeonBuilder.cpp
   src/engine/voxel/StarterWorld.cpp
+  src/engine/voxel/Village.cpp
+  src/engine/voxel/Ponds.cpp
+  src/engine/voxel/VillageBuilders.cpp
   src/engine/voxel/ChunkManager.cpp
   src/engine/voxel/GravityBlocks.cpp
   src/engine/voxel/FluidSimulation.cpp
@@ -66,12 +70,23 @@ add_library(engine_core STATIC
 )
 arkvion_configure_target(engine_core)
 
+add_library(audio_core STATIC
+  src/engine/audio/Impact.cpp
+  src/engine/audio/SoundSynth.cpp
+  src/engine/audio/SoundBank.cpp
+  src/engine/audio/Echo.cpp
+  src/engine/audio/Mixer.cpp
+)
+arkvion_configure_target(audio_core)
+
 if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
   add_library(game_core STATIC
     src/engine/render/Atmosphere.cpp
     src/engine/render/AvatarAnimator.cpp
     src/engine/render/AvatarModel.cpp
     src/engine/render/Weather.cpp
+    src/engine/render/Wind.cpp
+    src/engine/render/Lightning.cpp
     src/engine/render/DebugText.cpp
     src/engine/render/DiagnosticsOverlay.cpp
     src/engine/render/Hud.cpp
@@ -80,10 +95,16 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
     src/engine/render/ShadowSchedule.cpp
     src/engine/render/DynamicResolution.cpp
     src/game/Player.cpp
+    src/game/Debris.cpp
+    src/game/HeldItem.cpp
+    src/game/EditHistory.cpp
+    src/game/Stride.cpp
+    src/game/RoomSense.cpp
+    src/game/Soundscape.cpp
   )
   arkvion_configure_target(game_core)
   target_include_directories(game_core SYSTEM PUBLIC external/glm)
-  target_link_libraries(game_core PUBLIC voxel_core)
+  target_link_libraries(game_core PUBLIC voxel_core audio_core)
 endif()
 
 if (ARKVION_BUILD_GAME)
@@ -96,6 +117,11 @@ if (ARKVION_BUILD_GAME)
       "external/glm is missing. Clone GLM with: git clone https://github.com/g-truc/glm.git external/glm")
   endif()
 
+  if (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/miniaudio/miniaudio.h")
+    message(FATAL_ERROR
+      "external/miniaudio is missing. It comes with the game source; it is also at https://github.com/mackron/miniaudio")
+  endif()
+
   find_package(Vulkan REQUIRED)
 
   set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -104,7 +130,18 @@ if (ARKVION_BUILD_GAME)
   set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
   add_subdirectory(external/glfw)
 
+  add_library(miniaudio STATIC external/miniaudio/miniaudio.c)
+  target_include_directories(miniaudio SYSTEM PUBLIC external/miniaudio)
+  target_compile_definitions(miniaudio PUBLIC
+    MA_NO_DECODING MA_NO_ENCODING MA_NO_GENERATION MA_NO_ENGINE MA_NO_NODE_GRAPH MA_NO_RESOURCE_MANAGER MA_NO_JACK
+  )
+  target_link_libraries(miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+  if (UNIX)
+    target_link_libraries(miniaudio PUBLIC m)
+  endif()
+
   add_library(engine STATIC
+    src/engine/audio/AudioDevice.cpp
     src/engine/gfx/AvatarRenderer.cpp
     src/engine/gfx/BiomeTintMap.cpp
     src/engine/gfx/PrecipitationMap.cpp
@@ -124,11 +161,12 @@ if (ARKVION_BUILD_GAME)
     src/engine/platform/Window.cpp
   )
   arkvion_configure_target(engine)
-  target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw game_core engine_core)
+  target_link_libraries(engine PUBLIC Vulkan::Vulkan glfw game_core engine_core PRIVATE miniaudio)
   target_compile_definitions(engine PUBLIC GLFW_INCLUDE_NONE)
 
   add_executable(ARKVION
     src/game/App.cpp
+    src/game/GameAudio.cpp
     src/game/main.cpp
   )
   arkvion_configure_target(ARKVION)
@@ -189,7 +227,8 @@ if (ARKVION_BUILD_GAME)
 
   add_custom_target(ARKVIONRuntimeFiles
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${ARKVION_GAME_DIR}/shaders"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${SPIRV_DIR}" "${ARKVION_GAME_DIR}/shaders"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${ARKVION_GAME_DIR}/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy ${SPIRV_FILES} "${ARKVION_GAME_DIR}/shaders"
     DEPENDS ${SPIRV_FILES}
     VERBATIM
   )
@@ -207,6 +246,7 @@ if (BUILD_TESTING)
 
   arkvion_add_test(voxel_world_smoke voxel_core)
   arkvion_add_test(terrain_generator_smoke voxel_core)
+  arkvion_add_test(village_smoke voxel_core)
   arkvion_add_test(biome_colors_smoke voxel_core)
   arkvion_add_test(plants_smoke voxel_core)
   arkvion_add_test(landforms_smoke voxel_core)
@@ -225,19 +265,25 @@ if (BUILD_TESTING)
   arkvion_add_test(water_persistence_smoke voxel_core)
   arkvion_add_test(range_allocator_smoke engine_core)
   arkvion_add_test(settings_smoke engine_core)
+  arkvion_add_test(sound_smoke audio_core)
   arkvion_add_test(packed_vertex_smoke voxel_core)
   arkvion_add_test(chunk_visibility_smoke voxel_core)
   arkvion_add_test(dirty_chunks_smoke voxel_core)
   arkvion_add_test(materials_smoke voxel_core)
+  target_compile_definitions(materials_smoke PRIVATE ARKVION_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+  arkvion_add_test(building_blocks_smoke voxel_core)
   if (TARGET game_core)
     arkvion_add_test(atmosphere_smoke game_core)
     arkvion_add_test(weather_smoke game_core)
     arkvion_add_test(shadow_cascades_smoke game_core)
     arkvion_add_test(shadow_cull_smoke game_core)
     arkvion_add_test(shadow_schedule_smoke game_core)
+    arkvion_add_test(temporal_smoke game_core)
     arkvion_add_test(dynamic_resolution_smoke game_core)
     arkvion_add_test(terrain_culling_smoke game_core)
     arkvion_add_test(player_smoke game_core)
+    arkvion_add_test(building_tools_smoke game_core)
+    arkvion_add_test(soundscape_smoke game_core)
     arkvion_add_test(hud_layout_smoke game_core)
     arkvion_add_test(material_packing_smoke game_core)
     arkvion_add_test(avatar_smoke game_core)

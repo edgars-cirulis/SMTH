@@ -3,6 +3,8 @@
 
 #include "plant_tile.glsl"
 
+const float AO_LEVELS[4] = float[4](1.0, 244.0 / 255.0, 228.0 / 255.0, 214.0 / 255.0);
+
 struct VoxelVertex {
     vec3 position;
     vec3 normal;
@@ -19,7 +21,9 @@ struct VoxelVertex {
 
 VoxelVertex unpackVoxelVertex(uvec2 bits) {
     VoxelVertex v;
-    v.position = vec3(float(bits.x & 31u), float((bits.x >> 5) & 31u) + float((bits.x >> 26) & 15u) * (1.0 / 16.0), float((bits.x >> 10) & 31u));
+    v.position = vec3(float(bits.x & 31u) + float((bits.y >> 22) & 15u) * (1.0 / 16.0),
+                      float((bits.x >> 5) & 31u) + float((bits.x >> 26) & 15u) * (1.0 / 16.0),
+                      float((bits.x >> 10) & 31u) + float((bits.y >> 26) & 15u) * (1.0 / 16.0));
     uint axis = (bits.x >> 15) & 3u;
     v.normal = vec3(0.0);
     v.normal[axis] = ((bits.x >> 17) & 1u) != 0u ? -1.0 : 1.0;
@@ -28,8 +32,8 @@ VoxelVertex unpackVoxelVertex(uvec2 bits) {
     v.uv = axis == 0u ? vec2(-facing * v.position.z, -v.position.y)
                       : (axis == 1u ? vec2(facing * v.position.z, -v.position.x) : vec2(facing * v.position.x, -v.position.y));
     v.light = vec2(float(bits.y & 255u), float((bits.y >> 8) & 255u)) / 255.0;
-    v.occlusion = float((bits.y >> 16) & 255u) / 255.0;
-    v.waterDepth = float((bits.y >> 24) & 255u);
+    v.occlusion = AO_LEVELS[(bits.y >> 16) & 3u];
+    v.waterDepth = float((bits.y >> 18) & 15u);
     v.axis = axis;
     v.corner = uvec2(bits.x >> 30 & 1u, bits.x >> 31);
     v.plant = isPlantTile(v.tile);

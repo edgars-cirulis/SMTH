@@ -79,7 +79,7 @@ class VoxelChunk {
     static constexpr bool stopsLight(BlockId id) noexcept
     {
         const BlockDefinition& definition = blockDefinition(id);
-        return definition.lightOpacity >= MaxLight && definition.lightEmission == 0;
+        return definition.lightOpacity == kOpaqueLight && definition.lightEmission == 0;
     }
     static constexpr bool inside(int x, int y, int z) noexcept
     {

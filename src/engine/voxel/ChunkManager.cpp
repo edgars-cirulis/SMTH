@@ -1,5 +1,7 @@
 #include "ChunkManager.hpp"
 
+#include "BlockPlacement.hpp"
+
 #include "Blocks.hpp"
 #include "GreedyMesher.hpp"
 #include "Lighting.hpp"
@@ -39,20 +41,22 @@ std::vector<std::pair<int, int>> nearestFirst(int radius)
     return offsets;
 }
 
-void fillColumnUpTo(VoxelWorld& world, int x, int y, int z)
+int highestFilledLayer(const std::vector<std::pair<Int3, VoxelChunk>>& chunks)
 {
-    const int columnX = floorDiv(x, ChunkSize);
-    const int columnZ = floorDiv(z, ChunkSize);
-    for (int cy = floorDiv(y, ChunkSize) - 1; cy >= WorldMinChunkY; --cy) {
-        if (world.findChunk({ columnX, cy, columnZ }))
-            break;
-        world.ensureChunk({ columnX, cy, columnZ });
-    }
+    int highest = WorldMinChunkY - 1;
+    for (const auto& [coord, chunk] : chunks)
+        if (chunk.nonAirCount() > 0)
+            highest = std::max(highest, coord.y);
+    return highest;
 }
 
-std::uint64_t columnKey(int x, int z) noexcept
+std::vector<int> missingLayers(const std::vector<std::pair<Int3, VoxelChunk>>& chunks)
 {
-    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) | static_cast<std::uint32_t>(z);
+    std::vector<int> missing;
+    for (int cy = WorldMinChunkY; cy < highestFilledLayer(chunks); ++cy)
+        if (std::none_of(chunks.begin(), chunks.end(), [cy](const auto& entry) { return entry.first.y == cy; }))
+            missing.push_back(cy);
+    return missing;
 }
 
 void adjustBlocked(std::unordered_map<std::uint64_t, int>& blocked, int x, int z, int delta)
@@ -126,7 +130,6 @@ StarterWorldStats ChunkManager::initializeStarterWorld(std::uint32_t seed)
     changeLog.clear();
     pendingColumns.clear();
     generationRetryAfter.clear();
-    repairedColumns.clear();
     streamingSettled = false;
     areaChanged = true;
     const StarterPlan plan = planStarterWorld({ .seed = seed });
@@ -172,7 +175,9 @@ void ChunkManager::evictCachedColumns()
         cachedColumnOrder.pop_front();
         if (cachedColumns.erase(oldest) == 0)
             continue;
-        std::erase_if(cachedChunks, [oldest](const auto& entry) { return columnKey(entry.first.x, entry.first.z) == oldest; });
+        const auto [x, z] = columnAt(oldest);
+        for (int cy = WorldMinChunkY; cy <= WorldMaxChunkY; ++cy)
+            cachedChunks.erase({ x, cy, z });
     }
 }
 
@@ -211,8 +216,7 @@ void ChunkManager::restoreSavedStarterColumns()
     for (const auto& [coord, chunk] : world.allChunks())
         columns.insert(columnKey(coord.x, coord.z));
     for (const std::uint64_t key : columns) {
-        const int x = static_cast<std::int32_t>(key >> 32u);
-        const int z = static_cast<std::int32_t>(key & 0xffffffffu);
+        const auto [x, z] = columnAt(key);
         const std::optional<std::string> saved = storage->readColumn(x, z);
         std::optional<SavedColumn> column;
         if (saved)
@@ -223,10 +227,16 @@ void ChunkManager::restoreSavedStarterColumns()
             dirtyColumns.insert(key);
             continue;
         }
+        const std::vector<int> missing = missingLayers(column->chunks);
         for (int cy = WorldMinChunkY; cy <= WorldMaxChunkY; ++cy)
-            world.extractChunk({ x, cy, z });
+            if (std::find(missing.begin(), missing.end(), cy) == missing.end())
+                world.extractChunk({ x, cy, z });
         for (auto& [coord, chunk] : column->chunks)
-            world.insertChunk(coord, std::move(chunk));
+            world.insertChunk(coord, chunk);
+        if (!missing.empty()) {
+            logWarning("Chunk column ({}, {}) was saved with {} missing chunks; restored the original terrain there", x, z, missing.size());
+            dirtyColumns.insert(key);
+        }
         wakeCells(column->active);
     }
 }
@@ -276,25 +286,6 @@ bool ChunkManager::columnBroken(int x, int z) const
     return false;
 }
 
-void ChunkManager::repairColumns(std::size_t maxPending, std::vector<GenerationJob>& queued)
-{
-    constexpr std::size_t kColumnsPerCall = 6;
-    if (columnOrder.empty() || pendingColumns.size() >= maxPending)
-        return;
-    for (std::size_t i = 0; i < kColumnsPerCall; ++i) {
-        repairCursor = (repairCursor + 1) % columnOrder.size();
-        const int x = streamCenter.x + columnOrder[repairCursor].first;
-        const int z = streamCenter.z + columnOrder[repairCursor].second;
-        const std::uint64_t key = columnKey(x, z);
-        if (!hasTerrain(x, z) || pendingColumns.contains(key) || repairedColumns.contains(key) || !columnBroken(x, z))
-            continue;
-        repairedColumns.insert(key);
-        pendingColumns.insert(key);
-        queued.push_back({ x, z, worldConfig, worldGeneration });
-        logInfo("Chunk column ({}, {}) has missing chunks; regenerating them", x, z);
-    }
-}
-
 bool ChunkManager::integrateColumn(GeneratedColumn& column)
 {
     if (column.worldGeneration != worldGeneration)
@@ -312,6 +303,8 @@ bool ChunkManager::integrateColumn(GeneratedColumn& column)
         return false;
     if (column.fromStorage)
         wakeCells(column.active);
+    if (column.repaired)
+        dirtyColumns.insert(columnKey(column.x, column.z));
     if (wasLoaded)
         touchColumn(column.x, column.z);
     lightColumnLater(column.x, column.z);
@@ -328,8 +321,7 @@ void ChunkManager::dropDistantColumnJobs()
         return true;
     });
     std::erase_if(generationRetryAfter, [this](const auto& entry) {
-        const int x = static_cast<std::int32_t>(entry.first >> 32u);
-        const int z = static_cast<std::int32_t>(entry.first & 0xffffffffu);
+        const auto [x, z] = columnAt(entry.first);
         return std::abs(x - streamCenter.x) > renderRadius || std::abs(z - streamCenter.z) > renderRadius;
     });
 }
@@ -372,7 +364,7 @@ ChunkStreamingStats ChunkManager::updateStreaming(Int3 centerChunk, int radius, 
                 if (stillNeeded) {
                     generationRetryAfter.insert_or_assign(key, std::chrono::steady_clock::now() + kGenerationRetryDelay);
                     ++stats.failedColumns;
-                    logInfo("Terrain generation failed for column ({}, {}); retry delayed", column.x, column.z);
+                    logWarning("Terrain generation failed for column ({}, {}); retry delayed", column.x, column.z);
                 }
             }
             continue;
@@ -436,17 +428,6 @@ ChunkStreamingStats ChunkManager::updateStreaming(Int3 centerChunk, int radius, 
             jobsCv.notify_all();
         }
         streamingSettled = complete && maxGeneratedColumns != 0;
-    } else if (maxGeneratedColumns != 0) {
-        std::vector<GenerationJob> repairs;
-        repairColumns(std::max<std::size_t>(8, workers.size() * 4), repairs);
-        if (!repairs.empty()) {
-            {
-                std::lock_guard jobsLock(jobsMutex);
-                for (GenerationJob& job : repairs)
-                    generationJobs.push_back(std::move(job));
-            }
-            jobsCv.notify_all();
-        }
     }
 
     if (areaChanged) {
@@ -503,86 +484,50 @@ std::size_t ChunkManager::scheduleDirtyMeshes(std::size_t maxJobs)
     if (maxJobs == 0)
         return 0;
 
-    struct Candidate {
-        Int3 coordinate{};
-    };
-
-    std::vector<MeshJob> urgentJobs;
-    std::vector<MeshJob> normalJobs;
-
+    std::vector<MeshJob> urgent;
+    std::vector<MeshJob> normal;
     {
         std::lock_guard worldLock(worldMutex);
-        const std::size_t candidateCapacity = std::min(maxJobs, world.chunkCount());
-        urgentJobs.reserve(candidateCapacity);
-        normalJobs.reserve(candidateCapacity);
-        std::vector<Candidate> direct;
-        std::vector<Candidate> edited;
-        std::vector<Candidate> dirty;
-        std::vector<Int3> selected;
-        {
-            std::lock_guard jobsLock(jobsMutex);
-            world.forEachDirtyChunk([&](Int3 coord, const VoxelChunk&) {
-                if (lightBlocked.contains(columnKey(coord.x, coord.z)))
-                    return;
-                if (directlyEditedChunks.contains(coord))
-                    direct.push_back({ coord });
-                else if (editedChunks.contains(coord))
-                    edited.push_back({ coord });
-                else
-                    dirty.push_back({ coord });
-            });
-            const Int3 center = streamCenter;
-            const auto distance = [center](Int3 coord) {
-                const std::int64_t dx = coord.x - center.x;
-                const std::int64_t dz = coord.z - center.z;
-                return dx * dx + dz * dz;
-            };
-            const auto order = [&](const Candidate& a, const Candidate& b) {
-                const std::int64_t da = distance(a.coordinate);
-                const std::int64_t db = distance(b.coordinate);
-                if (da != db)
-                    return da < db;
-                if (a.coordinate.y != b.coordinate.y)
-                    return a.coordinate.y > b.coordinate.y;
-                return chunkOrder(a.coordinate, b.coordinate);
-            };
-            const std::size_t keep = maxJobs + inFlight.size();
-            for (std::vector<Candidate>* list : { &direct, &edited, &dirty }) {
-                const std::size_t count = std::min(keep, list->size());
-                if (count != 0)
-                    std::partial_sort(list->begin(), list->begin() + static_cast<std::ptrdiff_t>(count), list->end(), order);
-                for (std::size_t i = 0; i < count && selected.size() < maxJobs; ++i) {
-                    const Int3 coord = (*list)[i].coordinate;
-                    const InFlightMesh revision{ worldGeneration, world.meshRevisionToken(coord) };
-                    const auto flight = inFlight.find(coord);
-                    if (flight == inFlight.end() || !(flight->second == revision))
-                        selected.push_back(coord);
-                }
+        std::vector<Int3> direct;
+        std::vector<Int3> edited;
+        std::vector<Int3> dirty;
+        world.forEachDirtyChunk([&](Int3 coord, const VoxelChunk&) {
+            if (lightBlocked.contains(columnKey(coord.x, coord.z)))
+                return;
+            (directlyEditedChunks.contains(coord) ? direct : editedChunks.contains(coord) ? edited : dirty).push_back(coord);
+        });
+        const auto distance = [center = streamCenter](Int3 coord) {
+            const std::int64_t dx = coord.x - center.x;
+            const std::int64_t dz = coord.z - center.z;
+            return dx * dx + dz * dz;
+        };
+        const auto nearerFirst = [&](Int3 a, Int3 b) {
+            const std::int64_t da = distance(a);
+            const std::int64_t db = distance(b);
+            if (da != db)
+                return da < db;
+            return a.y != b.y ? a.y > b.y : chunkOrder(a, b);
+        };
+
+        std::lock_guard jobsLock(jobsMutex);
+        const std::size_t keep = maxJobs + inFlight.size();
+        for (std::vector<Int3>* list : { &direct, &edited, &dirty }) {
+            const auto end = list->begin() + static_cast<std::ptrdiff_t>(std::min(keep, list->size()));
+            std::partial_sort(list->begin(), end, list->end(), nearerFirst);
+            for (auto coord = list->begin(); coord != end && urgent.size() + normal.size() < maxJobs; ++coord) {
+                const InFlightMesh revision{ worldGeneration, world.meshRevisionToken(*coord) };
+                const auto flight = inFlight.find(*coord);
+                if (flight != inFlight.end() && flight->second == revision)
+                    continue;
+                (list == &dirty ? normal : urgent).push_back({ world.snapshotChunk(*coord), worldGeneration });
+                inFlight.insert_or_assign(*coord, revision);
             }
         }
-
-        for (const Int3& coord : selected) {
-            MeshJob job{ world.snapshotChunk(coord), worldGeneration };
-            if (directlyEditedChunks.contains(coord) || editedChunks.contains(coord))
-                urgentJobs.push_back(std::move(job));
-            else
-                normalJobs.push_back(std::move(job));
-        }
-
-        if (!urgentJobs.empty() || !normalJobs.empty()) {
-            std::lock_guard jobsLock(jobsMutex);
-            for (const MeshJob& job : urgentJobs)
-                inFlight.insert_or_assign(job.snapshot.coordinate, InFlightMesh{ job.worldGeneration, job.snapshot.revisionToken });
-            for (const MeshJob& job : normalJobs)
-                inFlight.insert_or_assign(job.snapshot.coordinate, InFlightMesh{ job.worldGeneration, job.snapshot.revisionToken });
-            for (auto it = urgentJobs.rbegin(); it != urgentJobs.rend(); ++it)
-                jobs.push_front(std::move(*it));
-            for (MeshJob& job : normalJobs)
-                jobs.push_back(std::move(job));
-        }
+        jobs.insert(jobs.begin(), urgent.begin(), urgent.end());
+        jobs.insert(jobs.end(), normal.begin(), normal.end());
     }
 
-    const std::size_t scheduled = urgentJobs.size() + normalJobs.size();
+    const std::size_t scheduled = urgent.size() + normal.size();
     if (scheduled != 0)
         jobsCv.notify_all();
     return scheduled;
@@ -636,21 +581,53 @@ bool ChunkManager::markMeshUploaded(const ChunkMeshBuildResult& result)
 
 bool ChunkManager::setBlock(int x, int y, int z, BlockId id, LightUpdate lightUpdate)
 {
+    const PlacedBlock block{ { x, y, z }, id };
+    return setBlocks({ &block, 1 }, lightUpdate);
+}
+
+bool ChunkManager::setBlocks(std::span<const PlacedBlock> blocks, LightUpdate lightUpdate, std::vector<BlockChange>* changes)
+{
     std::lock_guard lock(worldMutex);
-    if (!initialized || !isRegisteredBlock(id) || !isInsideWorld(x, y, z))
+    if (!initialized || blocks.empty())
         return false;
-    if (!hasTerrain(floorDiv(x, ChunkSize), floorDiv(z, ChunkSize)))
-        return false;
-    if (id != Air)
-        fillColumnUpTo(world, x, y, z);
-    if (!world.setBlock(x, y, z, id))
-        return false;
-    std::vector<Int3> edited{ { x, y, z } };
-    for (int above = y + 1; !canSupportPlant(id) && above <= WorldMaxY && isPlant(world.getBlock(x, above, z)); ++above) {
-        if (!world.setBlock(x, above, z, Air))
-            break;
-        edited.push_back({ x, above, z });
+    for (const PlacedBlock& block : blocks) {
+        if (!isRegisteredBlock(block.id) || !isInsideWorld(block.cell.x, block.cell.y, block.cell.z) ||
+            !hasTerrain(floorDiv(block.cell.x, ChunkSize), floorDiv(block.cell.z, ChunkSize)))
+            return false;
     }
+    std::vector<Int3> edited;
+    const auto change = [&](Int3 cell, BlockId id) {
+        const BlockId before = world.getBlock(cell.x, cell.y, cell.z);
+        if (!world.setBlock(cell.x, cell.y, cell.z, id))
+            return false;
+        edited.push_back(cell);
+        if (changes)
+            changes->push_back({ cell, before, id });
+        return true;
+    };
+    for (const PlacedBlock& block : blocks) {
+        if (block.id != Air)
+            world.fillColumnBelow(block.cell.x, block.cell.y, block.cell.z);
+        change(block.cell, block.id);
+    }
+    if (edited.empty())
+        return false;
+    const std::vector<Int3> placed = edited;
+    for (const PlacedBlock& block : blocks) {
+        for (int above = block.cell.y + 1;
+             !canSupportPlant(block.id) && above <= WorldMaxY && isPlant(world.getBlock(block.cell.x, above, block.cell.z)); ++above) {
+            if (!change({ block.cell.x, above, block.cell.z }, Air))
+                break;
+        }
+    }
+    const auto at = [this](int x, int y, int z) { return world.getBlock(x, y, z); };
+    std::vector<Int3> removed;
+    for (const Int3& cell : placed) {
+        for (const Int3& lost : unsupportedAround(cell, at, removed))
+            removed.push_back(lost);
+    }
+    for (const Int3& cell : removed)
+        change(cell, Air);
     for (const Int3& position : edited) {
         dirtyColumns.insert(columnKey(floorDiv(position.x, ChunkSize), floorDiv(position.z, ChunkSize)));
         trackActiveCell(position);
@@ -660,11 +637,14 @@ bool ChunkManager::setBlock(int x, int y, int z, BlockId id, LightUpdate lightUp
         directlyEditedChunks.insert(editedChunk);
         markEdited(editedChunk);
     }
-    for (const Int3& position : edited)
+    bool blockedByLight = false;
+    for (const Int3& position : edited) {
         touchColumn(floorDiv(position.x, ChunkSize), floorDiv(position.z, ChunkSize));
+        blockedByLight = blockedByLight || lightBlocks(floorDiv(position.x, ChunkSize), floorDiv(position.z, ChunkSize));
+    }
     if (lightUpdate == LightUpdate::Later)
         unlitEdits.insert(unlitEdits.end(), edited.begin(), edited.end());
-    else if (lightBlocks(floorDiv(x, ChunkSize), floorDiv(z, ChunkSize)))
+    else if (blockedByLight)
         deferredEdits.insert(deferredEdits.end(), edited.begin(), edited.end());
     else
         relightEdits(edited);
@@ -743,7 +723,7 @@ void ChunkManager::relightEdits(const std::vector<Int3>& edits)
             for (int x = floorDiv(minX - MaxLight, ChunkSize); x <= floorDiv(maxX + MaxLight, ChunkSize); ++x)
                 touchColumn(x, z);
         const auto unlit = [this](int x, int z) { return lightPendingColumns.contains(columnKey(x, z)); };
-        for (const Int3& coord : Lighting::updateAfterEdits(world, minX, minZ, maxX, maxZ, unlit))
+        for (const Int3& coord : Lighting::updateAfterEdits(world, group, unlit))
             markEdited(coord);
     }
 }
@@ -767,8 +747,7 @@ std::size_t ChunkManager::saveModifiedColumns(std::size_t maxColumns)
         return dirtyColumns.size();
     std::size_t saved = 0;
     for (auto it = dirtyColumns.begin(); it != dirtyColumns.end() && saved < maxColumns;) {
-        const int x = static_cast<std::int32_t>(*it >> 32u);
-        const int z = static_cast<std::int32_t>(*it & 0xffffffffu);
+        const auto [x, z] = columnAt(*it);
         if (storeColumn(x, z))
             ++saved;
         it = dirtyColumns.erase(it);
@@ -821,6 +800,11 @@ bool ChunkManager::isSolidBlock(int x, int y, int z) const
     return blockDefinition(getBlock(x, y, z)).solid;
 }
 
+BoxList ChunkManager::blockBoxes(int x, int y, int z, BoxKind kind) const
+{
+    return read([&](BlockView& blocks) { return blocks.boxes(x, y, z, kind); });
+}
+
 ChunkManager::StreamArea ChunkManager::streamArea() const
 {
     std::lock_guard lock(worldMutex);
@@ -860,8 +844,7 @@ ChunkManagerDebugStats ChunkManager::debugStats() const
     stats.activeChunks = world.chunkCount();
     stats.cachedChunks = cachedChunks.size();
     stats.activeBlocks = world.blockCount();
-    for (const auto& [coord, chunk] : world.allChunks())
-        stats.dirtyChunks += chunk.dirtyMesh();
+    stats.dirtyChunks = world.dirtyChunkCount();
 
     std::lock_guard jobsLock(jobsMutex);
     stats.queuedMeshJobs = jobs.size();
@@ -890,9 +873,11 @@ std::size_t ChunkManager::pendingLightColumns() const
 void ChunkManager::waitForLightingIdle()
 {
     std::unique_lock lock(worldMutex);
-    while (!lightQueue.empty()) {
+    for (;;) {
         startLightJobs(kLightStartsPerStep);
-        lightCv.wait_for(lock, std::chrono::milliseconds(2));
+        if (lightQueue.empty())
+            break;
+        lightCv.wait(lock, [this, seen = finishedLightJobs] { return finishedLightJobs != seen; });
     }
     relightDeferredEdits();
 }
@@ -1084,8 +1069,8 @@ void ChunkManager::finishLightJob(LightJob& job, LightOutput& output)
     if (index == lightQueue.size())
         return;
 
-    if (runningLightJobs > 0)
-        --runningLightJobs;
+    --runningLightJobs;
+    ++finishedLightJobs;
     lightQueue[index].running = false;
     if (!hasTerrain(job.x, job.z)) {
         removeLightEntry(index);
@@ -1094,7 +1079,7 @@ void ChunkManager::finishLightJob(LightJob& job, LightOutput& output)
             LightJob again = makeLightJob(job.x, job.z);
             LightOutput direct = computeLight(again);
             if (direct.failed) {
-                logInfo("Lighting job for column ({}, {}) failed; lighting it in place", job.x, job.z);
+                logWarning("Lighting job for column ({}, {}) failed; lighting it in place", job.x, job.z);
                 Lighting::lightColumn(world, job.x, job.z, [this, &job](int x, int z) {
                     return (x != job.x || z != job.z) && lightPendingColumns.contains(columnKey(x, z));
                 });
@@ -1128,7 +1113,12 @@ void ChunkManager::relightDeferredEdits()
 
 void ChunkManager::generate(const GenerationJob& job)
 {
-    GeneratedColumn column{ job.x, job.z, job.worldGeneration, {}, true, false };
+    GeneratedColumn column{ .x = job.x, .z = job.z, .worldGeneration = job.worldGeneration };
+    const auto generated = [&job] {
+        VoxelWorld scratch;
+        generateColumn(scratch, job.config, job.x, job.z);
+        return scratch;
+    };
     try {
         if (storage) {
             if (const std::optional<std::string> saved = storage->readColumn(job.x, job.z)) {
@@ -1137,25 +1127,34 @@ void ChunkManager::generate(const GenerationJob& job)
                     column.chunks = std::move(decoded->chunks);
                     column.active = std::move(decoded->active);
                     column.fromStorage = true;
+                    if (const std::vector<int> missing = missingLayers(column.chunks); !missing.empty()) {
+                        const VoxelWorld original = generated();
+                        for (const int cy : missing) {
+                            const Int3 coord{ job.x, cy, job.z };
+                            const VoxelChunk* chunk = original.findChunk(coord);
+                            column.chunks.emplace_back(coord, chunk ? *chunk : VoxelChunk{});
+                        }
+                        column.repaired = true;
+                        logWarning("Chunk column ({}, {}) was saved with {} missing chunks; restored the original terrain there", job.x,
+                                   job.z, missing.size());
+                    }
                 } else {
                     storage->noteDamaged(job.x, job.z);
                 }
             }
         }
         if (!column.fromStorage) {
-            VoxelWorld scratch;
-            generateColumn(scratch, job.config, job.x, job.z);
-            for (const Int3& coord : scratch.chunkCoordinates())
-                if (auto chunk = scratch.extractChunk(coord))
-                    column.chunks.emplace_back(coord, std::move(*chunk));
+            const VoxelWorld fresh = generated();
+            for (const Int3& coord : fresh.chunkCoordinates())
+                column.chunks.emplace_back(coord, *fresh.findChunk(coord));
         }
         column.buildSucceeded = !column.chunks.empty();
     } catch (const std::exception& error) {
         column.buildSucceeded = false;
-        logInfo("Terrain generation failed for column ({}, {}): {}", job.x, job.z, error.what());
+        logWarning("Terrain generation failed for column ({}, {}): {}", job.x, job.z, error.what());
     } catch (...) {
         column.buildSucceeded = false;
-        logInfo("Terrain generation failed for column ({}, {}): unknown exception", job.x, job.z);
+        logWarning("Terrain generation failed for column ({}, {}): unknown exception", job.x, job.z);
     }
     {
         std::lock_guard lock(jobsMutex);

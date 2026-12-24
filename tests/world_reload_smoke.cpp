@@ -285,9 +285,9 @@ void testSavingWhileWaterFlows()
             }
         }
         assert(found);
-        for (int dy = -2; dy <= 2; ++dy)
-            for (int dx = 1; dx <= 5; ++dx)
-                for (int dz = -2; dz <= 2; ++dz)
+        for (int dy = -8; dy <= 2; ++dy)
+            for (int dx = 1; dx <= 12; ++dx)
+                for (int dz = -8; dz <= 8; ++dz)
                     world.setBlock(wx + dx, wy + dy, wz + dz, Air, ChunkManager::LightUpdate::Later);
         world.updateLight();
         run(world, sim, site.home, 3, 120);
@@ -342,6 +342,58 @@ void testWalkingAwayAndBack()
     std::printf("walk away and back: %zu block differences, %zu light differences\n", differences.blocks, differences.light);
     assert(differences.blocks == 0);
     assert(differences.light == 0);
+}
+
+void testSavedColumnsWithHolesAreRepaired()
+{
+    const TempFolder folder("holes");
+    const Int3 center{ 40, 0, 40 };
+    const Int3 missing{ 41, 1, 40 };
+    const int x = missing.x * ChunkSize + 5;
+    const int z = missing.z * ChunkSize + 5;
+    const int marker = WorldMinY + 3;
+    ChunkManager reference(1);
+    reference.initializeStarterWorld();
+    reference.loadAround(center, 2);
+    reference.setBlock(x, marker, z, Blocks::Glowstone);
+    {
+        WorldStorage storage(folder.path());
+        ColumnChunks chunks{};
+        std::vector<VoxelChunk> copies(kColumnChunkCount);
+        reference.read([&](BlockView& blocks) {
+            for (int i = 0; i < kColumnChunkCount; ++i) {
+                const int cy = WorldMinChunkY + i;
+                bool any = false;
+                for (int cell = 0; cell < ChunkBlockCount; ++cell) {
+                    const Int3 local{ cell % ChunkSize, cell / (ChunkSize * ChunkSize), cell / ChunkSize % ChunkSize };
+                    any |= copies[static_cast<std::size_t>(i)].set(
+                        local.x, local.y, local.z,
+                        blocks.get(missing.x * ChunkSize + local.x, cy * ChunkSize + local.y, missing.z * ChunkSize + local.z));
+                }
+                if (any && cy != missing.y)
+                    chunks[static_cast<std::size_t>(i)] = &copies[static_cast<std::size_t>(i)];
+            }
+        });
+        storage.writeColumn(missing.x, missing.z, encodeColumn(missing.x, missing.z, chunks));
+        assert(storage.flush());
+    }
+    for (int visit = 0; visit < 2; ++visit) {
+        WorldStorage storage(folder.path());
+        ChunkManager world(1);
+        world.setStorage(&storage);
+        world.initializeStarterWorld();
+        world.loadAround(center, 2);
+        for (int i = 0; i < 60; ++i) {
+            world.updateStreaming(center, 2, 4);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        assert(!world.columnHasGap(missing.x, missing.z));
+        assert(world.getBlock(x, marker, z) == Blocks::Glowstone);
+        for (int y = missing.y * ChunkSize; y < missing.y * ChunkSize + ChunkSize; ++y)
+            assert(world.getBlock(x, y, z) == reference.getBlock(x, y, z));
+        assert(world.unsavedColumns() == (visit == 0 ? 1u : 0u));
+        assert(world.saveModifiedColumns() == 0 && storage.flush());
+    }
 }
 
 void testLegacyWorldImport()
@@ -420,6 +472,7 @@ int main()
     testRejoinKeepsTheWorld();
     testSavingWhileWaterFlows();
     testWalkingAwayAndBack();
+    testSavedColumnsWithHolesAreRepaired();
     testLegacyWorldImport();
     std::cout << "World reload smoke passed\n";
     return 0;

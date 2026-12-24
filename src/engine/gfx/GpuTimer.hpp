@@ -9,7 +9,18 @@
 namespace Engine::Gfx {
 class GpuTimer {
    public:
-    enum Mark : std::uint32_t { FrameStart, ShadowsDone, VoxelsDone, SkyDone, WaterDone, SceneDone, BloomDone, FrameEnd, MarkCount };
+    enum Mark : std::uint32_t {
+        FrameStart,
+        ShadowsDone,
+        VoxelsDone,
+        SkyDone,
+        WaterDone,
+        SceneDone,
+        EffectsDone,
+        BloomDone,
+        FrameEnd,
+        MarkCount
+    };
 
     struct Timings {
         bool valid = false;
@@ -18,6 +29,7 @@ class GpuTimer {
         float voxelsMs = 0.0f;
         float skyMs = 0.0f;
         float waterMs = 0.0f;
+        float effectsMs = 0.0f;
         float bloomMs = 0.0f;
         float compositeMs = 0.0f;
         float totalMs = 0.0f;

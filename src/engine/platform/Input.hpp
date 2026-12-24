@@ -24,7 +24,6 @@ class Input {
     double scrollNotches() const noexcept { return scroll; }
 
     void setMenuOpen(bool open);
-    bool menuOpen() const noexcept { return menu; }
     bool menuClicked() const noexcept { return menuClick; }
     double cursorX() const noexcept { return cursorXPixels; }
     double cursorY() const noexcept { return cursorYPixels; }

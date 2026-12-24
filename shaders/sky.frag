@@ -5,6 +5,7 @@
 #include "shared.glsl"
 #include "sky_common.glsl"
 #include "clouds.glsl"
+#include "bolt.glsl"
 #include "shadow_sampling.glsl"
 #include "volumetric.glsl"
 
@@ -30,28 +31,11 @@ layout(push_constant) uniform SkyPush {
 layout(location = 0) in vec2 vNdc;
 layout(location = 0) out vec4 outColor;
 
-float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 345.45));
-    p += dot(p, p + 34.345);
-    return fract(p.x * p.y);
-}
-
-float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
 float fbm(vec2 p) {
     float v = 0.0;
     float a = 0.5;
     for (int i = 0; i < 5; ++i) {
-        v += a * noise(p);
+        v += a * valueNoise2(p);
         p = p * 2.02 + vec2(17.0, 13.0);
         a *= 0.5;
     }
@@ -133,7 +117,7 @@ vec3 moonColor(vec3 dir, vec3 moonDir, float phase) {
     vec3 toLight = vec3(sin(phaseAngle), 0.0, -cos(phaseAngle));
     float shade = smoothstep(-0.04, 0.10, dot(normal, toLight));
     float seas = fbm(p * 1.9 + 4.0);
-    float craters = noise(p * 11.0 + 2.0);
+    float craters = valueNoise2(p * 11.0 + 2.0);
     float albedo = 0.60 + 0.40 * smoothstep(0.38, 0.66, seas);
     albedo *= 0.90 + 0.18 * craters;
     float limb = 0.80 + 0.20 * z;
@@ -182,7 +166,7 @@ void main() {
             vec3 sideways = dir - beam * alongBeam;
             vec3 e1 = normalize(cross(beam, vec3(0.0, 0.0, 1.0)));
             float angle = atan(dot(sideways, cross(beam, e1)), dot(sideways, e1));
-            float rays = noise(vec2(angle * 4.0, pc.time * 0.08)) * 0.6 + noise(vec2(angle * 11.0 + 3.0, pc.time * 0.13)) * 0.4;
+            float rays = valueNoise2(vec2(angle * 4.0, pc.time * 0.08)) * 0.6 + valueNoise2(vec2(angle * 11.0 + 3.0, pc.time * 0.13)) * 0.4;
             float shaft = (0.25 + 0.75 * smoothstep(0.30, 0.85, rays)) * pow(alongBeam, 5.0) * smoothstep(-0.07, 0.03, normalize(pc.sunDirection).y);
             deep += pc.underwaterColor * (0.55 * shaft + 0.9 * pow(alongBeam, 40.0)) * pc.dayAmount;
         }
@@ -208,7 +192,7 @@ void main() {
     float glow = exp(-sunAngle * 16.0) * 0.40 + exp(-sunAngle * 3.2) * 0.10 + max(sunDot, 0.0) * max(sunDot, 0.0) * 0.015;
     vec3 sunLight = sunTint * (disc * limb * 14.0 + glow) * sunVisible;
 
-    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float jitter = interleavedGradientNoise(gl_FragCoord.xy);
     vec4 clouds = cloudLayer(ro, dir, pc.time, 12, true, jitter);
     bool seesPastClouds = clouds.a > 0.015;
 
@@ -230,6 +214,7 @@ void main() {
 
     vec3 col = behind * clouds.a + clouds.rgb;
     col = applyAir(col, dir, uFrame.fogRange.y, uFrame.weatherSky.y, jitter);
+    col += lightningBolts(dir, max(tanHalfFovPerPixel, 0.0004)) * uFrame.weatherSky.y;
 
     vec3 scene = col * exposure;
     float peak = max(scene.r, max(scene.g, scene.b));

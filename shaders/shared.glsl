@@ -26,6 +26,12 @@ layout(std140, set = 0, binding = 0) uniform FrameUniforms {
     vec4 weatherSky;
     vec4 airLight;
     vec4 airDirection;
+    vec4 wind;
+    vec4 windDrift;
+    vec4 storm;
+    vec4 strikeA;
+    vec4 strikeB;
+    vec4 strikeInfo;
 } uFrame;
 
 layout(set = 0, binding = 1) uniform sampler2DArrayShadow tShadowMaps;

@@ -6,6 +6,7 @@
 #include "engine/render/DiagnosticsOverlay.hpp"
 #include "engine/render/Hud.hpp"
 #include "engine/render/ShaderInterface.hpp"
+#include "engine/render/TemporalMath.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -26,7 +27,7 @@ Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world, const Gra
     , settings(settings)
     , uploader(context)
     , chunks(context, uploader, world, settings)
-    , materials(context)
+    , materials(context, uploader)
     , avatar(context)
     , noise(context, uploader)
     , biomeTint(context)
@@ -47,7 +48,10 @@ Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world, const Gra
 
 PipelineTargets Renderer::pipelineTargets() const
 {
-    return { .sceneFormat = PostProcess::kHdrFormat, .sceneSamples = post.samples(), .outputFormat = context.colorFormat() };
+    return { .sceneFormat = PostProcess::kHdrFormat,
+             .dataFormat = PostProcess::kDataFormat,
+             .sceneSamples = post.samples(),
+             .outputFormat = context.colorFormat() };
 }
 
 Renderer::~Renderer()
@@ -173,16 +177,20 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
         }
     }
 
+    const VkExtent2D sceneSize = post.sceneExtent();
+    const bool temporal = post.temporalEnabled() && scene.debugView == Render::DebugView::Off;
+    const glm::vec2 jitter = temporal ? Render::jitterOffset(frameCounter) : glm::vec2(0.0f);
+    frameProjection = Render::jitteredProjection(camera.proj, jitter, sceneSize.width, sceneSize.height);
+
     const Render::ShadowCascades fitted = Render::fitShadowCascades(camera, scene.sun.direction, chunks.bounds(), shadowMap.resolution());
     const Render::ShadowSchedule::Plan shadowPlan = shadowSchedule.plan(fitted, scene.sun.direction, settings.shadowStagger);
     const Render::ShadowCascades& cascades = shadowPlan.cascades;
     lastShadowRedraw = shadowPlan.redraw;
     chunks.buildDrawLists(frame->slot, cascades.viewProj, shadowPlan.redraw, scene.sun.direction);
     writeUniforms(resources, scene, cascades);
-    if (scene.avatar)
-        avatar.upload(frame->slot, scene.avatar->parts);
-    else
-        avatar.clear(frame->slot);
+    avatar.upload(frame->slot,
+                  scene.avatar ? std::span<const Render::AvatarInstance>(scene.avatar->parts) : std::span<const Render::AvatarInstance>(),
+                  scene.props);
     const std::uint32_t overlayVertexCount = writeOverlay(resources, scene);
 
     biomeTint.update(frame->cmd, frame->slot, Voxel::terrainModel(world.overworldConfig()),
@@ -198,6 +206,26 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
     timer.mark(frame->cmd, frame->slot, GpuTimer::ShadowsDone);
     recordScene(*frame, scene);
     timer.mark(frame->cmd, frame->slot, GpuTimer::SceneDone);
+    {
+        const glm::vec3 originShift = glm::vec3(float((scene.originChunk.x - previousOrigin.x) * Voxel::ChunkSize), 0.0f,
+                                                float((scene.originChunk.z - previousOrigin.z) * Voxel::ChunkSize));
+        PostProcess::EffectParams effects;
+        effects.projection = frameProjection;
+        effects.steadyProjection = camera.proj;
+        effects.reproject =
+            hasPrevious ? Render::reprojectionMatrix(previousProjection, previousView, originShift, camera.view) : glm::mat4(1.0f);
+        effects.precipitation = scene.weather.precipitation();
+        effects.timeSeconds = scene.timeSeconds;
+        effects.frameIndex = frameCounter;
+        effects.skip = scene.debugView != Render::DebugView::Off;
+        post.recordEffects(frame->cmd, effects);
+        previousProjection = camera.proj;
+        previousView = camera.view;
+        previousOrigin = scene.originChunk;
+        hasPrevious = true;
+        ++frameCounter;
+    }
+    timer.mark(frame->cmd, frame->slot, GpuTimer::EffectsDone);
     if (scene.debugView == Render::DebugView::Off && post.bloomEnabled())
         post.recordBloom(frame->cmd);
     timer.mark(frame->cmd, frame->slot, GpuTimer::BloomDone);
@@ -212,7 +240,7 @@ void Renderer::writeUniforms(const FrameResources& resources,
 {
     Render::FrameUniforms uniforms;
     uniforms.view = scene.camera.view;
-    uniforms.proj = scene.camera.proj;
+    uniforms.proj = frameProjection;
     std::copy(cascades.viewProj.begin(), cascades.viewProj.end(), uniforms.cascadeViewProj);
     uniforms.cameraPosition = glm::vec4(scene.camera.position, 1.0f);
     uniforms.sunDirection = glm::vec4(scene.sun.direction, scene.sun.intensity);
@@ -238,7 +266,37 @@ void Renderer::writeUniforms(const FrameResources& resources,
     uniforms.weatherSky = glm::vec4(0.20f * scene.weather.overcast, sky.cameraSky, sky.hazeHeight, shaftSteps);
     uniforms.airLight = glm::vec4(sky.airLight, sky.hazeDensity * settings.hazeAmount);
     uniforms.airDirection = glm::vec4(sky.sunDirection, glm::dot(sky.airDirection, sky.sunDirection) >= 0.0f ? 1.0f : -1.0f);
+    writeWeatherUniforms(uniforms, scene);
     resources.uniforms.write(&uniforms, sizeof(uniforms));
+}
+
+void Renderer::writeWeatherUniforms(Render::FrameUniforms& uniforms, const Render::RenderScene& scene) const
+{
+    const Render::WeatherState& weather = scene.weather;
+    const Render::WindState& wind = weather.wind;
+    uniforms.wind = glm::vec4(wind.directionX, wind.speed, wind.directionZ, wind.strength());
+    constexpr double kRainDriftPerAirDrift = 1.2;
+    constexpr double kRainDriftPeriod = 96.0;
+    uniforms.windDrift = glm::vec4(float(weather.cloudDriftX), float(weather.cloudDriftZ),
+                                   float(std::fmod(weather.airDriftX * kRainDriftPerAirDrift, kRainDriftPeriod)),
+                                   float(std::fmod(weather.airDriftZ * kRainDriftPerAirDrift, kRainDriftPeriod)));
+    uniforms.storm = glm::vec4(wind.gust, wind.meanStrength(), weather.thunder, weather.flash);
+
+    const double cameraX = double(scene.originChunk.x * Voxel::ChunkSize) + double(scene.camera.position.x);
+    const double cameraZ = double(scene.originChunk.z * Voxel::ChunkSize) + double(scene.camera.position.z);
+    glm::vec4* strikes[Render::kStrikeSlots] = { &uniforms.strikeA, &uniforms.strikeB };
+    float seeds[Render::kStrikeSlots]{};
+    float glows[Render::kStrikeSlots]{};
+    for (std::size_t i = 0; i < Render::kStrikeSlots; ++i) {
+        const Render::Strike& strike = weather.strikes[i];
+        if (!strike.active)
+            continue;
+        *strikes[i] =
+            glm::vec4(float(strike.x - cameraX), strike.groundY - scene.camera.position.y, float(strike.z - cameraZ), strike.bolt);
+        seeds[i] = float(strike.seed & 0xffffffu) / 16777216.0f;
+        glows[i] = strike.glow;
+    }
+    uniforms.strikeInfo = glm::vec4(seeds[0], seeds[1], glows[0], glows[1]);
 }
 
 std::uint32_t Renderer::writeOverlay(const FrameResources& resources, const Render::RenderScene& scene)
@@ -270,7 +328,7 @@ std::uint32_t Renderer::writeOverlay(const FrameResources& resources, const Rend
     if (count > kOverlayVertexCapacity) {
         count = kOverlayVertexCapacity - kOverlayVertexCapacity % 3;
         if (!overlayOverflowLogged)
-            logInfo("The overlay is larger than its vertex buffer and was clipped");
+            logWarning("The overlay is larger than its vertex buffer and was clipped");
         overlayOverflowLogged = true;
     }
     resources.overlayVertices.write(canvas.vertices().data(), count * sizeof(Render::OverlayVertex));
@@ -286,18 +344,19 @@ void Renderer::recordShadows(const Frame& frame,
     const VkPipelineLayout layout = layouts.voxel.get();
     context.beginLabel(cmd, "shadow cascades");
 
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.shadow.get());
     const std::array<VkDescriptorSet, 2> sets{ frames[frame.slot].set, materials.set() };
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, static_cast<uint32_t>(sets.size()), sets.data(), 0, nullptr);
 
     shadowMap.render(cmd, redraw, [&](std::uint32_t cascade) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.shadow.get());
         vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT, offsetof(Render::VoxelPush, shadowViewProj), sizeof(glm::mat4),
                            &cascades.viewProj[cascade]);
-        chunks.draw(cmd, frame.slot, cascadeList(cascade));
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.shadowSolid.get());
+        chunks.draw(cmd, frame.slot, shadowSolidList(cascade));
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.shadowCutout.get());
+        chunks.draw(cmd, frame.slot, shadowCutoutList(cascade));
         if (scene.avatar) {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.avatarShadow.get());
-            avatar.draw(cmd, frame.slot);
+            avatar.drawBody(cmd, frame.slot);
         }
     });
     context.endLabel(cmd);
@@ -311,14 +370,16 @@ void Renderer::recordScene(const Frame& frame, const Render::RenderScene& scene)
 
     context.beginLabel(cmd, "voxels");
     const std::array<VkDescriptorSet, 2> sets{ frames[frame.slot].set, materials.set() };
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.voxel.get());
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.voxelSolid.get());
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.voxel.get(), 0, static_cast<uint32_t>(sets.size()), sets.data(),
                             0, nullptr);
-    chunks.draw(cmd, frame.slot, DrawList::Visible);
-    if (scene.avatar && scene.avatar->inScene) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.avatar.get());
-        avatar.draw(cmd, frame.slot);
-    }
+    chunks.draw(cmd, frame.slot, DrawList::Solid);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.voxelCutout.get());
+    chunks.draw(cmd, frame.slot, DrawList::Cutout);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.avatar.get());
+    if (scene.avatar && scene.avatar->inScene)
+        avatar.drawBody(cmd, frame.slot);
+    avatar.drawProps(cmd, frame.slot);
     context.endLabel(cmd);
     timer.mark(cmd, frame.slot, GpuTimer::VoxelsDone);
 
@@ -363,20 +424,25 @@ void Renderer::recordScene(const Frame& frame, const Render::RenderScene& scene)
         context.endLabel(cmd);
     }
 
-    if (scene.targetBlock) {
+    if (scene.target && !scene.target->boxes.empty()) {
         context.beginLabel(cmd, "block outline");
-        const Voxel::Int3 block = *scene.targetBlock;
+        const Voxel::Int3 block = scene.target->block;
         const Voxel::Int3 origin = scene.originChunk;
         const VkExtent2D sceneSize = post.sceneExtent();
         const float halfWidthPixels = std::max(1.0f, float(sceneSize.height) / 800.0f);
-        const Render::OutlinePush outline{ .viewProj = camera.proj * camera.view,
-                                           .block = { float(block.x - origin.x * Voxel::ChunkSize), float(block.y),
-                                                      float(block.z - origin.z * Voxel::ChunkSize), 0.0f },
-                                           .camera = { camera.position, halfWidthPixels },
-                                           .viewport = { float(sceneSize.width), float(sceneSize.height) } };
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.outline.get());
-        vkCmdPushConstants(cmd, layouts.outline.get(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(outline), &outline);
-        vkCmdDraw(cmd, Render::kOutlineVertexCount, 1, 0, 0);
+        for (const Voxel::Box& box : scene.target->boxes) {
+            const Render::OutlinePush outline{
+                .viewProj = frameProjection * camera.view,
+                .block = { float(block.x - origin.x * Voxel::ChunkSize) + float(box.x0) / 16.0f, float(block.y) + float(box.y0) / 16.0f,
+                           float(block.z - origin.z * Voxel::ChunkSize) + float(box.z0) / 16.0f, 0.0f },
+                .camera = { camera.position, halfWidthPixels },
+                .viewport = { float(sceneSize.width), float(sceneSize.height) },
+                .size = { float(box.x1 - box.x0) / 16.0f, float(box.y1 - box.y0) / 16.0f, float(box.z1 - box.z0) / 16.0f, 0.0f }
+            };
+            vkCmdPushConstants(cmd, layouts.outline.get(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(outline), &outline);
+            vkCmdDraw(cmd, Render::kOutlineVertexCount, 1, 0, 0);
+        }
         context.endLabel(cmd);
     }
 
@@ -387,10 +453,7 @@ void Renderer::recordComposite(const Frame& frame, const Render::RenderScene& sc
 {
     const VkCommandBuffer cmd = frame.cmd;
     post.beginComposite(cmd, frame,
-                        { .debugView = static_cast<std::uint32_t>(scene.debugView),
-                          .manualSrgb = !context.colorFormatIsSrgb(),
-                          .timeSeconds = scene.timeSeconds,
-                          .bloom = true });
+                        { .debugView = static_cast<std::uint32_t>(scene.debugView), .manualSrgb = !context.colorFormatIsSrgb() });
 
     if (overlayVertexCount > 0) {
         context.beginLabel(cmd, "overlay");
@@ -424,6 +487,7 @@ Render::GpuTimings Renderer::gpuTimings() const
              .voxelsMs = t.voxelsMs,
              .skyMs = t.skyMs,
              .waterMs = t.waterMs,
+             .effectsMs = t.effectsMs,
              .bloomMs = t.bloomMs,
              .compositeMs = t.compositeMs,
              .totalMs = t.totalMs };

@@ -16,8 +16,15 @@ class GravityBlocks {
     std::size_t step(ChunkManager& world, const std::function<bool(Int3)>& blocked = {});
 
     bool idle() const noexcept { return pending.empty(); }
+    const std::vector<BlockChange>& landed() const noexcept { return landings; }
 
    private:
-    std::vector<Int3> pending;
+    struct Entry {
+        Int3 cell;
+        bool falling = false;
+    };
+
+    std::vector<Entry> pending;
+    std::vector<BlockChange> landings;
 };
 }

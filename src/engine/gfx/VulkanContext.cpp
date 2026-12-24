@@ -84,7 +84,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL onDebugMessage(VkDebugUtilsMessageSeverityFlagBit
                                               void*)
 {
     const char* prefix = severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? "[VK ERROR]" : "[VK WARN]";
-    logInfo("{} {}", prefix, data && data->pMessage ? data->pMessage : "(no message)");
+    logWarning("{} {}", prefix, data && data->pMessage ? data->pMessage : "(no message)");
     return VK_FALSE;
 }
 
@@ -109,7 +109,7 @@ bool isSuitable(VkPhysicalDevice device, const VkPhysicalDeviceProperties& prope
     VkFormatProperties depthProperties{};
     vkGetPhysicalDeviceFormatProperties(device, kDepthFormat, &depthProperties);
 
-    return synchronization2.synchronization2 && dynamicRendering.dynamicRendering &&
+    return synchronization2.synchronization2 && dynamicRendering.dynamicRendering && features.features.independentBlend &&
            (depthProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
 }
 
@@ -324,8 +324,7 @@ void VulkanContext::createDevice()
     VkPhysicalDeviceFeatures enabled{};
     enabled.multiDrawIndirect = multiDrawSupported ? VK_TRUE : VK_FALSE;
     enabled.drawIndirectFirstInstance = multiDrawSupported ? VK_TRUE : VK_FALSE;
-    enabled.samplerAnisotropy = available.samplerAnisotropy;
-    anisotropyLimit = available.samplerAnisotropy ? std::max(1.0f, deviceLimits.maxSamplerAnisotropy) : 1.0f;
+    enabled.independentBlend = VK_TRUE;
 
     const VkDeviceCreateInfo info{ .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                                    .pNext = &dynamicRendering,
@@ -342,9 +341,9 @@ void VulkanContext::createDevice()
     cmdPipelineBarrier2 = deviceProc<PFN_vkCmdPipelineBarrier2>(device(), "vkCmdPipelineBarrier2", "vkCmdPipelineBarrier2KHR");
     cmdWriteTimestamp2 = deviceProc<PFN_vkCmdWriteTimestamp2>(device(), "vkCmdWriteTimestamp2", "vkCmdWriteTimestamp2KHR");
 
-    logInfo("GPU: {} (Vulkan {}.{}.{}), multi-draw {}, anisotropy up to {}x, timestamps {}", physicalName,
-            VK_API_VERSION_MAJOR(deviceApiVersion), VK_API_VERSION_MINOR(deviceApiVersion), VK_API_VERSION_PATCH(deviceApiVersion),
-            multiDrawSupported ? "on" : "off", anisotropyLimit, timestampBits > 0 ? "on" : "off");
+    logInfo("GPU: {} (Vulkan {}.{}.{}), multi-draw {}, timestamps {}", physicalName, VK_API_VERSION_MAJOR(deviceApiVersion),
+            VK_API_VERSION_MINOR(deviceApiVersion), VK_API_VERSION_PATCH(deviceApiVersion), multiDrawSupported ? "on" : "off",
+            timestampBits > 0 ? "on" : "off");
 }
 
 void VulkanContext::createPipelineCache()
@@ -401,7 +400,8 @@ void VulkanContext::savePipelineCache() const noexcept
         std::filesystem::rename(temporary, kPipelineCachePath, error);
         if (error)
             std::filesystem::remove(temporary, error);
-    } catch (...) {
+    } catch (const std::exception& problem) {
+        logWarning("Could not store the pipeline cache: {}", problem.what());
     }
 }
 

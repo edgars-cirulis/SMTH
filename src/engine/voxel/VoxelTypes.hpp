@@ -20,14 +20,23 @@ inline constexpr int WorldMaxChunkY = 19;
 
 inline constexpr int TerrainMinChunkY = WorldMinChunkY;
 
-inline constexpr int DefaultViewDistanceChunks = 6;
-
 struct Int3 {
     int x = 0;
     int y = 0;
     int z = 0;
 
     friend constexpr bool operator==(const Int3&, const Int3&) = default;
+};
+
+struct PlacedBlock {
+    Int3 cell;
+    BlockId id = Air;
+};
+
+struct BlockChange {
+    Int3 cell;
+    BlockId before = Air;
+    BlockId after = Air;
 };
 
 struct Int3Hash {
@@ -64,6 +73,21 @@ constexpr int floorMod(int value, int divisor)
     return remainder < 0 ? remainder + divisor : remainder;
 }
 
+constexpr std::uint64_t columnKey(int x, int z) noexcept
+{
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32u) | static_cast<std::uint32_t>(z);
+}
+
+struct ColumnPosition {
+    int x = 0;
+    int z = 0;
+};
+
+constexpr ColumnPosition columnAt(std::uint64_t key) noexcept
+{
+    return { static_cast<std::int32_t>(key >> 32u), static_cast<std::int32_t>(key & 0xffffffffu) };
+}
+
 struct Float2 {
     float x = 0.0f;
     float y = 0.0f;
@@ -74,6 +98,8 @@ struct Float3 {
     float y = 0.0f;
     float z = 0.0f;
 };
+
+inline constexpr std::array<std::uint8_t, 4> kAoLevels{ 255, 244, 228, 214 };
 
 inline constexpr int kWaterDepthCap = 8;
 inline constexpr int kShoreDepth = 3;
@@ -97,6 +123,8 @@ inline constexpr int kChunkFaces = 6;
 inline constexpr int kFaceGroups = kChunkFaces + 2;
 inline constexpr int kCutoutGroup = kChunkFaces;
 inline constexpr int kPlantGroup = kChunkFaces + 1;
+inline constexpr std::uint8_t kCutoutGroups = (1u << kCutoutGroup) | (1u << kPlantGroup);
+inline constexpr std::uint8_t kSolidGroups = (1u << kChunkFaces) - 1u;
 
 constexpr int faceOf(int axis, int sign) noexcept
 {

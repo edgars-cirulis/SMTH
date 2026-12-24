@@ -34,6 +34,7 @@ struct GpuTimings {
     float voxelsMs = 0.0f;
     float skyMs = 0.0f;
     float waterMs = 0.0f;
+    float effectsMs = 0.0f;
     float bloomMs = 0.0f;
     float compositeMs = 0.0f;
     float totalMs = 0.0f;

@@ -1,6 +1,8 @@
 #ifndef SHADOW_SAMPLING_GLSL
 #define SHADOW_SAMPLING_GLSL
 
+#include "noise.glsl"
+
 int cascadeForDepth(float viewDepth) {
     int cascade = 0;
     if (viewDepth > uFrame.cascadeSplits.x) cascade = 1;
@@ -13,12 +15,9 @@ float sampleShadowTap(int cascade, vec2 uv, float referenceDepth) {
     return texture(tShadowMaps, vec4(uv, float(cascade), referenceDepth));
 }
 
+const mat2 GOLDEN_TURN = mat2(-0.73736888, 0.67549029, -0.67549029, -0.73736888);
 const float PENUMBRA_BLOCKS = 0.07;
 const float PENUMBRA_MAX_TEXELS = 5.0;
-
-float interleavedGradientNoise(vec2 pixel) {
-    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
-}
 
 float cascadeTexelBlocks(int cascade) {
     mat4 m = uFrame.cascadeViewProj[cascade];
@@ -64,10 +63,11 @@ float sampleCascade(vec3 position, vec3 normal, vec3 toSun, int cascade, out boo
 
     int taps = int(clamp(ceil(radius * 3.0), 5.0, 16.0));
     float turn = 6.2831853 * interleavedGradientNoise(gl_FragCoord.xy);
+    vec2 spoke = vec2(cos(turn), sin(turn)) * radius;
     float visibility = 0.0;
     for (int i = 0; i < taps; ++i) {
-        float angle = float(i) * 2.39996323 + turn;
-        vec2 offsetTexels = sqrt((float(i) + 0.5) / float(taps)) * radius * vec2(cos(angle), sin(angle));
+        vec2 offsetTexels = sqrt((float(i) + 0.5) / float(taps)) * spoke;
+        spoke = GOLDEN_TURN * spoke;
         float planeDepth = dot(planeSlope, offsetTexels) * texelBlocks;
         visibility += sampleShadowTap(cascade, uv + offsetTexels * texelSize, referenceDepth + planeDepth);
     }

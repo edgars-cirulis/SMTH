@@ -19,5 +19,5 @@ void main() {
     vNormal = v.normal;
     vLight = v.light;
     vDepth = v.waterDepth;
-    gl_Position = uFrame.proj * uFrame.view * vec4(vPosition, 1.0);
+    gl_Position = uFrame.proj * (uFrame.view * vec4(vPosition, 1.0));
 }

@@ -6,6 +6,7 @@
 #include "VulkanContext.hpp"
 #include "engine/core/Settings.hpp"
 #include "engine/render/DiagnosticsOverlay.hpp"
+#include "engine/render/FaceCulling.hpp"
 #include "engine/render/Frustum.hpp"
 #include "engine/render/ShadowCascades.hpp"
 #include "engine/voxel/ChunkManager.hpp"
@@ -20,19 +21,23 @@
 
 namespace Engine::Gfx {
 enum class DrawList : std::uint32_t {
-    Visible,
+    Solid,
+    Cutout,
     Water,
-    Cascade0,
-    Cascade1,
-    Cascade2,
-    Cascade3,
-    Count,
+    FirstShadowSolid,
+    FirstShadowCutout = FirstShadowSolid + Render::kShadowCascadeCount,
+    Count = FirstShadowCutout + Render::kShadowCascadeCount,
 };
-static_assert(static_cast<std::uint32_t>(DrawList::Count) == 2 + Render::kShadowCascadeCount);
+inline constexpr std::size_t kDrawListCount = static_cast<std::size_t>(DrawList::Count);
 
-constexpr DrawList cascadeList(std::uint32_t cascade)
+constexpr DrawList shadowSolidList(std::uint32_t cascade)
 {
-    return static_cast<DrawList>(static_cast<std::uint32_t>(DrawList::Cascade0) + cascade);
+    return static_cast<DrawList>(static_cast<std::uint32_t>(DrawList::FirstShadowSolid) + cascade);
+}
+
+constexpr DrawList shadowCutoutList(std::uint32_t cascade)
+{
+    return static_cast<DrawList>(static_cast<std::uint32_t>(DrawList::FirstShadowCutout) + cascade);
 }
 
 class ChunkRenderer {
@@ -50,7 +55,6 @@ class ChunkRenderer {
     void draw(VkCommandBuffer cmd, std::uint32_t slot, DrawList list) const;
 
     void setCaveCulling(bool enabled) noexcept { caveCulling = enabled; }
-    bool caveCullingEnabled() const noexcept { return caveCulling; }
 
     const std::vector<Render::Aabb>& bounds() const noexcept { return residentBounds; }
     const Render::GeometryStats& stats() const noexcept { return geometry; }
@@ -73,9 +77,20 @@ class ChunkRenderer {
         const ChunkMesh* mesh;
         glm::vec4 offset;
         Render::Aabb box;
-        float distanceSquared;
         bool visible;
         std::uint8_t cameraGroups;
+    };
+    struct UploadCount {
+        std::size_t uploaded = 0;
+        std::size_t failed = 0;
+    };
+    struct DrawItem {
+        std::uint32_t resident;
+        Render::IndexRange indices;
+    };
+    struct Order {
+        float distanceSquared;
+        std::uint32_t resident;
     };
     struct Run {
         std::uint32_t page;
@@ -86,10 +101,10 @@ class ChunkRenderer {
         Buffer commands;
         Buffer instances;
         std::size_t capacity = 0;
-        std::array<std::vector<Run>, static_cast<std::size_t>(DrawList::Count)> runs;
+        std::array<std::vector<Run>, kDrawListCount> runs;
     };
 
-    std::size_t uploadCompletedMeshes(std::size_t maxResults = 8);
+    UploadCount uploadCompletedMeshes(std::span<const Voxel::ChunkMeshBuildResult> results);
     ChunkMesh upload(const Voxel::VoxelMeshData& data);
     void remove(Voxel::Int3 coord);
     void reserve(FrameDraws& frame, std::size_t entries);
@@ -105,14 +120,11 @@ class ChunkRenderer {
     Voxel::ChunkVisibilityGraph visibility;
 
     std::vector<Resident> residents;
+    std::vector<Order> nearestFirst;
+    std::array<std::vector<DrawItem>, kDrawListCount> drawItems;
     std::vector<Render::Aabb> residentBounds;
     std::vector<VkDrawIndexedIndirectCommand> commandScratch;
     std::vector<glm::vec4> instanceScratch;
-    std::vector<std::uint8_t> membershipScratch;
-    std::vector<std::uint8_t> visibleDrawsScratch;
-    std::vector<std::uint8_t> shadowDrawsScratch;
-    std::vector<std::uint32_t> countScratch;
-    std::vector<std::uint32_t> nextScratch;
     Render::GeometryStats geometry;
 };
 }

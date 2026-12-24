@@ -1,31 +1,19 @@
 #include "Weather.hpp"
 
+#include "WeatherMath.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
 
 namespace Engine::Render {
 namespace {
-float smoothstep(float edge0, float edge1, float x) noexcept
-{
-    const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
-    return t * t * (3.0f - 2.0f * t);
-}
+using Detail::phase;
+using Detail::smoothstep;
 
 float approach(float seconds, float lag) noexcept
 {
     return 1.0f - std::exp(-seconds / lag);
-}
-
-float phase(std::uint32_t seed, std::uint32_t wave) noexcept
-{
-    std::uint32_t h = seed * 0x9e3779b1u + wave * 0x85ebca6bu;
-    h ^= h >> 15;
-    h *= 0x2c1b3c6du;
-    h ^= h >> 12;
-    h *= 0x297a2d39u;
-    h ^= h >> 15;
-    return static_cast<float>(h & 0xffffffu) / 16777216.0f * 2.0f * std::numbers::pi_v<float>;
 }
 
 constexpr double kFirstCalmSeconds = 180.0;
@@ -42,7 +30,22 @@ float stormAt(double seconds, std::uint32_t seed) noexcept
     return smoothstep(0.62f, 0.84f, front) * calm;
 }
 
-LocalWeather localWeather(float storm, float temperature, float humidity) noexcept
+float electricAt(double seconds, std::uint32_t seed) noexcept
+{
+    constexpr double kTwoPi = 2.0 * std::numbers::pi;
+    const double slow = std::sin(kTwoPi * seconds / 1130.0 + phase(seed, 4));
+    const double middle = std::sin(kTwoPi * seconds / 377.0 + phase(seed, 5));
+    const double fast = std::sin(kTwoPi * seconds / 131.0 + phase(seed, 6));
+    const float level = static_cast<float>(0.5 + 0.5 * (0.60 * slow + 0.30 * middle + 0.10 * fast));
+    return smoothstep(0.45f, 0.65f, level);
+}
+
+float cloudSpeed(float meanWind) noexcept
+{
+    return 1.5f + 1.2f * meanWind;
+}
+
+LocalWeather localWeather(float storm, float temperature, float humidity, float electric) noexcept
 {
     const float moist = smoothstep(-0.34f, -0.12f, humidity);
     const float snowShare = 1.0f - smoothstep(-0.52f, -0.38f, temperature);
@@ -51,6 +54,7 @@ LocalWeather localWeather(float storm, float temperature, float humidity) noexce
     local.rain = fall * (1.0f - snowShare);
     local.snow = fall * snowShare;
     local.overcast = storm * (0.45f + 0.55f * moist);
+    local.thunder = std::clamp(electric, 0.0f, 1.0f) * smoothstep(0.55f, 0.85f, storm) * local.rain;
     return local;
 }
 
@@ -64,20 +68,25 @@ void Weather::cycleMode() noexcept
             weatherMode = WeatherMode::Storm;
             break;
         case WeatherMode::Storm:
+            weatherMode = WeatherMode::Thunder;
+            break;
+        case WeatherMode::Thunder:
             weatherMode = WeatherMode::Auto;
             break;
     }
 }
 
-void Weather::update(float seconds, float temperature, float humidity) noexcept
+void Weather::update(float seconds, float temperature, float humidity, const Observer& observer) noexcept
 {
     seconds = std::clamp(seconds, 0.0f, 1.0f);
     clock += seconds;
 
     float target = 0.0f;
+    float electric = 0.0f;
     switch (weatherMode) {
         case WeatherMode::Auto:
             target = stormAt(clock, seed);
+            electric = electricAt(clock, seed);
             break;
         case WeatherMode::Clear:
             target = 0.0f;
@@ -85,14 +94,32 @@ void Weather::update(float seconds, float temperature, float humidity) noexcept
         case WeatherMode::Storm:
             target = 1.0f;
             break;
+        case WeatherMode::Thunder:
+            target = 1.0f;
+            electric = 1.0f;
+            break;
     }
     storm += (target - storm) * approach(seconds, 4.0f);
 
-    const LocalWeather local = localWeather(storm, temperature, humidity);
+    const LocalWeather local = localWeather(storm, temperature, humidity, electric);
     const float quick = approach(seconds, 3.0f);
     current.rain += (local.rain - current.rain) * quick;
     current.snow += (local.snow - current.snow) * quick;
     current.overcast += (local.overcast - current.overcast) * approach(seconds, 6.0f);
+    current.thunder += (local.thunder - current.thunder) * approach(seconds, 5.0f);
+
+    const WindState air = windAt(clock, seed, storm);
+    current.wind = { air.directionX, air.directionZ, air.mean * windScale, air.speed * windScale, air.gust };
+    const double drift = static_cast<double>(seconds);
+    const double cloud = static_cast<double>(cloudSpeed(air.mean) * windScale);
+    current.cloudDriftX += static_cast<double>(air.directionX) * cloud * drift;
+    current.cloudDriftZ += static_cast<double>(air.directionZ) * cloud * drift;
+    current.airDriftX += static_cast<double>(air.directionX * current.wind.speed) * drift;
+    current.airDriftZ += static_cast<double>(air.directionZ * current.wind.speed) * drift;
+
+    lightning.update(seconds, current.thunder, observer);
+    current.flash = lightning.flash();
+    current.strikes = lightning.strikes();
 
     const float moist = smoothstep(-0.34f, -0.12f, humidity);
     if (current.rain > 0.05f)

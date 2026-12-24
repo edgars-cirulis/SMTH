@@ -19,6 +19,8 @@ constexpr double kStandingEyes = 1.62;
 constexpr double kSneakingEyes = 1.27;
 constexpr double kEpsilon = 1.0e-7;
 constexpr double kStepHeight = 0.6;
+constexpr double kLadderSpeed = 0.15;
+constexpr double kLadderClimb = 0.2;
 
 constexpr double kGravity = 0.08;
 constexpr double kVerticalDrag = 0.98;
@@ -51,7 +53,8 @@ constexpr double kEyeSurfaceMargin = 1.0 / 9.0;
 constexpr double kFlySpeed = 0.05;
 constexpr double kFlyVerticalPush = 3.0 * kFlySpeed;
 constexpr double kFlyVerticalDrag = 0.6;
-constexpr int kFlyDoubleTapTicks = 7;
+constexpr int kDoubleTapTicks = 7;
+constexpr double kStepSettle = 0.45;
 
 constexpr float kMouseSensitivity = 0.0025f;
 constexpr float kMaxPitch = 1.55f;
@@ -116,8 +119,10 @@ void Player::spawn(const glm::dvec3& eyePosition, float yaw, float pitch, bool f
     onGround = !flying;
     swimming = isSneaking = isSprinting = horizontalCollision = false;
     isFlying = flying;
-    jumpDelay = flyTapTimer = 0;
+    jumpDelay = flyTapTimer = sprintTapTimer = 0;
+    stepLag = 0.0;
     jumpPress = {};
+    forwardPress = {};
 }
 
 double Player::bodyHeight() const noexcept
@@ -125,9 +130,26 @@ double Player::bodyHeight() const noexcept
     return isSneaking ? kSneakingHeight : kStandingHeight;
 }
 
+namespace {
+Player::BoxQuery fullCubes(const Player::SolidQuery& isSolid)
+{
+    return [isSolid](int x, int y, int z) {
+        Engine::Voxel::BoxList boxes;
+        if (isSolid(x, y, z))
+            boxes.add(0, 0, 0, 16, 16, 16);
+        return boxes;
+    };
+}
+}
+
 void Player::unstick(const SolidQuery& isSolid)
 {
-    while (collides(feet, bodyHeight(), isSolid) && feet.y + 1.0 <= static_cast<double>(Engine::Voxel::WorldMaxY))
+    unstick(fullCubes(isSolid));
+}
+
+void Player::unstick(const BoxQuery& boxes)
+{
+    while (collides(feet, bodyHeight(), boxes) && feet.y + 1.0 <= static_cast<double>(Engine::Voxel::WorldMaxY))
         feet.y += 1.0;
     current.position = previousEye = feet + glm::dvec3(0.0, eyeHeight, 0.0);
     previousFeet = feet;
@@ -151,6 +173,11 @@ glm::dvec3 Player::feetAt(float t) const
     return glm::mix(previousFeet, feet, static_cast<double>(std::clamp(t, 0.0f, 1.0f)));
 }
 
+glm::dvec3 Player::standingEyes() const
+{
+    return feet + glm::dvec3(0.0, kStandingEyes, 0.0);
+}
+
 bool Player::occupies(Engine::Voxel::Int3 cell) const
 {
     const auto overlaps = [](double low, double high, int block) { return low + kEpsilon < block + 1 && high - kEpsilon > block; };
@@ -158,81 +185,102 @@ bool Player::occupies(Engine::Voxel::Int3 cell) const
            overlaps(feet.z - kHalfWidth, feet.z + kHalfWidth, cell.z);
 }
 
-bool Player::collides(const glm::dvec3& at, double height, const SolidQuery& isSolid) const
+bool Player::intersects(Engine::Voxel::Int3 cell, const Engine::Voxel::BoxList& boxes) const
 {
-    const int minX = blockAt(at.x - kHalfWidth + kEpsilon);
-    const int maxX = blockAt(at.x + kHalfWidth - kEpsilon);
-    const int minY = blockAt(at.y + kEpsilon);
-    const int maxY = blockAt(at.y + height - kEpsilon);
-    const int minZ = blockAt(at.z - kHalfWidth + kEpsilon);
-    const int maxZ = blockAt(at.z + kHalfWidth - kEpsilon);
-    for (int y = minY; y <= maxY; ++y)
-        for (int z = minZ; z <= maxZ; ++z)
-            for (int x = minX; x <= maxX; ++x)
-                if (isSolid(x, y, z))
-                    return true;
+    const auto overlaps = [](double low, double high, double boxLow, double boxHigh) {
+        return low + kEpsilon < boxHigh && high - kEpsilon > boxLow;
+    };
+    for (const Engine::Voxel::Box& box : boxes) {
+        if (overlaps(feet.x - kHalfWidth, feet.x + kHalfWidth, cell.x + box.x0 / 16.0, cell.x + box.x1 / 16.0) &&
+            overlaps(feet.y, feet.y + bodyHeight(), cell.y + box.y0 / 16.0, cell.y + box.y1 / 16.0) &&
+            overlaps(feet.z - kHalfWidth, feet.z + kHalfWidth, cell.z + box.z0 / 16.0, cell.z + box.z1 / 16.0))
+            return true;
+    }
     return false;
 }
 
-bool Player::collidesAt(const glm::dvec3& offset, const SolidQuery& isSolid) const
+bool Player::collides(const glm::dvec3& at, double height, const BoxQuery& boxes) const
 {
-    return collides(feet + offset, bodyHeight(), isSolid);
+    const int minX = blockAt(at.x - kHalfWidth + kEpsilon);
+    const int maxX = blockAt(at.x + kHalfWidth - kEpsilon);
+    const int minY = blockAt(at.y + kEpsilon) - 1;
+    const int maxY = blockAt(at.y + height - kEpsilon);
+    const int minZ = blockAt(at.z - kHalfWidth + kEpsilon);
+    const int maxZ = blockAt(at.z + kHalfWidth - kEpsilon);
+    const auto overlaps = [](double low, double high, double boxLow, double boxHigh) {
+        return low + kEpsilon < boxHigh && high - kEpsilon > boxLow;
+    };
+    for (int y = minY; y <= maxY; ++y) {
+        for (int z = minZ; z <= maxZ; ++z) {
+            for (int x = minX; x <= maxX; ++x) {
+                for (const Engine::Voxel::Box& box : boxes(x, y, z)) {
+                    if (overlaps(at.x - kHalfWidth, at.x + kHalfWidth, x + box.x0 / 16.0, x + box.x1 / 16.0) &&
+                        overlaps(at.y, at.y + height, y + box.y0 / 16.0, y + box.y1 / 16.0) &&
+                        overlaps(at.z - kHalfWidth, at.z + kHalfWidth, z + box.z0 / 16.0, z + box.z1 / 16.0))
+                        return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
-double Player::clearDistance(int axis, double distance, const SolidQuery& isSolid) const
+bool Player::collidesAt(const glm::dvec3& offset, const BoxQuery& boxes) const
+{
+    return collides(feet + offset, bodyHeight(), boxes);
+}
+
+double Player::clearDistance(int axis, double distance, const BoxQuery& boxes) const
 {
     if (distance == 0.0)
         return 0.0;
     const glm::dvec3 low = feet - glm::dvec3(kHalfWidth, 0.0, kHalfWidth);
     const glm::dvec3 high = feet + glm::dvec3(kHalfWidth, bodyHeight(), kHalfWidth);
-    const int a = axis;
-    const int b = (axis + 1) % 3;
-    const int c = (axis + 2) % 3;
-    const int b0 = blockAt(low[b] + kEpsilon);
-    const int b1 = blockAt(high[b] - kEpsilon);
-    const int c0 = blockAt(low[c] + kEpsilon);
-    const int c1 = blockAt(high[c] - kEpsilon);
+    const auto a = static_cast<std::size_t>(axis);
+    const auto b = static_cast<std::size_t>((axis + 1) % 3);
+    const auto c = static_cast<std::size_t>((axis + 2) % 3);
+    const std::array<int, 3> lowCell{ blockAt(low.x + kEpsilon), blockAt(low.y + kEpsilon) - 1, blockAt(low.z + kEpsilon) };
+    const std::array<int, 3> highCell{ blockAt(high.x - kEpsilon), blockAt(high.y - kEpsilon), blockAt(high.z - kEpsilon) };
 
-    const auto layerSolid = [&](int layer) {
-        for (int j = b0; j <= b1; ++j) {
-            for (int k = c0; k <= c1; ++k) {
-                std::array<int, 3> cell{};
-                cell[a] = layer;
-                cell[b] = j;
-                cell[c] = k;
-                if (isSolid(cell[0], cell[1], cell[2]))
-                    return true;
-            }
-        }
-        return false;
-    };
-
-    double result = distance;
+    std::array<int, 3> from = lowCell;
+    std::array<int, 3> to = highCell;
     if (distance > 0.0) {
-        const int first = static_cast<int>(std::ceil(high[a] - kEpsilon));
-        const int last = blockAt(high[a] + distance - kEpsilon);
-        for (int layer = first; layer <= last; ++layer) {
-            if (layerSolid(layer)) {
-                result = std::max(0.0, std::min(result, static_cast<double>(layer) - high[a]));
-                break;
-            }
-        }
+        from[a] = blockAt(high[a] - kEpsilon);
+        to[a] = blockAt(high[a] + distance + kEpsilon);
     } else {
-        const int first = blockAt(low[a] + kEpsilon) - 1;
-        const int last = blockAt(low[a] + distance - kEpsilon);
-        for (int layer = first; layer >= last; --layer) {
-            if (layerSolid(layer)) {
-                result = std::min(0.0, std::max(result, static_cast<double>(layer + 1) - low[a]));
-                break;
+        from[a] = blockAt(low[a] + distance - kEpsilon);
+        to[a] = blockAt(low[a] + kEpsilon);
+    }
+    if (axis == 1)
+        from[1] -= 1;
+
+    const auto overlaps = [](double lowEdge, double highEdge, double boxLow, double boxHigh) {
+        return lowEdge + kEpsilon < boxHigh && highEdge - kEpsilon > boxLow;
+    };
+    double result = distance;
+    std::array<int, 3> cell{};
+    for (cell[2] = from[2]; cell[2] <= to[2]; ++cell[2]) {
+        for (cell[1] = from[1]; cell[1] <= to[1]; ++cell[1]) {
+            for (cell[0] = from[0]; cell[0] <= to[0]; ++cell[0]) {
+                for (const Engine::Voxel::Box& box : boxes(cell[0], cell[1], cell[2])) {
+                    const std::array<double, 3> boxLow{ cell[0] + box.x0 / 16.0, cell[1] + box.y0 / 16.0, cell[2] + box.z0 / 16.0 };
+                    const std::array<double, 3> boxHigh{ cell[0] + box.x1 / 16.0, cell[1] + box.y1 / 16.0, cell[2] + box.z1 / 16.0 };
+                    if (!overlaps(low[b], high[b], boxLow[b], boxHigh[b]) || !overlaps(low[c], high[c], boxLow[c], boxHigh[c]))
+                        continue;
+                    if (distance > 0.0 && boxLow[a] >= high[a] - kEpsilon)
+                        result = std::max(0.0, std::min(result, boxLow[a] - high[a]));
+                    else if (distance < 0.0 && boxHigh[a] <= low[a] + kEpsilon)
+                        result = std::min(0.0, std::max(result, boxHigh[a] - low[a]));
+                }
             }
         }
     }
     return result;
 }
 
-glm::dvec3 Player::keepOnEdge(glm::dvec3 wanted, const SolidQuery& isSolid) const
+glm::dvec3 Player::keepOnEdge(glm::dvec3 wanted, const BoxQuery& boxes) const
 {
-    const auto falls = [&](double dx, double dz) { return !collidesAt({ dx, -kStepHeight, dz }, isSolid); };
+    const auto falls = [&](double dx, double dz) { return !collidesAt({ dx, -kStepHeight, dz }, boxes); };
     while (wanted.x != 0.0 && falls(wanted.x, 0.0))
         wanted.x = shorten(wanted.x);
     while (wanted.z != 0.0 && falls(0.0, wanted.z))
@@ -244,11 +292,12 @@ glm::dvec3 Player::keepOnEdge(glm::dvec3 wanted, const SolidQuery& isSolid) cons
     return wanted;
 }
 
-void Player::moveBody(glm::dvec3 wanted, const SolidQuery& isSolid, bool& blockedHorizontally, bool& blockedBelow)
+void Player::moveBody(glm::dvec3 wanted, const BoxQuery& boxes, bool& blockedHorizontally, bool& blockedBelow)
 {
     const glm::dvec3 asked = wanted;
     const glm::dvec3 startedAt = feet;
-    const double dy = clearDistance(1, wanted.y, isSolid);
+    const bool mayStep = onGround && asked.y <= 0.0 && !isFlying;
+    const double dy = clearDistance(1, wanted.y, boxes);
     feet.y += dy;
     blockedBelow = asked.y < 0.0 && dy != asked.y;
     if (dy != asked.y)
@@ -257,7 +306,27 @@ void Player::moveBody(glm::dvec3 wanted, const SolidQuery& isSolid, bool& blocke
     blockedHorizontally = false;
     const std::array<int, 2> order = std::abs(asked.x) >= std::abs(asked.z) ? std::array<int, 2>{ 0, 2 } : std::array<int, 2>{ 2, 0 };
     for (const int axis : order) {
-        const double travelled = clearDistance(axis, asked[axis], isSolid);
+        const double travelled = clearDistance(axis, asked[axis], boxes);
+        if (travelled != asked[axis] && mayStep) {
+            const double baseY = feet.y;
+            const double rise = clearDistance(1, kStepHeight, boxes);
+            if (rise > kEpsilon) {
+                feet.y = baseY + rise;
+                const double steppedAcross = clearDistance(axis, asked[axis], boxes);
+                if (std::abs(steppedAcross) > std::abs(travelled) + kEpsilon) {
+                    feet[axis] += steppedAcross;
+                    feet.y += clearDistance(1, -rise, boxes);
+                    blockedBelow = true;
+                    stepLag += feet.y - baseY;
+                    if (steppedAcross != asked[axis]) {
+                        blockedHorizontally = true;
+                        velocity[axis] = 0.0;
+                    }
+                    continue;
+                }
+                feet.y = baseY;
+            }
+        }
         feet[axis] += travelled;
         if (travelled != asked[axis]) {
             blockedHorizontally = true;
@@ -335,7 +404,7 @@ Player::WaterContact Player::touchWater(const Surroundings& around) const
 
 void Player::tick(const MoveInput& input, const Surroundings& around)
 {
-    const SolidQuery& isSolid = around.isSolid;
+    const BoxQuery boxes = around.boxes ? around.boxes : fullCubes(around.isSolid);
     previousEye = current.position;
     previousFeet = feet;
 
@@ -348,7 +417,7 @@ void Player::tick(const MoveInput& input, const Surroundings& around)
             isFlying = !isFlying;
             flyTapTimer = 0;
         } else {
-            flyTapTimer = kFlyDoubleTapTicks;
+            flyTapTimer = kDoubleTapTicks;
         }
     }
 
@@ -371,13 +440,20 @@ void Player::tick(const MoveInput& input, const Surroundings& around)
     const bool wantsSneak = input.sneak && !isFlying;
     if (wantsSneak && !isSneaking) {
         isSneaking = true;
-    } else if (!wantsSneak && isSneaking && !collides(feet, kStandingHeight, isSolid)) {
+    } else if (!wantsSneak && isSneaking && !collides(feet, kStandingHeight, boxes)) {
         isSneaking = false;
     }
 
     const bool wading = swimming && !eyesUnderwater;
     const bool movingForward = input.forward && !input.back;
-    if (!isSprinting && input.sprint && movingForward && !isSneaking && !wading)
+    if (sprintTapTimer > 0)
+        --sprintTapTimer;
+    bool wantsSprint = input.sprint;
+    if (forwardPress(input.forward)) {
+        wantsSprint |= sprintTapTimer > 0;
+        sprintTapTimer = kDoubleTapTicks;
+    }
+    if (!isSprinting && wantsSprint && movingForward && !isSneaking && !wading)
         isSprinting = true;
     if (isSprinting && (!movingForward || isSneaking || horizontalCollision || wading))
         isSprinting = false;
@@ -419,10 +495,11 @@ void Player::tick(const MoveInput& input, const Surroundings& around)
 
     bool blockedHorizontally = false;
     bool blockedBelow = false;
+    onLadder = false;
     if (isFlying) {
         accelerate(static_cast<float>(isSprinting ? 2.0 * kFlySpeed : kFlySpeed), static_cast<float>(strafe), static_cast<float>(ahead));
         const double pushedY = velocity.y;
-        moveBody(velocity, isSolid, blockedHorizontally, blockedBelow);
+        moveBody(velocity, boxes, blockedHorizontally, blockedBelow);
         velocity.x *= kAirFriction;
         velocity.z *= kAirFriction;
         velocity.y = pushedY * kFlyVerticalDrag;
@@ -435,14 +512,14 @@ void Player::tick(const MoveInput& input, const Surroundings& around)
         }
         accelerate(static_cast<float>(kWaterAcceleration), static_cast<float>(strafe), static_cast<float>(ahead));
         const double startY = feet.y;
-        moveBody(velocity, isSolid, blockedHorizontally, blockedBelow);
+        moveBody(velocity, boxes, blockedHorizontally, blockedBelow);
         const double drag = isSprinting ? kWaterSprintDrag : kWaterDrag;
         velocity.x *= drag;
         velocity.z *= drag;
         velocity.y = velocity.y * kWaterVerticalDrag - (isSprinting ? 0.0 : kWaterGravity);
         if (blockedHorizontally &&
             !collides({ feet.x + velocity.x, feet.y + velocity.y + kClimbOutHeight - (feet.y - startY), feet.z + velocity.z }, bodyHeight(),
-                      isSolid))
+                      boxes))
             velocity.y = kClimbOutSpeed;
     } else {
         double slipperiness = kBlockFriction;
@@ -454,10 +531,20 @@ void Player::tick(const MoveInput& input, const Surroundings& around)
         const double airSpeed = isSprinting ? kSprintAirAcceleration : kAirAcceleration;
         accelerate(static_cast<float>(onGround ? groundSpeed : airSpeed), static_cast<float>(strafe), static_cast<float>(ahead));
 
+        onLadder = around.climbable && around.climbable(blockAt(feet.x), blockAt(feet.y + kEpsilon), blockAt(feet.z));
+        if (onLadder) {
+            velocity.x = std::clamp(velocity.x, -kLadderSpeed, kLadderSpeed);
+            velocity.z = std::clamp(velocity.z, -kLadderSpeed, kLadderSpeed);
+            velocity.y = std::max(velocity.y, -kLadderSpeed);
+            if (isSneaking)
+                velocity.y = std::max(velocity.y, 0.0);
+            if (horizontalCollision || input.jump)
+                velocity.y = kLadderClimb;
+        }
         glm::dvec3 wanted = velocity;
         if (isSneaking && onGround && wanted.y <= 0.0)
-            wanted = keepOnEdge(wanted, isSolid);
-        moveBody(wanted, isSolid, blockedHorizontally, blockedBelow);
+            wanted = keepOnEdge(wanted, boxes);
+        moveBody(wanted, boxes, blockedHorizontally, blockedBelow);
         velocity.x *= friction;
         velocity.z *= friction;
         velocity.y = (velocity.y - kGravity) * kVerticalDrag;
@@ -473,7 +560,8 @@ void Player::updateEyes()
 {
     const double target = isSneaking ? kSneakingEyes : kStandingEyes;
     eyeHeight += (target - eyeHeight) * 0.5;
-    current.position = feet + glm::dvec3(0.0, eyeHeight, 0.0);
+    stepLag *= kStepSettle;
+    current.position = feet + glm::dvec3(0.0, eyeHeight - stepLag, 0.0);
 }
 
 void Player::clampToWorld()

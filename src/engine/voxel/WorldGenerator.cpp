@@ -2,6 +2,8 @@
 
 #include "ColumnBuffer.hpp"
 #include "Features.hpp"
+#include "Ponds.hpp"
+#include "Village.hpp"
 
 #include <algorithm>
 #include <array>
@@ -401,16 +403,21 @@ WorldGenerationStats generateColumn(VoxelWorld& world, const OverworldConfig& co
     FeatureStats features;
     if (config.generateOres)
         placeOres(buffer, config, features);
+    if (config.generatePonds)
+        placePonds(buffer, terrain, tops, config.generatePlants, features);
     if (config.generateTrees)
         placeTrees(buffer, config, terrain, features);
     if (config.generateRocks)
         placeRocks(buffer, config, terrain, features);
     if (config.generatePlants)
         placeGroundCover(buffer, config, terrain, tops, infos, features);
+    if (config.generateVillages)
+        placeVillage(buffer, terrain, config.generatePlants, features);
     stats.plantsCreated += features.plants;
     stats.rockBlocks += features.rockBlocks;
     stats.treesCreated += features.trees;
     stats.oreBlocks += features.oreBlocks;
+    stats.villagePieces += features.villagePieces;
 
     const int topSection = floorDiv(buffer.highestBlock(), ChunkSize);
     for (int sectionY = WorldMinChunkY; sectionY <= topSection; ++sectionY) {
@@ -457,7 +464,8 @@ SpawnSite findSpawnSite(const OverworldConfig& config)
                     default:
                         break;
                 }
-                if (terrain.entranceNoise(x, z) > 0.25)
+                if (terrain.entranceNoise(x, z) > 0.25 || (config.generateVillages && insideVillage(terrain, x, z, kVillageSpawnMargin)) ||
+                    (config.generatePonds && nearPond(terrain, x, z, kPondSpawnMargin)))
                     continue;
                 bool suitable = true;
                 for (int dz = -12; dz <= 12 && suitable; dz += 6) {

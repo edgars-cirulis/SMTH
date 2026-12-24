@@ -46,6 +46,7 @@ class Renderer {
     Render::GeometryStats geometryStats() const;
     void createFrameResources();
     void writeUniforms(const FrameResources& resources, const Render::RenderScene& scene, const Render::ShadowCascades& cascades) const;
+    void writeWeatherUniforms(Render::FrameUniforms& uniforms, const Render::RenderScene& scene) const;
     std::uint32_t writeOverlay(const FrameResources& resources, const Render::RenderScene& scene);
     void recordShadows(const Frame& frame, const Render::RenderScene& scene, const Render::ShadowCascades& cascades, std::uint32_t redraw);
     void recordScene(const Frame& frame, const Render::RenderScene& scene);
@@ -77,6 +78,13 @@ class Renderer {
     std::uint32_t lastShadowRedraw = 0;
     std::optional<Render::DynamicResolution> dynamicResolution;
     std::chrono::steady_clock::time_point lastFrameTime{};
+
+    glm::mat4 frameProjection{ 1.0f };
+    glm::mat4 previousProjection{ 1.0f };
+    glm::mat4 previousView{ 1.0f };
+    Voxel::Int3 previousOrigin{};
+    bool hasPrevious = false;
+    std::uint32_t frameCounter = 0;
 
     Voxel::ChunkManagerDebugStats worldStats;
     float worldStatsTime = -1.0f;

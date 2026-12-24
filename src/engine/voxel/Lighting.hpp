@@ -3,6 +3,7 @@
 #include "VoxelWorld.hpp"
 
 #include <functional>
+#include <span>
 #include <vector>
 
 namespace Engine::Voxel {
@@ -14,8 +15,8 @@ class Lighting {
 
     static std::vector<Int3> lightColumn(VoxelWorld& world, int columnX, int columnZ, const ColumnFilter& ignored = {});
 
-    static std::vector<Int3> updateAfterEdit(VoxelWorld& world, int x, int y, int z, const ColumnFilter& ignored = {});
+    static std::vector<Int3> updateAfterEdit(VoxelWorld& world, Int3 edit, const ColumnFilter& ignored = {});
 
-    static std::vector<Int3> updateAfterEdits(VoxelWorld& world, int minX, int minZ, int maxX, int maxZ, const ColumnFilter& ignored = {});
+    static std::vector<Int3> updateAfterEdits(VoxelWorld& world, std::span<const Int3> edits, const ColumnFilter& ignored = {});
 };
 }

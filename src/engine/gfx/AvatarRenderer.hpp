@@ -14,12 +14,19 @@ class AvatarRenderer {
 
     explicit AvatarRenderer(VulkanContext& context);
 
-    void upload(std::uint32_t slot, std::span<const Render::AvatarInstance> parts);
-    void clear(std::uint32_t slot);
-    void draw(VkCommandBuffer cmd, std::uint32_t slot) const;
+    void upload(std::uint32_t slot, std::span<const Render::AvatarInstance> body, std::span<const Render::AvatarInstance> props);
+    void drawBody(VkCommandBuffer cmd, std::uint32_t slot) const;
+    void drawProps(VkCommandBuffer cmd, std::uint32_t slot) const;
 
    private:
+    struct Counts {
+        std::uint32_t body = 0;
+        std::uint32_t props = 0;
+    };
+
+    void draw(VkCommandBuffer cmd, std::uint32_t slot, std::uint32_t first, std::uint32_t count) const;
+
     std::array<Buffer, kFramesInFlight> buffers;
-    std::array<std::uint32_t, kFramesInFlight> counts{};
+    std::array<Counts, kFramesInFlight> counts{};
 };
 }

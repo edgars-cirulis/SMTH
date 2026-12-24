@@ -38,6 +38,12 @@ void testWhatStops()
     assert(PrecipitationCeiling::stopsPrecipitation(Blocks::Water));
     assert(!PrecipitationCeiling::stopsPrecipitation(Air));
     assert(!PrecipitationCeiling::stopsPrecipitation(Blocks::ShortGrass));
+    assert(!PrecipitationCeiling::stopsPrecipitation(Blocks::OakFence));
+    assert(!PrecipitationCeiling::stopsPrecipitation(Blocks::GlassPane));
+    assert(!PrecipitationCeiling::stopsPrecipitation(Blocks::Ladder));
+    assert(!PrecipitationCeiling::stopsPrecipitation(Blocks::Torch));
+    assert(PrecipitationCeiling::stopsPrecipitation(Blocks::FirstSlab));
+    assert(PrecipitationCeiling::stopsPrecipitation(Blocks::Glass));
     assert(!PrecipitationCeiling::stopsPrecipitation(Blocks::Poppy));
 }
 
@@ -68,7 +74,8 @@ void testRefresh()
     Scene scene;
     scene.extra = [](int x, int y, int z) { return (y == 64 && x >= 8 && x <= 12 && z >= 8 && z <= 12) ? Blocks::Brick : Air; };
     PrecipitationCeiling map;
-    map.refresh(scene, 10, 62, 10, 0);
+    assert(map.refresh(scene, 10, 62, 10, 0));
+    assert(!map.refresh(scene, 10, 62, 10, 0));
     assert(PrecipitationCeiling::decode(map.at(10, 10)) == 64);
     assert(PrecipitationCeiling::decode(map.at(8, 8)) == 64);
     assert(PrecipitationCeiling::decode(map.at(9, 12)) == 64);

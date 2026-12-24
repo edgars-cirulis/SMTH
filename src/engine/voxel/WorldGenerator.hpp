@@ -9,7 +9,7 @@
 namespace Engine::Voxel {
 inline constexpr std::uint32_t kDefaultWorldSeed = 36u;
 
-inline constexpr std::uint32_t kGeneratorVersion = 4;
+inline constexpr std::uint32_t kGeneratorVersion = 5;
 
 struct TreeClearing {
     int minX = 0;
@@ -26,6 +26,8 @@ struct OverworldConfig {
     bool generatePlants = true;
     bool generateCaves = true;
     bool generateOres = true;
+    bool generateVillages = true;
+    bool generatePonds = true;
     std::vector<TreeClearing> treeClearings;
 };
 
@@ -37,6 +39,7 @@ struct WorldGenerationStats {
     std::size_t rockBlocks = 0;
     std::size_t oreBlocks = 0;
     std::size_t caveBlocks = 0;
+    std::size_t villagePieces = 0;
 
     WorldGenerationStats& operator+=(const WorldGenerationStats& other)
     {
@@ -47,6 +50,7 @@ struct WorldGenerationStats {
         rockBlocks += other.rockBlocks;
         oreBlocks += other.oreBlocks;
         caveBlocks += other.caveBlocks;
+        villagePieces += other.villagePieces;
         return *this;
     }
 };
