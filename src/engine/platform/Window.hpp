@@ -22,9 +22,15 @@ class Window {
     FramebufferSize framebufferSize() const;
     bool waitWhileMinimized() const;
     bool consumeResize() noexcept;
+    void setFullscreen(bool on);
 
    private:
     GLFWwindow* window = nullptr;
     bool resized = false;
+    bool fullscreen = false;
+    int windowedX = 0;
+    int windowedY = 0;
+    int windowedWidth = 0;
+    int windowedHeight = 0;
 };
 }

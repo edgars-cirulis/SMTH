@@ -81,7 +81,19 @@ void testClips(const SoundBank& bank)
     }
     for (std::size_t i = 0; i < kCueCount; ++i)
         for (const Clip& clip : bank.cue(static_cast<Cue>(i)))
-            checkClip(clip, 0.2f, 14.0f);
+            checkClip(clip, i < static_cast<std::size_t>(Cue::Bite) ? 0.2f : 0.05f, 14.0f);
+    for (std::size_t speaker = 0; speaker < kSpeakerCount; ++speaker) {
+        for (std::size_t mood = 0; mood < kMoodCount; ++mood) {
+            const std::span<const Clip> voices = bank.voice(static_cast<Speaker>(speaker), static_cast<Mood>(mood));
+            for (const Clip& clip : voices)
+                checkClip(clip, 0.12f, 3.0f);
+            assert(voices[0].samples != voices[1].samples);
+        }
+    }
+    const auto voiceBrightness = [&](Speaker speaker) { return brightness(bank.voice(speaker, Mood::Idle)[0].samples); };
+    assert(voiceBrightness(Speaker::Chicken) > voiceBrightness(Speaker::Cow));
+    assert(voiceBrightness(Speaker::Spider) > voiceBrightness(Speaker::Zombie));
+    assert(voiceBrightness(Speaker::Zombie) > voiceBrightness(Speaker::Warden));
 
     const auto stepBrightness = [&](SoundMaterial material) { return brightness(bank.steps(material)[0].samples); };
     assert(stepBrightness(SoundMaterial::Leaves) > stepBrightness(SoundMaterial::Soil));

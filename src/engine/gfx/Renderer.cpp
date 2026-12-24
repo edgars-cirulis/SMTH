@@ -4,7 +4,6 @@
 #include "engine/core/Log.hpp"
 #include "engine/render/Atmosphere.hpp"
 #include "engine/render/DiagnosticsOverlay.hpp"
-#include "engine/render/Hud.hpp"
 #include "engine/render/ShaderInterface.hpp"
 #include "engine/render/TemporalMath.hpp"
 
@@ -12,10 +11,11 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 
 namespace Engine::Gfx {
 namespace {
-constexpr std::size_t kOverlayVertexCapacity = 128 * 1024;
+constexpr std::size_t kOverlayVertexCapacity = 96 * 1024;
 constexpr float kWorldStatsInterval = 0.25f;
 constexpr std::uint32_t kMaxDrops = 15000;
 constexpr std::uint32_t kMaxSplashes = 1400;
@@ -35,13 +35,14 @@ UniqueDescriptorSetLayout createFrameSetLayout(VkDevice device)
 }
 }
 
-Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world, const GraphicsSettings& settings)
+Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world, const GraphicsSettings& settings, const Render::Font& font)
     : context(context)
     , world(world)
     , settings(settings)
     , uploader(context)
     , chunks(context, uploader, world, settings)
     , materials(context, uploader)
+    , interfaceTextures(context, uploader, font, materials.colorTexture())
     , avatar(context)
     , noise(context, uploader)
     , biomeTint(context)
@@ -55,11 +56,11 @@ Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world, const Gra
     if (settings.dynamicResolution)
         dynamicResolution.emplace(settings.renderScale, 1000.0f / static_cast<float>(settings.targetFps));
     createFrameResources();
-    layouts = createPipelineLayouts(context.device(), frameSetLayout.get(), materials.setLayout(), post.sceneSetLayout());
+    layouts = createPipelineLayouts(context.device(), frameSetLayout.get(), materials.setLayout(), post.sceneSetLayout(),
+                                    interfaceTextures.setLayout());
     skyMaps.createPipelines(frameSetLayout.get());
     pipelines = createPipelines(context, layouts, pipelineTargets());
     pipelineColorFormat = context.colorFormat();
-    chunks.uploadAll();
     logInfo("Renderer ready on {}", context.deviceName());
 }
 
@@ -122,6 +123,15 @@ void Renderer::createFrameResources()
     }
 }
 
+void Renderer::worldChanged()
+{
+    chunks.clear();
+    biomeTint.reset();
+    precipitation.reset();
+    shadowSchedule = {};
+    hasPrevious = false;
+}
+
 void Renderer::drawFrame(const Render::RenderScene& scene)
 {
     if (context.extent().width != post.windowExtent().width || context.extent().height != post.windowExtent().height) {
@@ -143,7 +153,7 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
 
     const Render::CameraView& camera = scene.camera;
     chunks.setCaveCulling(scene.caveCulling);
-    chunks.update(scene.originChunk);
+    chunks.update(scene.originChunk, scene.covered);
     chunks.prepareFrame(scene.originChunk, Render::Frustum(camera.proj * camera.view), camera.position);
 
     if (dynamicResolution) {
@@ -170,9 +180,10 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
     chunks.buildDrawLists(frame->slot, cascades.viewProj, shadowPlan.redraw, scene.sun.direction);
     gatherLamps(resources, scene);
     writeUniforms(resources, scene, cascades);
-    avatar.upload(frame->slot,
-                  scene.avatar ? std::span<const Render::AvatarInstance>(scene.avatar->parts) : std::span<const Render::AvatarInstance>(),
-                  scene.props);
+    AvatarRenderer::Groups moving{ .figures = scene.figures, .props = scene.props };
+    if (scene.avatar)
+        moving.body = scene.avatar->parts;
+    avatar.upload(frame->slot, moving);
     const std::uint32_t overlayVertexCount = writeOverlay(resources, scene);
 
     biomeTint.update(frame->cmd, frame->slot, Voxel::terrainModel(world.overworldConfig()),
@@ -184,7 +195,7 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
                          scene.weather.precipitation() > 0.01f);
 
     timer.begin(frame->cmd, frame->slot);
-    recordShadows(*frame, scene, cascades, shadowPlan.redraw);
+    recordShadows(*frame, cascades, shadowPlan.redraw);
     timer.mark(frame->cmd, frame->slot, GpuTimer::ShadowsDone);
     const VkDescriptorSet frameSet = resources.set;
     skyMaps.record(frame->cmd, frameSet);
@@ -326,23 +337,23 @@ std::uint32_t Renderer::writeOverlay(const FrameResources& resources, const Rend
                                                    .gpuName = context.deviceName(),
                                                });
     }
-    Render::drawHud(canvas, scene.hud, context.extent().width, context.extent().height);
-
-    std::size_t count = canvas.vertices().size();
-    if (count > kOverlayVertexCapacity) {
-        count = kOverlayVertexCapacity - kOverlayVertexCapacity % 3;
-        if (!overlayOverflowLogged)
-            logWarning("The overlay is larger than its vertex buffer and was clipped");
-        overlayOverflowLogged = true;
+    std::size_t count = 0;
+    for (std::span<const Render::OverlayVertex> layer : { scene.screen, std::span<const Render::OverlayVertex>(canvas.vertices()) }) {
+        const std::size_t room = kOverlayVertexCapacity - kOverlayVertexCapacity % 3 - count;
+        if (layer.size() > room) {
+            layer = layer.first(room);
+            if (!overlayOverflowLogged)
+                logWarning("The overlay is larger than its vertex buffer and was clipped");
+            overlayOverflowLogged = true;
+        }
+        if (!layer.empty())
+            std::memcpy(resources.overlayVertices.mapped() + count * sizeof(Render::OverlayVertex), layer.data(), layer.size_bytes());
+        count += layer.size();
     }
-    resources.overlayVertices.write(canvas.vertices().data(), count * sizeof(Render::OverlayVertex));
     return static_cast<std::uint32_t>(count);
 }
 
-void Renderer::recordShadows(const Frame& frame,
-                             const Render::RenderScene& scene,
-                             const Render::ShadowCascades& cascades,
-                             std::uint32_t redraw)
+void Renderer::recordShadows(const Frame& frame, const Render::ShadowCascades& cascades, std::uint32_t redraw)
 {
     const VkCommandBuffer cmd = frame.cmd;
     const VkPipelineLayout layout = layouts.voxel.get();
@@ -358,10 +369,9 @@ void Renderer::recordShadows(const Frame& frame,
         chunks.draw(cmd, frame.slot, shadowSolidList(cascade));
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.shadowCutout.get());
         chunks.draw(cmd, frame.slot, shadowCutoutList(cascade));
-        if (scene.avatar) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.avatarShadow.get());
-            avatar.drawBody(cmd, frame.slot);
-        }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.avatarShadow.get());
+        avatar.drawBody(cmd, frame.slot);
+        avatar.drawFigures(cmd, frame.slot);
     });
     context.endLabel(cmd);
 }
@@ -381,6 +391,7 @@ void Renderer::recordSolids(const Frame& frame, const Render::RenderScene& scene
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.avatar.get());
     if (scene.avatar && scene.avatar->inScene)
         avatar.drawBody(cmd, frame.slot);
+    avatar.drawFigures(cmd, frame.slot);
     avatar.drawProps(cmd, frame.slot);
     context.endLabel(cmd);
     post.endSolids(cmd);
@@ -432,7 +443,7 @@ void Renderer::recordTranslucents(const Frame& frame, const Render::RenderScene&
         context.endLabel(cmd);
     }
     if (scene.target && !scene.target->boxes.empty())
-        recordOutline(cmd, scene);
+        recordTarget(cmd, scene);
     if (const auto flames = static_cast<std::uint32_t>(lamps.flames().size()); flames > 0) {
         context.beginLabel(cmd, "flames");
         const VkBuffer instances = frames[frame.slot].flames.handle();
@@ -455,14 +466,16 @@ void Renderer::recordTranslucents(const Frame& frame, const Render::RenderScene&
     post.endTranslucents(cmd);
 }
 
-void Renderer::recordOutline(VkCommandBuffer cmd, const Render::RenderScene& scene) const
+void Renderer::recordTarget(VkCommandBuffer cmd, const Render::RenderScene& scene) const
 {
-    context.beginLabel(cmd, "block outline");
+    context.beginLabel(cmd, "aimed block");
     const Voxel::Int3 block = scene.target->block;
     const Voxel::Int3 origin = scene.originChunk;
     const VkExtent2D sceneSize = post.sceneExtent();
     const float halfWidthPixels = std::max(1.0f, float(sceneSize.height) / 800.0f);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.outline.get());
+    const bool cracked = scene.target->broken > 0.0f;
+    if (!cracked)
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.outline.get());
     for (const Voxel::Box& box : scene.target->boxes) {
         const Render::OutlinePush outline{
             .viewProj = frameProjection * scene.camera.view,
@@ -470,9 +483,14 @@ void Renderer::recordOutline(VkCommandBuffer cmd, const Render::RenderScene& sce
                        float(block.z - origin.z * Voxel::ChunkSize) + float(box.z0) / 16.0f, 0.0f },
             .camera = { scene.camera.position, halfWidthPixels },
             .viewport = { float(sceneSize.width), float(sceneSize.height) },
-            .size = { float(box.x1 - box.x0) / 16.0f, float(box.y1 - box.y0) / 16.0f, float(box.z1 - box.z0) / 16.0f, 0.0f }
+            .size = { float(box.x1 - box.x0) / 16.0f, float(box.y1 - box.y0) / 16.0f, float(box.z1 - box.z0) / 16.0f, scene.target->broken }
         };
         vkCmdPushConstants(cmd, layouts.outline.get(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(outline), &outline);
+        if (cracked) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.cracks.get());
+            vkCmdDraw(cmd, AvatarRenderer::kVerticesPerPart, 1, 0, 0);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.outline.get());
+        }
         vkCmdDraw(cmd, Render::kOutlineVertexCount, 1, 0, 0);
     }
     context.endLabel(cmd);
@@ -487,11 +505,14 @@ void Renderer::recordComposite(const Frame& frame, const Render::RenderScene& sc
     if (overlayVertexCount > 0) {
         context.beginLabel(cmd, "overlay");
         const VkExtent2D extent = context.extent();
-        const Render::OverlayPush push{ .viewportSize = { float(extent.width), float(extent.height) } };
+        const Render::OverlayPush push{ .viewportSize = { float(extent.width), float(extent.height) },
+                                        .manualSrgb = context.colorFormatIsSrgb() ? 0u : 1u };
         const VkBuffer vertices = frames[frame.slot].overlayVertices.handle();
         const VkDeviceSize offset = 0;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.overlay.get());
-        vkCmdPushConstants(cmd, layouts.overlay.get(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+        const VkDescriptorSet set = interfaceTextures.set();
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.overlay.get(), 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(cmd, layouts.overlay.get(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push), &push);
         vkCmdBindVertexBuffers(cmd, 0, 1, &vertices, &offset);
         vkCmdDraw(cmd, overlayVertexCount, 1, 0, 0);
         context.endLabel(cmd);

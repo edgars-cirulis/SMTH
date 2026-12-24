@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BlockLight.hpp"
 #include "engine/render/ShaderInterface.hpp"
 #include "engine/voxel/BlockShape.hpp"
 #include "engine/voxel/Blocks.hpp"
@@ -11,11 +12,6 @@
 #include <vector>
 
 namespace Game {
-struct BlockLight {
-    float sky = 1.0f;
-    float block = 0.0f;
-};
-
 class Debris {
    public:
     using SolidQuery = std::function<bool(int x, int y, int z)>;

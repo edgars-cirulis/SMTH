@@ -46,7 +46,8 @@ struct PipelineLayouts {
 PipelineLayouts createPipelineLayouts(VkDevice device,
                                       VkDescriptorSetLayout frameSet,
                                       VkDescriptorSetLayout materialSet,
-                                      VkDescriptorSetLayout sceneSet);
+                                      VkDescriptorSetLayout sceneSet,
+                                      VkDescriptorSetLayout interfaceSet);
 
 struct Pipelines {
     UniquePipeline sky;
@@ -62,6 +63,7 @@ struct Pipelines {
     UniquePipeline avatarShadow;
     UniquePipeline overlay;
     UniquePipeline outline;
+    UniquePipeline cracks;
 };
 
 struct PipelineTargets {

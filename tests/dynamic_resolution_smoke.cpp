@@ -4,6 +4,7 @@
 
 #include "engine/render/DynamicResolution.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <iostream>

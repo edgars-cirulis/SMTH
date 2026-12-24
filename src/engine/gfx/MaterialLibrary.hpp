@@ -11,6 +11,10 @@ class MaterialLibrary {
 
     VkDescriptorSetLayout setLayout() const noexcept { return layout.get(); }
     VkDescriptorSet set() const noexcept { return descriptor; }
+    VkDescriptorImageInfo colorTexture() const noexcept
+    {
+        return { colorSampler.get(), colors.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    }
 
    private:
     void createLayout();

@@ -55,6 +55,11 @@ class VulkanContext {
 
     void waitIdle() const;
     void updateSwapchain();
+    void setPresentMode(PresentMode mode) noexcept
+    {
+        swapchainOutdated |= settings.presentMode != mode;
+        settings.presentMode = mode;
+    }
     std::optional<Frame> beginFrame();
     void endFrame();
     void retire(Buffer&& buffer);

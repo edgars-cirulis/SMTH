@@ -326,6 +326,88 @@ float turfDepth(Cell c) {
     return clamp(0.04 + 0.34 * lean + 0.42 * blade * (0.4 + 0.6 * blade) + 0.16 * shoot, 0.0, 1.0);
 }
 
+const int WORKSHOP_TABLE_TOP = 0;
+const int WORKSHOP_TABLE_SIDE = 1;
+const int WORKSHOP_FURNACE_COLD = 2;
+const int WORKSHOP_FURNACE_LIT = 3;
+const int WORKSHOP_BED_HEAD = 4;
+const int WORKSHOP_BED_FOOT = 5;
+const int WORKSHOP_BED_SIDE = 6;
+const int WORKSHOP_FARMLAND = 7;
+const int WORKSHOP_RUNES = 8;
+
+int workshopKind(Cell c) {
+    return int(c.m.shape.w + 0.5);
+}
+
+int furnacePart(ivec2 l) {
+    if (l.x >= 3 && l.x <= 12 && l.y >= 2 && l.y <= 7)
+        return l.y == 7 && (l.x == 3 || l.x == 12) ? 1 : 2;
+    if (l.x >= 2 && l.x <= 13 && l.y >= 1 && l.y <= 8)
+        return 1;
+    if (l.x >= 4 && l.x <= 11 && (l.y == 11 || l.y == 13))
+        return 2;
+    return 0;
+}
+
+int tablePart(ivec2 l) {
+    int edge = min(min(l.x, l.y), min(15 - l.x, 15 - l.y));
+    if (edge == 0)
+        return 1;
+    bool groove = l.x == 5 || l.x == 10 || l.y == 5 || l.y == 10;
+    return edge >= 1 && groove ? 2 : 0;
+}
+
+int tableSidePart(ivec2 l) {
+    if (l.y >= 13)
+        return l.y == 13 ? 2 : 1;
+    if (l.x <= 1 || l.x >= 14)
+        return 1;
+    bool handle = (l.x == 5 && l.y >= 3 && l.y <= 8) || (l.y == 5 && l.x >= 9 && l.x <= 10);
+    bool steel = (l.y >= 9 && l.y <= 10 && l.x >= 3 && l.x <= 7) || (l.x == 11 && l.y >= 3 && l.y <= 9) || (l.x == 12 && l.y >= 4 && l.y <= 10);
+    return steel ? 3 : (handle ? 1 : 0);
+}
+
+bool runeAt(Cell c) {
+    if (c.m.extra.x > 0.0) {
+        ivec2 l = c.pid & 15;
+        ivec2 slot = l >> 2;
+        ivec2 d = l & 3;
+        if (cellRandom(ivec3(c.pid >> 2, 78), 91u) > 0.42)
+            return false;
+        float turn = cellRandom(ivec3(c.pid >> 2, 78), 92u);
+        return turn < 0.33 ? (d.x == 1 && d.y < 3) || (d.y == 1 && d.x < 3) : (turn < 0.66 ? d.x == d.y || d == ivec2(2, 0) : d.y == 2 || (d.x == 0 && slot.x > 0));
+    }
+    return latticeNoise(c.plane, 21, 91u) * 0.72 + latticeNoise(c.plane, 47, 92u) * 0.28 > 0.54;
+}
+
+float workshopDepth(Cell c) {
+    ivec2 l = c.pid & 15;
+    switch (workshopKind(c)) {
+        case WORKSHOP_TABLE_TOP:
+            return tablePart(l) == 2 ? 0.85 : 0.12 * cellRandom(c.id, 13u);
+        case WORKSHOP_TABLE_SIDE: {
+            int part = tableSidePart(l);
+            return part == 3 || part == 1 ? 0.0 : 0.55;
+        }
+        case WORKSHOP_FURNACE_COLD:
+        case WORKSHOP_FURNACE_LIT: {
+            int part = furnacePart(l);
+            return part == 2 ? 1.0 : (part == 1 ? 0.0 : 0.25 + 0.15 * cellRandom(c.id, 13u));
+        }
+        case WORKSHOP_BED_HEAD: {
+            int edge = min(min(l.x, l.y), min(15 - l.x, 15 - l.y));
+            return edge >= 2 ? (edge >= 4 ? 0.0 : 0.2) : 0.9;
+        }
+        case WORKSHOP_FARMLAND:
+            return ((l.x >> 1) & 1) == 0 ? 0.25 * cellRandom(c.id, 13u) : 0.70 + 0.30 * cellRandom(c.id, 13u);
+        case WORKSHOP_RUNES:
+            return c.m.extra.x > 0.0 && runeAt(c) ? 0.8 : 0.2 * cellRandom(c.id, 13u);
+        default:
+            return 0.35 * cellRandom(c.id, 13u);
+    }
+}
+
 float cellDepth(Cell c, uint pattern) {
     switch (pattern) {
         case PATTERN_BRICK: {
@@ -358,6 +440,8 @@ float cellDepth(Cell c, uint pattern) {
             return birchMarkAt(c) ? 0.95 : 0.08 + 0.40 * cellRandom(c.id, 3u);
         case PATTERN_LOG_END:
             return c.axis == 1 ? 0.25 + 0.55 * cellRandom(c.id, 3u) : depthDefault(c);
+        case PATTERN_WORKSHOP:
+            return workshopDepth(c);
         case PATTERN_TURF:
             return turfDepth(c);
         case PATTERN_GRASS_SIDE: {
@@ -710,6 +794,70 @@ Pattern patternWeave(Cell c) {
     return p;
 }
 
+Pattern patternWorkshop(Cell c) {
+    MaterialRecord m = c.m;
+    Pattern p = basePattern(m);
+    ivec2 l = c.pid & 15;
+    float r = cellRandom(c.id, 3u);
+    vec3 body = jitterLuma(mix(m.base0.rgb, m.base1.rgb, mix(toneAt(c, 1u), r, 0.4)), m.shape.y * 0.4, cellRandom(c.id, 4u));
+    p.color = body;
+    p.glow = 0.0;
+    switch (workshopKind(c)) {
+        case WORKSHOP_TABLE_TOP: {
+            int part = tablePart(l);
+            p.color = part == 1 ? jitterLuma(m.accent.rgb, 0.3, r) : (part == 2 ? m.detail.rgb * 0.6 : body);
+            break;
+        }
+        case WORKSHOP_TABLE_SIDE: {
+            int part = tableSidePart(l);
+            if (part == 3) {
+                p.color = jitterLuma(m.detail.rgb, 0.15, r);
+                p.roughness = 0.35;
+                p.metallic = 0.85;
+            } else if (part >= 1) {
+                p.color = jitterLuma(m.accent.rgb, 0.3, r) * (part == 2 ? 0.6 : 1.0);
+            }
+            break;
+        }
+        case WORKSHOP_FURNACE_COLD:
+        case WORKSHOP_FURNACE_LIT: {
+            int part = furnacePart(l);
+            if (part == 1)
+                p.color = jitterLuma(m.accent.rgb, 0.3, r);
+            if (part == 2) {
+                bool lit = m.extra.x > 0.0 && l.y <= 7;
+                float heat = lit ? clamp(1.15 - float(l.y - 2) * 0.17 + (r - 0.5) * 0.7, 0.05, 1.0) : 0.0;
+                p.color = lit ? mix(vec3(0.35, 0.03, 0.01), m.detail.rgb, heat) : vec3(0.012);
+                p.glow = m.extra.x * heat * heat;
+            }
+            break;
+        }
+        case WORKSHOP_BED_HEAD: {
+            int edge = min(min(l.x, l.y), min(15 - l.x, 15 - l.y));
+            p.color = edge < 2 ? jitterLuma(m.accent.rgb, 0.2, r) : (edge == 2 ? jitterLuma(m.detail.rgb, 0.1, r) : body);
+            break;
+        }
+        case WORKSHOP_BED_FOOT: {
+            int edge = min(min(l.x, l.y), min(15 - l.x, 15 - l.y));
+            p.color = edge == 2 ? m.detail.rgb : (((l.x + l.y) & 1) == 0 ? body : mix(body, m.accent.rgb, 0.5));
+            break;
+        }
+        case WORKSHOP_BED_SIDE:
+            p.color = l.y >= 6 ? jitterLuma(m.accent.rgb, 0.2, r) : (l.y == 5 ? m.detail.rgb : body);
+            break;
+        case WORKSHOP_FARMLAND:
+            p.color = ((l.x >> 1) & 1) == 0 ? mix(body, m.detail.rgb, 0.35 * r) : mix(body, m.accent.rgb, 0.65);
+            break;
+        default:
+            if (runeAt(c)) {
+                p.color = m.extra.x > 0.0 ? mix(m.accent.rgb, m.detail.rgb, r) : jitterLuma(mix(m.accent.rgb, m.detail.rgb, r), 0.1, r);
+                p.glow = m.extra.x;
+            }
+            break;
+    }
+    return p;
+}
+
 Pattern patternDoor(Cell c) {
     MaterialRecord m = c.m;
     Pattern p = basePattern(m);
@@ -787,6 +935,8 @@ Pattern evaluatePattern(Cell c, uint pattern) {
             return patternPanel(c);
         case PATTERN_WEAVE:
             return patternWeave(c);
+        case PATTERN_WORKSHOP:
+            return patternWorkshop(c);
         default:
             return patternSpeckle(c);
     }

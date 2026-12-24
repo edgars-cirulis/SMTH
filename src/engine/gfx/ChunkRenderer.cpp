@@ -16,10 +16,14 @@ namespace Engine::Gfx {
 using Voxel::Int3;
 
 namespace {
-constexpr std::size_t kColumnsPerFrame = 4;
-constexpr std::size_t kMeshUploadsPerFrame = 8;
-constexpr std::size_t kMeshResultsPerFrame = 48;
-constexpr std::size_t kMaxOutstandingMeshJobs = 64;
+struct Pace {
+    std::size_t columns;
+    std::size_t uploads;
+    std::size_t results;
+    std::size_t outstandingJobs;
+};
+constexpr Pace kPlayingPace{ .columns = 4, .uploads = 8, .results = 48, .outstandingJobs = 64 };
+constexpr Pace kLoadingPace{ .columns = 24, .uploads = 96, .results = 400, .outstandingJobs = 256 };
 constexpr int kKeepMargin = 4;
 constexpr float kPlantRange = 112.0f;
 constexpr VkMemoryPropertyFlags kHostMemory = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -35,33 +39,25 @@ ChunkRenderer::ChunkRenderer(VulkanContext& context, Uploader& uploader, Voxel::
     , visibility(settings.viewDistanceChunks + kKeepMargin)
 {}
 
-void ChunkRenderer::uploadAll()
+void ChunkRenderer::update(Int3 centerChunk, bool hurry)
 {
-    world.scheduleDirtyMeshes(std::numeric_limits<std::size_t>::max());
-    world.waitForMeshingIdle();
-    if (uploadCompletedMeshes(world.takeCompletedMeshResults()).failed != 0 || meshes.empty())
-        throw std::runtime_error("Unable to build the chunk meshes of the starter world");
-    uploader.submit();
-}
-
-void ChunkRenderer::update(Int3 centerChunk)
-{
+    const Pace& pace = hurry ? kLoadingPace : kPlayingPace;
     arena.collect();
-    const Voxel::ChunkStreamingStats streaming = world.updateStreaming(centerChunk, viewDistanceChunks, kColumnsPerFrame);
+    const Voxel::ChunkStreamingStats streaming = world.updateStreaming(centerChunk, viewDistanceChunks, pace.columns);
     for (const Int3 coord : streaming.unloadedChunks) {
         remove(coord);
         visibility.erase(coord);
     }
-    for (std::size_t taken = 0, uploaded = 0; taken < kMeshResultsPerFrame && uploaded < kMeshUploadsPerFrame;) {
-        const std::vector<Voxel::ChunkMeshBuildResult> results = world.takeCompletedMeshResults(kMeshUploadsPerFrame - uploaded);
+    for (std::size_t taken = 0, uploaded = 0; taken < pace.results && uploaded < pace.uploads;) {
+        const std::vector<Voxel::ChunkMeshBuildResult> results = world.takeCompletedMeshResults(pace.uploads - uploaded);
         if (results.empty())
             break;
         taken += results.size();
         uploaded += uploadCompletedMeshes(results).uploaded;
     }
     const std::size_t outstanding = world.outstandingMeshJobs();
-    if (outstanding < kMaxOutstandingMeshJobs)
-        world.scheduleDirtyMeshes(kMaxOutstandingMeshJobs - outstanding);
+    if (outstanding < pace.outstandingJobs)
+        world.scheduleDirtyMeshes(pace.outstandingJobs - outstanding);
     uploader.submit();
 }
 
@@ -140,6 +136,14 @@ void ChunkRenderer::remove(Int3 coord)
         return;
     arena.release(found->second.block);
     meshes.erase(found);
+}
+
+void ChunkRenderer::clear()
+{
+    for (const auto& [coord, mesh] : meshes)
+        arena.release(mesh.block);
+    meshes.clear();
+    visibility = Voxel::ChunkVisibilityGraph(viewDistanceChunks + kKeepMargin);
 }
 
 void ChunkRenderer::prepareFrame(Int3 originChunk, const Render::Frustum& camera, const glm::vec3& eye)

@@ -52,8 +52,8 @@ class Mixer {
     explicit Mixer(std::span<const Clip, kLoopCount> loops);
 
     bool play(const OneShot& sound) noexcept { return send(sound); }
-    bool listen(const Listener& listener) noexcept { return send(listener); }
-    bool setLoop(const LoopLevel& level) noexcept { return send(level); }
+    bool listen(const Listener& heardFrom) noexcept { return send(heardFrom); }
+    bool setLoop(const LoopLevel& wanted) noexcept { return send(wanted); }
 
     void mix(float* stereo, std::size_t frames) noexcept;
 

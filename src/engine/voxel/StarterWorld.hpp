@@ -22,6 +22,9 @@ struct StarterWorldStats {
     int cryptX = 0;
     int cryptZ = 0;
     int cryptFloorY = 0;
+    int cryptWidth = 0;
+    int cryptDepth = 0;
+    Int3 throne{};
     int spawnX = 0;
     int spawnZ = 0;
     int spawnGroundY = WorldMinY;

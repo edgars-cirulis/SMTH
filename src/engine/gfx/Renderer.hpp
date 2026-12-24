@@ -4,6 +4,7 @@
 #include "BiomeTintMap.hpp"
 #include "ChunkRenderer.hpp"
 #include "GpuTimer.hpp"
+#include "InterfaceTextures.hpp"
 #include "MaterialLibrary.hpp"
 #include "NoiseTexture.hpp"
 #include "Pipelines.hpp"
@@ -28,13 +29,14 @@
 namespace Engine::Gfx {
 class Renderer {
    public:
-    Renderer(VulkanContext& context, Voxel::ChunkManager& world, const GraphicsSettings& settings);
+    Renderer(VulkanContext& context, Voxel::ChunkManager& world, const GraphicsSettings& settings, const Render::Font& font);
     ~Renderer();
 
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
     void drawFrame(const Render::RenderScene& scene);
+    void worldChanged();
 
    private:
     struct FrameResources {
@@ -51,11 +53,11 @@ class Renderer {
     void writeUniforms(const FrameResources& resources, const Render::RenderScene& scene, const Render::ShadowCascades& cascades) const;
     void writeWeatherUniforms(Render::FrameUniforms& uniforms, const Render::RenderScene& scene) const;
     std::uint32_t writeOverlay(const FrameResources& resources, const Render::RenderScene& scene);
-    void recordShadows(const Frame& frame, const Render::RenderScene& scene, const Render::ShadowCascades& cascades, std::uint32_t redraw);
+    void recordShadows(const Frame& frame, const Render::ShadowCascades& cascades, std::uint32_t redraw);
     void recordSolids(const Frame& frame, const Render::RenderScene& scene);
     void recordSky(const Frame& frame, const Render::RenderScene& scene);
     void recordTranslucents(const Frame& frame, const Render::RenderScene& scene);
-    void recordOutline(VkCommandBuffer cmd, const Render::RenderScene& scene) const;
+    void recordTarget(VkCommandBuffer cmd, const Render::RenderScene& scene) const;
     void gatherLamps(const FrameResources& resources, const Render::RenderScene& scene);
     void recordComposite(const Frame& frame, const Render::RenderScene& scene, std::uint32_t overlayVertexCount);
 
@@ -65,6 +67,7 @@ class Renderer {
     Uploader uploader;
     ChunkRenderer chunks;
     MaterialLibrary materials;
+    InterfaceTextures interfaceTextures;
     AvatarRenderer avatar;
     NoiseTexture noise;
     BiomeTintMap biomeTint;

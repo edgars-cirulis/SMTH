@@ -18,6 +18,7 @@ class Uploader {
 
     void toBuffer(VkBuffer destination, VkDeviceSize offset, std::span<const std::byte> data);
     void toVolume(VkImage image, std::uint32_t width, std::uint32_t height, std::uint32_t depth, std::span<const std::byte> pixels);
+    void toImage(VkImage image, std::uint32_t mip, VkExtent2D size, std::span<const std::byte> pixels);
     VkCommandBuffer commands() { return stage(0).cmd; }
     void submit();
 

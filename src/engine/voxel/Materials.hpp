@@ -50,8 +50,9 @@ enum class MaterialPattern : std::uint8_t {
     Panel,
     Weave,
     Turf,
+    Workshop,
 };
-inline constexpr std::uint32_t kMaterialPatternCount = static_cast<std::uint32_t>(MaterialPattern::Turf) + 1;
+inline constexpr std::uint32_t kMaterialPatternCount = static_cast<std::uint32_t>(MaterialPattern::Workshop) + 1;
 
 enum class PanelStyle : std::uint8_t {
     Polished,
@@ -68,6 +69,18 @@ enum class BrickStyle : std::uint8_t {
     Tiles = 1,
     Bricks,
     Shingles,
+};
+
+enum class WorkshopKind : std::uint8_t {
+    TableTop,
+    TableSide,
+    FurnaceCold,
+    FurnaceLit,
+    BedHead,
+    BedFoot,
+    BedSide,
+    Farmland,
+    Runes,
 };
 
 enum class AvatarKind : std::uint8_t {
@@ -217,6 +230,49 @@ constexpr MaterialDef avatar(AvatarKind kind,
              .variation = variation,
              .param = static_cast<float>(kind),
              .pattern = MaterialPattern::Avatar };
+}
+
+constexpr MaterialDef workshop(WorkshopKind kind,
+                               std::uint32_t low,
+                               std::uint32_t high,
+                               std::uint32_t accent,
+                               std::uint32_t second,
+                               float roughness,
+                               float relief,
+                               float emissive = 0.0f)
+{
+    return { .base0 = rgb(low),
+             .base1 = rgb(high),
+             .accent = rgb(accent),
+             .detail = rgb(second),
+             .roughness = roughness,
+             .featureRoughness = roughness,
+             .emissive = emissive,
+             .bevel = 0.4f,
+             .relief = relief,
+             .variation = 0.4f,
+             .param = static_cast<float>(kind),
+             .pattern = MaterialPattern::Workshop };
+}
+
+constexpr MaterialDef hide(std::uint32_t low, std::uint32_t high, std::uint32_t fleck, float fleckChance, float roughness, float relief)
+{
+    MaterialDef def = speckle(low, high, 0.45f, fleck, fleckChance);
+    def.roughness = roughness;
+    def.relief = relief;
+    def.bevel = 0.3f;
+    return def;
+}
+
+constexpr MaterialDef glowing(std::uint32_t low, std::uint32_t high, float emissive)
+{
+    MaterialDef def = speckle(low, high, 0.1f, high, 1.0f);
+    def.emissive = emissive;
+    def.relief = 0.0f;
+    def.bevel = 0.0f;
+    def.roughness = 0.2f;
+    def.flags = kMaterialGlowsEverywhere;
+    return def;
 }
 
 constexpr MaterialDef bark(std::uint32_t low, std::uint32_t high, std::uint32_t crevice, float crevices)
@@ -600,12 +656,16 @@ inline constexpr std::array<detail::MaterialEntry, kLastAvatarTile + 1> kLegacyE
     { BlockTile::SugarCane, detail::plant(0x6a9444, 0x90b868, 0x4c7432) },
     { BlockTile::Bush, detail::plant(0x36592a, 0x55773f) },
     { BlockTile::Heather, detail::plant(0x4a6a34, 0x6a8550, 0x9f78b8, 0xc096d4) },
+    { BlockTile::WheatSprout, detail::plant(0x5d8a34, 0x7fae4a, 0, 0, 0) },
+    { BlockTile::WheatGrowing, detail::plant(0x7f9a3c, 0xa3b856, 0, 0, 0) },
+    { BlockTile::WheatRipe, detail::plant(0xb79a45, 0x9c8238, 0xd9b45a, 0xf0d488, 0) },
+    { BlockTile::Sapling, detail::plant(0x4f7d38, 0x6f9e50, 0x6b4a2c, 0x8a6440, 0) },
     { BlockTile::AvatarSkin, detail::avatar(AvatarKind::Skin, 0xd9a07c, 0xe8b894, 0xc98a68, 0xb97a5a, 0.62f, 0.22f, 0.25f) },
     { BlockTile::AvatarFace, detail::avatar(AvatarKind::Face, 0xd9a07c, 0xe8b894, 0x4a2c16, 0x3a78c8, 0.58f, 0.30f, 0.25f) },
     { BlockTile::AvatarHair, detail::avatar(AvatarKind::Hair, 0x3a2412, 0x5e3a1c, 0x2a190c, 0x7a4e28, 0.46f, 0.55f, 0.55f) },
     { BlockTile::AvatarHairSide, detail::avatar(AvatarKind::HairSide, 0x3a2412, 0x5e3a1c, 0xd9a07c, 0xe8b894, 0.50f, 0.50f, 0.55f) },
-    { BlockTile::AvatarShirt, detail::avatar(AvatarKind::Shirt, 0x2f8aa8, 0x3aa0bf, 0x216a82, 0x62bcd2, 0.88f, 0.34f, 0.30f) },
-    { BlockTile::AvatarPants, detail::avatar(AvatarKind::Pants, 0x2e3f86, 0x3a4fa0, 0x222f66, 0x5565b8, 0.90f, 0.34f, 0.30f) },
+    { BlockTile::AvatarShirt, detail::avatar(AvatarKind::Shirt, 0x8f4a28, 0xa85c34, 0x633018, 0xcc8852, 0.88f, 0.34f, 0.30f) },
+    { BlockTile::AvatarPants, detail::avatar(AvatarKind::Pants, 0x3a4046, 0x4b525a, 0x272c31, 0x68717a, 0.90f, 0.34f, 0.30f) },
     { BlockTile::AvatarShoe, detail::avatar(AvatarKind::Shoe, 0x4a3426, 0x5e4432, 0x20150f, 0x8a6a4a, 0.70f, 0.30f, 0.40f) },
 } };
 
@@ -620,8 +680,9 @@ inline constexpr std::array<std::uint32_t, kColorCount> kPaintedColors{ 0xd1b2a1
                                                                         0x4d3323, 0x4c532a, 0x8f3d2e, 0x251710 };
 
 inline constexpr std::size_t kNewEntryCount = kBlockTileCount - (kLastAvatarTile + 1);
+inline constexpr std::size_t kTrailingEntryCount = 30;
 
-inline constexpr std::array<detail::MaterialEntry, kNewEntryCount - 3 * kColorCount - 7> kBuildingEntries{ {
+inline constexpr std::array<detail::MaterialEntry, kNewEntryCount - 3 * kColorCount - kTrailingEntryCount> kBuildingEntries{ {
     { BlockTile::BirchPlanks, detail::planks(0xceb485, 0xe3cea3, 0x8d7f54) },
     { BlockTile::SprucePlanks, detail::planks(0x725234, 0x8b6845, 0x3e2b1a) },
     { BlockTile::CherryPlanks, detail::planks(0xd9a79c, 0xebc2b8, 0x9c6f66) },
@@ -790,6 +851,33 @@ inline constexpr std::array<detail::MaterialEntry, kBlockTileCount> kMaterialEnt
     entries[index++] = { BlockTile::PineEnd, detail::rings(0x725234, 0x8b6845, 0x3f3022) };
     entries[index++] = { BlockTile::CherryEnd, detail::rings(0xd9a79c, 0xebc2b8, 0x5a3a48) };
     entries[index++] = { BlockTile::DarkOakEnd, detail::rings(0x553520, 0x6d4830, 0x2f2013) };
+    using detail::hide;
+    using detail::workshop;
+    entries[index++] = { BlockTile::CraftingTop, workshop(WorkshopKind::TableTop, 0xa67a48, 0xc49a66, 0x5a3a20, 0x8a6236, 0.78f, 0.35f) };
+    entries[index++] = { BlockTile::CraftingSide, workshop(WorkshopKind::TableSide, 0xa67a48, 0xbf9460, 0x5a3a20, 0x9aa0a8, 0.82f, 0.4f) };
+    entries[index++] = { BlockTile::FurnaceFront,
+                         workshop(WorkshopKind::FurnaceCold, 0x757873, 0x8c8f89, 0x3b3c3c, 0x111112, 0.88f, 0.6f) };
+    entries[index++] = { BlockTile::FurnaceLit,
+                         workshop(WorkshopKind::FurnaceLit, 0x757873, 0x8c8f89, 0x3b3c3c, 0xff8a24, 0.88f, 0.6f, 2.6f) };
+    entries[index++] = { BlockTile::BedHead, workshop(WorkshopKind::BedHead, 0xdedcd2, 0xf0eee6, 0xa02c2a, 0xc8c4b8, 0.95f, 0.25f) };
+    entries[index++] = { BlockTile::BedFoot, workshop(WorkshopKind::BedFoot, 0x92262a, 0xb03436, 0x741c22, 0xd8b04a, 0.95f, 0.25f) };
+    entries[index++] = { BlockTile::BedSide, workshop(WorkshopKind::BedSide, 0xa67a48, 0xbf9460, 0xa02c2a, 0xe4e0d4, 0.9f, 0.25f) };
+    entries[index++] = { BlockTile::Farmland, workshop(WorkshopKind::Farmland, 0x4a3020, 0x65452f, 0x33200f, 0x7a573c, 0.95f, 0.75f) };
+    entries[index++] = { BlockTile::RottenSkin, hide(0x56714a, 0x6d8a5c, 0x47583a, 0.14f, 0.8f, 0.18f) };
+    entries[index++] = { BlockTile::RottenCloth, hide(0x434a50, 0x565f66, 0x36322c, 0.14f, 0.95f, 0.22f) };
+    entries[index++] = { BlockTile::Bone, hide(0xc8c0a8, 0xe2dcc8, 0x9c9278, 0.10f, 0.6f, 0.16f) };
+    entries[index++] = { BlockTile::SpiderHide, hide(0x1d1a1c, 0x322c2e, 0x4a3a34, 0.12f, 0.7f, 0.34f) };
+    entries[index++] = { BlockTile::PigSkin, hide(0xd8938a, 0xe9aca2, 0xc07a72, 0.08f, 0.7f, 0.10f) };
+    entries[index++] = { BlockTile::CowHide, workshop(WorkshopKind::Runes, 0x3a2a20, 0x4e3a2c, 0xe2dcd0, 0xf0ebe0, 0.88f, 0.14f) };
+    entries[index++] = { BlockTile::DeerFur, hide(0x8a5c36, 0xa87446, 0xd8c09c, 0.05f, 0.9f, 0.18f) };
+    entries[index++] = { BlockTile::WolfFur, hide(0x6c6a68, 0x8c8986, 0x4a4846, 0.14f, 0.92f, 0.26f) };
+    entries[index++] = { BlockTile::SheepSkin, hide(0xb09a86, 0xc8b29c, 0x94806c, 0.06f, 0.8f, 0.10f) };
+    entries[index++] = { BlockTile::Leather, hide(0x6e4426, 0x8a5a34, 0x573418, 0.08f, 0.66f, 0.10f) };
+    entries[index++] = { BlockTile::EyeRed, detail::glowing(0xc01408, 0xff3a1c, 1.7f) };
+    entries[index++] = { BlockTile::EyeCold, detail::glowing(0x1fa8ee, 0x6fd8ff, 1.6f) };
+    entries[index++] = { BlockTile::RawMeat, hide(0xb23a38, 0xd05a54, 0xeac0b4, 0.16f, 0.45f, 0.10f) };
+    entries[index++] = { BlockTile::CookedMeat, hide(0x6b3a1e, 0x8c5230, 0x4a2410, 0.18f, 0.6f, 0.12f) };
+    entries[index++] = { BlockTile::RuneStone, workshop(WorkshopKind::Runes, 0x2c3038, 0x3c424c, 0x1fa8ee, 0x6fd8ff, 0.55f, 0.35f, 1.0f) };
     return entries;
 }();
 
@@ -825,141 +913,6 @@ constexpr const MaterialDef& material(BlockTile tile)
 constexpr float spriteCoverage(BlockTile tile)
 {
     return static_cast<float>(plantSprite(tile).covered()) / static_cast<float>(kSpritePixels);
-}
-
-namespace detail {
-constexpr std::uint32_t iconHash(int x, int y, int salt)
-{
-    std::uint32_t h = static_cast<std::uint32_t>(x) * 0x8da6b343u ^ static_cast<std::uint32_t>(y) * 0xd8163841u ^
-                      static_cast<std::uint32_t>(salt) * 0xcb1ab31fu;
-    h ^= h >> 16;
-    h *= 0x7feb352du;
-    h ^= h >> 15;
-    h *= 0x846ca68bu;
-    h ^= h >> 16;
-    return h;
-}
-
-constexpr float iconRandom(int x, int y, int salt)
-{
-    return static_cast<float>(iconHash(x, y, salt) & 0xffffffu) / 16777215.0f;
-}
-
-constexpr Rgb shade(Rgb color, float factor)
-{
-    return { color.r * factor, color.g * factor, color.b * factor };
-}
-}
-
-constexpr Rgb iconCell(BlockTile tile, bool topFace, int x, int y, int n)
-{
-    const MaterialDef& def = material(tile);
-    const int salt = static_cast<int>(tile) * 2 + (topFace ? 1 : 0);
-    const float jitter = 1.0f + (detail::iconRandom(x, y, salt + 91) - 0.5f) * def.variation * 0.45f;
-    Rgb color = detail::shade(mix(def.base0, def.base1, detail::iconRandom(x, y, salt)), jitter);
-
-    switch (def.pattern) {
-        case MaterialPattern::GrassSide: {
-            const bool strip = topFace || y == 0 || (y == 1 && detail::iconRandom(x, y, salt + 3) < 0.5f);
-            if (strip)
-                color = detail::shade(mix(def.accent, def.detail, detail::iconRandom(x, y, salt + 5)), jitter);
-            break;
-        }
-        case MaterialPattern::Ore:
-            if (detail::iconRandom(x / 2, y / 2, salt + 7) < def.param * 0.4f)
-                color = mix(def.accent, def.detail, detail::iconRandom(x, y, salt + 9));
-            break;
-        case MaterialPattern::Brick: {
-            const bool mortarRow = (y % 2) == 1;
-            const bool mortarColumn = ((x + (y / 2) * 2) % 4) == 0;
-            if (mortarRow || mortarColumn)
-                color = detail::shade(def.accent, jitter);
-            break;
-        }
-        case MaterialPattern::Planks:
-            if ((y % 2) == 1 && detail::iconRandom(x, y, salt + 11) < 0.7f)
-                color = detail::shade(mix(color, def.accent, 0.55f), 1.0f);
-            break;
-        case MaterialPattern::LogEnd: {
-            const int dx = detail::abs(2 * x - (n - 1));
-            const int dy = detail::abs(2 * y - (n - 1));
-            const int ring = dx > dy ? dx : dy;
-            if (ring >= n - 1)
-                color = def.accent;
-            else
-                color = mix(def.base0, def.base1, ((ring + 1) / 2) % 2 == 0 ? 0.2f : 0.8f);
-            break;
-        }
-        case MaterialPattern::LogSide:
-        case MaterialPattern::Birch:
-            if (detail::iconRandom(x, y, salt + 13) < def.param * 0.8f)
-                color = def.accent;
-            break;
-        case MaterialPattern::Leaves:
-            if (detail::iconRandom(x, y, salt + 15) < def.param)
-                color = detail::shade(color, 0.45f);
-            break;
-        case MaterialPattern::Cobble:
-            if (detail::iconRandom(x, y, salt + 17) < 0.2f)
-                color = def.accent;
-            break;
-        case MaterialPattern::Lava:
-            color = mix(def.base1, def.accent, detail::iconRandom(x, y, salt + 19));
-            break;
-        case MaterialPattern::Turf:
-        case MaterialPattern::Speckle:
-            if (def.param > 0.0f && detail::iconRandom(x, y, salt + 21) < def.param)
-                color = mix(def.accent, def.detail, detail::iconRandom(x, y, salt + 23));
-            break;
-        case MaterialPattern::Glass: {
-            const bool frame = x == 0 || y == 0 || x == n - 1 || y == n - 1;
-            color = frame ? def.base0 : mix(def.base1, Rgb{ 1.0f, 1.0f, 1.0f }, 0.35f);
-            break;
-        }
-        case MaterialPattern::Frame: {
-            const bool beam = x == 0 || y == 0 || x == n - 1 || y == n - 1;
-            if (beam)
-                color = def.accent;
-            break;
-        }
-        case MaterialPattern::Books:
-            if ((y % 2) == 1 || y == 0)
-                color = def.base0;
-            else
-                color = mix(def.accent, def.detail, detail::iconRandom(x, 0, salt + 25));
-            break;
-        case MaterialPattern::Door:
-            if (x == 0 || x == n - 1 || y == 0 || y == n - 1)
-                color = def.accent;
-            break;
-        case MaterialPattern::Ladder:
-            color = (x == 0 || x == n - 1 || (y % 2) == 0) ? def.base0 : def.accent;
-            break;
-        case MaterialPattern::Torch:
-            color = y == 0 ? def.detail : (y == 1 ? def.accent : def.base0);
-            break;
-        case MaterialPattern::Chest:
-            color = (x == 0 || x == n - 1 || y == 0) ? def.accent : (x == n / 2 ? def.detail : color);
-            break;
-        case MaterialPattern::Lantern:
-            color = (y < 2 || y >= 6 || x < 2 || x >= n - 2) ? def.base0 : mix(def.accent, def.detail, 0.4f);
-            break;
-        case MaterialPattern::Panel:
-            if (x == 0 || y == 0 || x == n - 1 || y == n - 1)
-                color = mix(def.accent, color, 0.35f);
-            break;
-        case MaterialPattern::Weave:
-            if (def.param > 0.5f && (y == n / 4 || y == n - 1 - n / 4))
-                color = def.accent;
-            else
-                color = detail::shade(color, (x + y) % 2 == 0 ? 1.04f : 0.92f);
-            break;
-        case MaterialPattern::Strata:
-        case MaterialPattern::Plant:
-        case MaterialPattern::Avatar:
-            break;
-    }
-    return color;
 }
 
 constexpr Rgb plantIconColor(BlockTile tile, std::uint8_t paletteIndex)

@@ -91,7 +91,7 @@ int main()
         GraphicsSettings other;
         other.viewDistanceChunks = 24;
         other.msaaSamples = 2;
-        other.shadowResolution = 1024;
+        other.shadowResolution = 1536;
         other.presentMode = PresentMode::Vsync;
         other.renderScale = 1.5f;
         other.caveCulling = false;
@@ -111,6 +111,10 @@ int main()
         other.weatherVolume = 0.0f;
         other.volumetricLight = VolumetricLight::High;
         other.hazeAmount = 0.5f;
+        other.fieldOfView = 85.0f;
+        other.mouseSensitivity = 0.6f;
+        other.interfaceScale = 1.25f;
+        other.fullscreen = true;
         const SettingsParseResult again = parseSettings(formatSettings(other));
         assert(again.warnings.empty() && again.settings == other && !again.upgraded);
     }

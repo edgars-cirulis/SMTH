@@ -127,12 +127,13 @@ int main()
         glm::vec3 position{ 3.0f, 70.0f, 5.0f };
         float yaw = 0.0f;
         for (int frame = 0; frame < kFrames; ++frame) {
+            const float moment = static_cast<float>(frame);
             yaw += path.turn * kDelta;
-            const float pitch = 0.4f * std::sin(frame * 0.013f);
+            const float pitch = 0.4f * std::sin(moment * 0.013f);
             CameraView camera = makeCamera(position, yaw, pitch);
-            position += glm::normalize(glm::vec3(std::cos(frame * 0.002f), std::sin(frame * 0.003f) * 0.2f, std::sin(frame * 0.002f))) *
+            position += glm::normalize(glm::vec3(std::cos(moment * 0.002f), std::sin(moment * 0.003f) * 0.2f, std::sin(moment * 0.002f))) *
                         path.speed * kDelta;
-            const float sunAngle = 0.5f + frame * kDelta * 0.0058f;
+            const float sunAngle = 0.5f + moment * kDelta * 0.0058f;
             const glm::vec3 sun = glm::normalize(glm::vec3(std::cos(sunAngle), std::sin(sunAngle), 0.2f));
             const ShadowCascades fitted = fitShadowCascades(camera, sun, {}, kResolution);
             const ShadowSchedule::Plan plan = schedule.plan(fitted, sun, true);

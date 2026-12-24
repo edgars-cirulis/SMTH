@@ -88,6 +88,10 @@ enum class BlockTile : std::uint8_t {
     SugarCane,
     Bush,
     Heather,
+    WheatSprout,
+    WheatGrowing,
+    WheatRipe,
+    Sapling,
     AvatarSkin,
     AvatarFace,
     AvatarHair,
@@ -220,16 +224,39 @@ enum class BlockTile : std::uint8_t {
     PineEnd,
     CherryEnd,
     DarkOakEnd,
+    CraftingTop,
+    CraftingSide,
+    FurnaceFront,
+    FurnaceLit,
+    BedHead,
+    BedFoot,
+    BedSide,
+    Farmland,
+    RottenSkin,
+    RottenCloth,
+    Bone,
+    SpiderHide,
+    PigSkin,
+    CowHide,
+    DeerFur,
+    WolfFur,
+    SheepSkin,
+    Leather,
+    EyeRed,
+    EyeCold,
+    RawMeat,
+    CookedMeat,
+    RuneStone,
 };
 
-inline constexpr std::uint32_t kBlockTileCount = static_cast<std::uint32_t>(BlockTile::DarkOakEnd) + 1;
+inline constexpr std::uint32_t kBlockTileCount = static_cast<std::uint32_t>(BlockTile::RuneStone) + 1;
 inline constexpr std::uint32_t kFirstAvatarTile = static_cast<std::uint32_t>(BlockTile::AvatarSkin);
 inline constexpr std::uint32_t kLastAvatarTile = static_cast<std::uint32_t>(BlockTile::AvatarShoe);
 inline constexpr std::uint32_t kFirstPlantTile = static_cast<std::uint32_t>(BlockTile::ShortGrass);
-inline constexpr std::uint32_t kLastPlantTile = static_cast<std::uint32_t>(BlockTile::Heather);
+inline constexpr std::uint32_t kLastPlantTile = static_cast<std::uint32_t>(BlockTile::Sapling);
 inline constexpr std::uint32_t kPlantTileCount = kLastPlantTile - kFirstPlantTile + 1;
 inline constexpr std::uint32_t kColorCount = 16;
-static_assert(kFirstPlantTile == 69 && kLastPlantTile == 83 && kFirstAvatarTile == 84 && kLastAvatarTile == 90 &&
+static_assert(kFirstPlantTile == 69 && kLastPlantTile == 87 && kFirstAvatarTile == 88 && kLastAvatarTile == 94 &&
               static_cast<std::uint32_t>(BlockTile::SugarCane) == 81);
 static_assert(kBlockTileCount <= 255);
 }

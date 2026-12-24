@@ -3,8 +3,8 @@
 
 #include "plant_tile.glsl"
 
-const uint MATERIAL_COUNT = 216u;
-const uint SPRITE_COUNT = 15u;
+const uint MATERIAL_COUNT = 243u;
+const uint SPRITE_COUNT = 19u;
 const uint SPRITE_VECTORS = 8u;
 const int SPRITE_SIZE = 16;
 
@@ -38,6 +38,7 @@ const uint PATTERN_CHEST = 21u;
 const uint PATTERN_PANEL = 22u;
 const uint PATTERN_WEAVE = 23u;
 const uint PATTERN_TURF = 24u;
+const uint PATTERN_WORKSHOP = 25u;
 
 const int PANEL_PLATE = 1;
 const int PANEL_CUT = 2;

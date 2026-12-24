@@ -16,8 +16,6 @@ struct Rect {
     int z0 = 0;
     int x1 = 0;
     int z1 = 0;
-
-    bool contains(int x, int z) const { return x >= x0 && x <= x1 && z >= z0 && z <= z1; }
 };
 
 struct Layers {

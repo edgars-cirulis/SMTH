@@ -8,6 +8,7 @@
 #include <array>
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -46,20 +47,23 @@ void settle(ChunkManager& manager, Int3 center, int radius, std::size_t columnsP
     assert(false && "streaming never settled");
 }
 
-void drainMeshes(ChunkManager& manager)
+std::size_t drainMeshes(ChunkManager& manager)
 {
+    std::size_t total = 0;
     for (int guard = 0; guard < 200000; ++guard) {
         const std::size_t scheduled = manager.scheduleDirtyMeshes(64);
         std::size_t uploaded = 0;
         for (const ChunkMeshBuildResult& result : manager.takeCompletedMeshResults())
             uploaded += manager.markMeshUploaded(result) ? 1 : 0;
+        total += uploaded;
         if (scheduled == 0 && uploaded == 0 && manager.outstandingMeshJobs() == 0) {
             if (manager.takeCompletedMeshResults().empty() && manager.scheduleDirtyMeshes(1) == 0)
-                return;
+                return total;
         }
         pause();
     }
     assert(false && "a dirty chunk never became meshable");
+    return total;
 }
 
 std::uint64_t hashColumns(const ChunkManager& manager, Int3 center, int radius, bool light)
@@ -360,6 +364,28 @@ void testLoadAroundLeavesLightingIdle()
     assert(async.digest().blocks == reference.digest().blocks);
     assert(sameInterior(reference, async, { 2, 0, -1 }, 2));
 }
+
+void testEveryMeshComesBack()
+{
+    ChunkManager manager(2);
+    manager.initializeStarterWorld(kSeed);
+    settle(manager, { 0, 0, 0 }, 3);
+    const std::size_t meshes = drainMeshes(manager);
+    assert(meshes > 100);
+    manager.remeshAll();
+    assert(drainMeshes(manager) == meshes);
+    manager.remeshAll();
+    manager.scheduleDirtyMeshes(16);
+    manager.remeshAll();
+    assert(drainMeshes(manager) == meshes);
+
+    manager.scheduleDirtyMeshes(16);
+    manager.closeWorld();
+    assert(manager.debugStats().activeChunks == 0 && drainMeshes(manager) == 0);
+    manager.initializeStarterWorld(kSeed);
+    settle(manager, { 0, 0, 0 }, 3);
+    assert(drainMeshes(manager) == meshes);
+}
 }
 
 int main()
@@ -371,6 +397,7 @@ int main()
     testAwayAndBackRestoresTheWorld();
     testResetDiscardsRunningJobs();
     testLoadAroundLeavesLightingIdle();
+    testEveryMeshComesBack();
     std::cout << "lighting_async_smoke passed\n";
     return 0;
 }

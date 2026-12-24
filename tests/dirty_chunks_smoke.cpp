@@ -67,7 +67,7 @@ void testCandidatesMatchTheFlags()
                 break;
         }
         if (step % 50 == 0) {
-            assert(world.dirtyChunkCount() == dirtyByScanning(world).size());
+            assert(world.dirtyChunkCount([](Int3) { return true; }) == dirtyByScanning(world).size());
             assert(dirtyByCandidates(world) == dirtyByScanning(world));
         }
     }

@@ -58,6 +58,9 @@ class ChunkManager {
 
     void setStorage(WorldStorage* target) noexcept { storage = target; }
     StarterWorldStats initializeStarterWorld(std::uint32_t seed = kDefaultWorldSeed);
+    StarterWorldStats initializeStarterWorld(const OverworldConfig& base);
+    void closeWorld();
+    void remeshAll();
 
     ChunkStreamingStats updateStreaming(Int3 centerChunk, int renderRadius, std::size_t maxGeneratedColumns = 2);
     ChunkStreamingStats loadAround(Int3 centerChunk, int renderRadius);
@@ -105,6 +108,7 @@ class ChunkManager {
         }
     };
     StreamArea streamArea() const;
+    std::size_t unmeshedWithin(int radius) const;
     bool isChunkRenderable(Int3 coord) const;
     const OverworldConfig& overworldConfig() const noexcept { return worldConfig; }
 
@@ -172,6 +176,7 @@ class ChunkManager {
         friend bool operator==(const InFlightMesh&, const InFlightMesh&) = default;
     };
 
+    void dropWorld();
     void workerLoop();
     void generate(const GenerationJob& job);
     bool integrateColumn(GeneratedColumn& column);

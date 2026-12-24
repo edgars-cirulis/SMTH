@@ -72,7 +72,16 @@ class VoxelWorld {
     void markLightChanged(Int3 coord);
 
     std::size_t chunkCount() const noexcept { return chunks.size(); }
-    std::size_t dirtyChunkCount() const noexcept;
+    template <typename Wanted>
+    std::size_t dirtyChunkCount(Wanted&& wanted) const
+    {
+        std::size_t count = 0;
+        for (const Int3 coord : meshCandidates) {
+            const auto found = chunks.find(coord);
+            count += found != chunks.end() && found->second.dirtyMesh() && wanted(coord) ? 1 : 0;
+        }
+        return count;
+    }
     std::size_t blockCount() const noexcept;
     void clear() noexcept
     {
@@ -83,8 +92,9 @@ class VoxelWorld {
     const ChunkMap& allChunks() const noexcept { return chunks; }
     std::vector<Int3> chunkCoordinates() const;
 
-   private:
     void markDirty(Int3 coord);
+
+   private:
     void markNeighboursDirty(Int3 coord);
 
     ChunkMap chunks;
@@ -106,11 +116,6 @@ class BlockView {
             cached = true;
         }
         return chunk ? chunk->data()[VoxelChunk::indexOf(floorMod(x, ChunkSize), floorMod(y, ChunkSize), floorMod(z, ChunkSize))] : Air;
-    }
-
-    BlockId getOr(int x, int y, int z, BlockId missing)
-    {
-        return columnLoaded(floorDiv(x, ChunkSize), floorDiv(z, ChunkSize)) ? get(x, y, z) : missing;
     }
 
     bool columnLoaded(int chunkX, int chunkZ)

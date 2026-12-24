@@ -56,6 +56,24 @@ bool Window::waitWhileMinimized() const
     return true;
 }
 
+void Window::setFullscreen(bool on)
+{
+    if (on == fullscreen)
+        return;
+    GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+    const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+    if (on && !mode)
+        return;
+    fullscreen = on;
+    if (on) {
+        glfwGetWindowPos(window, &windowedX, &windowedY);
+        glfwGetWindowSize(window, &windowedWidth, &windowedHeight);
+        glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+    } else {
+        glfwSetWindowMonitor(window, nullptr, windowedX, windowedY, windowedWidth, windowedHeight, GLFW_DONT_CARE);
+    }
+}
+
 bool Window::consumeResize() noexcept
 {
     return std::exchange(resized, false);

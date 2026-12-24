@@ -17,11 +17,6 @@ inline std::size_t samplesIn(float seconds) noexcept
     return static_cast<std::size_t>(std::max(seconds, 0.0f) * kSampleRateF);
 }
 
-inline float decibels(float db) noexcept
-{
-    return std::pow(10.0f, db / 20.0f);
-}
-
 inline float perSampleDecay(float secondsToSilence) noexcept
 {
     return std::exp(-6.9078f / (std::max(secondsToSilence, 0.0002f) * kSampleRateF));

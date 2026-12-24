@@ -44,8 +44,7 @@ class ChunkRenderer {
    public:
     ChunkRenderer(VulkanContext& context, Uploader& uploader, Voxel::ChunkManager& world, const GraphicsSettings& settings);
 
-    void uploadAll();
-    void update(Voxel::Int3 centerChunk);
+    void update(Voxel::Int3 centerChunk, bool hurry);
     void prepareFrame(Voxel::Int3 originChunk, const Render::Frustum& camera, const glm::vec3& eye);
     void buildDrawLists(std::uint32_t slot,
                         std::span<const glm::mat4> cascadeViewProj,
@@ -57,6 +56,8 @@ class ChunkRenderer {
     void draw(VkCommandBuffer cmd, std::uint32_t slot, DrawList list) const;
 
     void setCaveCulling(bool enabled) noexcept { caveCulling = enabled; }
+
+    void clear();
 
     const std::vector<Render::Aabb>& bounds() const noexcept { return residentBounds; }
     const Render::GeometryStats& stats() const noexcept { return geometry; }

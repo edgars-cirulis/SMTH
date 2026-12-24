@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cerrno>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -68,11 +69,6 @@ bool parseBool(const std::string& text, bool& out)
     return false;
 }
 
-bool isPowerOfTwo(int value)
-{
-    return value > 0 && (value & (value - 1)) == 0;
-}
-
 std::string number(float value)
 {
     char buffer[32];
@@ -103,7 +99,7 @@ class Reader {
         else if (key == "msaa")
             choice(value, settings.msaaSamples, { 1, 2, 4, 8 });
         else if (key == "shadow_resolution")
-            powerOfTwo(value, settings.shadowResolution, 512, 8192);
+            multiple(value, settings.shadowResolution, 512, 8192);
         else if (key == "present_mode")
             present(value);
         else if (key == "render_scale")
@@ -144,6 +140,14 @@ class Reader {
             volumetric(value);
         else if (key == "haze")
             real(value, settings.hazeAmount, 0.0f, 3.0f);
+        else if (key == "field_of_view")
+            real(value, settings.fieldOfView, 50.0f, 110.0f);
+        else if (key == "mouse_sensitivity")
+            real(value, settings.mouseSensitivity, 0.1f, 3.0f);
+        else if (key == "interface_scale")
+            real(value, settings.interfaceScale, 0.0f, 3.0f);
+        else if (key == "fullscreen")
+            flag(value, settings.fullscreen);
         else if (key == "far_terrain") {
         } else
             warn("unknown setting '" + std::string(key) + "'");
@@ -183,16 +187,16 @@ class Reader {
         target = parsed;
     }
 
-    void powerOfTwo(const std::string& value, int& target, int minimum, int maximum)
+    void multiple(const std::string& value, int& target, int step, int maximum)
     {
         int parsed = 0;
-        if (!parseInt(value, parsed) || !isPowerOfTwo(parsed)) {
-            warn(currentKey + " needs a power of two, got '" + value + "'");
+        if (!parseInt(value, parsed) || parsed % step != 0) {
+            warn(currentKey + " needs a multiple of " + std::to_string(step) + ", got '" + value + "'");
             return;
         }
-        if (parsed < minimum || parsed > maximum) {
-            warn(currentKey + " " + std::to_string(parsed) + " is outside " + std::to_string(minimum) + " to " + std::to_string(maximum));
-            parsed = std::clamp(parsed, minimum, maximum);
+        if (parsed < step || parsed > maximum) {
+            warn(currentKey + " " + std::to_string(parsed) + " is outside " + std::to_string(step) + " to " + std::to_string(maximum));
+            parsed = std::clamp(parsed, step, maximum);
         }
         target = parsed;
     }
@@ -340,7 +344,7 @@ SettingsParseResult parseSettings(std::string_view text)
 std::string formatSettings(const GraphicsSettings& s)
 {
     std::ostringstream out;
-    out << "# ARKVION settings. Edit, save and restart the game.\n"
+    out << "# ARKVION settings. Change them in the game under Options, or here while it is closed.\n"
            "# Delete a line to get its default. Lines starting with # are ignored.\n\n"
            "# The version of this file's format. Leave it as it is.\n"
            "settings_version = "
@@ -349,7 +353,7 @@ std::string formatSettings(const GraphicsSettings& s)
            "# Chunks of 16 blocks loaded in every direction (2 to 32). The biggest cost in speed and memory.\n"
         << "view_distance = " << s.viewDistanceChunks
         << "\n\n# Samples per pixel for smooth edges: 1 (off), 2, 4 or 8. The nearest one your GPU supports is used.\n"
-        << "msaa = " << s.msaaSamples << "\n\n# Size of each of the four shadow maps: a power of two from 512 to 8192.\n"
+        << "msaa = " << s.msaaSamples << "\n\n# Size of each of the four shadow maps: a multiple of 512 up to 8192.\n"
         << "shadow_resolution = " << s.shadowResolution
         << "\n\n# vsync: no tearing, waits for the display. mailbox: no tearing, lowest delay.\n"
            "# immediate: fastest, may tear.\n"
@@ -387,8 +391,21 @@ std::string formatSettings(const GraphicsSettings& s)
            "# low: a few steps per pixel. high: more steps, smoother beams.\n"
         << "volumetric_light = " << volumetricName(s.volumetricLight)
         << "\n\n# How thick the haze is (0 to 3). 0 is clear air. 1 is the default. Distant terrain fades into the sky either way.\n"
-        << "haze = " << number(s.hazeAmount) << "\n";
+        << "haze = " << number(s.hazeAmount) << "\n\n# How wide the view is, in degrees from bottom to top (50 to 110).\n"
+        << "field_of_view = " << number(s.fieldOfView) << "\n\n# How far the view turns when the mouse moves (0.1 to 3).\n"
+        << "mouse_sensitivity = " << number(s.mouseSensitivity)
+        << "\n\n# Size of the menus and the bars on screen (0.5 to 3). 0 fits them to the window.\n"
+        << "interface_scale = " << number(s.interfaceScale) << "\n\n# Fill the whole screen: on or off.\n"
+        << "fullscreen = " << (s.fullscreen ? "on" : "off") << "\n";
     return out.str();
+}
+
+bool saveSettingsFile(const std::string& path, const GraphicsSettings& settings)
+{
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << formatSettings(settings);
+    out.close();
+    return static_cast<bool>(out);
 }
 
 SettingsParseResult loadSettingsFile(const std::string& path)

@@ -24,6 +24,7 @@ layout(location = 5) flat in vec2 vLight;
 layout(location = 8) centroid in vec3 vLocalPosition;
 layout(location = 9) flat in vec3 vLocalNormal;
 layout(location = 10) flat in vec4 vRotation;
+layout(location = 11) flat in vec4 vTint;
 
 const vec2 vUv = vec2(0.0);
 const float vVoxelAo = 1.0;
@@ -101,7 +102,7 @@ void main() {
         discard;
 #endif
 #ifdef AVATAR
-    vec3 albedo = surface.albedo;
+    vec3 albedo = mix(surface.albedo, vTint.rgb * vTint.rgb, vTint.a);
 #else
     uint blockHash = hashBlock(ivec3(floor(world - faceNormal * 0.5)));
     vec3 albedo = surface.albedo * blockColorVariation(blockHash, world.xz, (surface.flags & MATERIAL_PATCHY) != 0u);

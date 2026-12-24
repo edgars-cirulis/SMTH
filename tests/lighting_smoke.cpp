@@ -12,6 +12,7 @@
 #include <cassert>
 #include <cstdint>
 #include <iostream>
+#include <iterator>
 #include <random>
 
 using namespace Engine::Voxel;

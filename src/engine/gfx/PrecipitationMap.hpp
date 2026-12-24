@@ -15,6 +15,11 @@ class PrecipitationMap {
     VkImageView view() const noexcept { return image.view(); }
     VkSampler sampler() const noexcept { return textureSampler.get(); }
 
+    void reset()
+    {
+        ceiling = {};
+        uploaded = false;
+    }
     void update(VkCommandBuffer cmd, std::uint32_t slot, const Voxel::ChunkManager& world, double x, double y, double z, bool active);
 
    private:

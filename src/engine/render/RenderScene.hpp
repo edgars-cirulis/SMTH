@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DebugText.hpp"
 #include "FrameStats.hpp"
 #include "Lamps.hpp"
 #include "ShaderInterface.hpp"
@@ -12,6 +13,7 @@
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace Engine::Render {
@@ -79,20 +81,7 @@ struct PlayerDiagnostics {
     WeatherState weather;
     std::uint32_t strikeCount = 0;
     const char* soundState = "ON";
-};
-
-inline constexpr std::size_t kHotbarSlots = 9;
-
-struct HudState {
-    std::array<Voxel::BlockId, kHotbarSlots> hotbar{};
-    std::size_t selected = 0;
-    bool saveFailed = false;
-    bool loading = false;
-    bool showHint = false;
-    bool inventoryOpen = false;
-    std::size_t inventoryTab = 0;
-    float cursorX = 0.0f;
-    float cursorY = 0.0f;
+    std::size_t creatures = 0;
 };
 
 struct OverlayRequest {
@@ -108,6 +97,7 @@ struct AvatarDraw {
 struct TargetBoxes {
     Voxel::Int3 block{};
     Voxel::BoxList boxes;
+    float broken = 0.0f;
 };
 
 struct RenderScene {
@@ -119,12 +109,14 @@ struct RenderScene {
     float timeSeconds = 0.0f;
     DebugView debugView = DebugView::Off;
     bool caveCulling = true;
+    bool covered = false;
     Voxel::Int3 originChunk{};
     std::optional<TargetBoxes> target;
     std::optional<AvatarDraw> avatar;
+    std::vector<AvatarInstance> figures;
     std::vector<AvatarInstance> props;
     std::optional<Lamp> heldLamp;
-    HudState hud;
+    std::span<const OverlayVertex> screen;
     std::optional<OverlayRequest> overlay;
 };
 }

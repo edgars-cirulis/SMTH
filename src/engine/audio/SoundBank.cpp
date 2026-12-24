@@ -21,6 +21,30 @@ Clip makeCue(Cue cue, std::uint32_t seed)
             return makeThunder(340.0f, seed);
         case Cue::ThunderFar:
             return makeThunder(850.0f, seed);
+        case Cue::Bite:
+            return makeBite(seed);
+        case Cue::Pickup:
+            return makePickup(seed);
+        case Cue::Sparkle:
+            return makeSparkle(seed);
+        case Cue::LevelUp:
+            return makeFanfare(false, seed);
+        case Cue::GoalReached:
+            return makeFanfare(true, seed);
+        case Cue::BowShot:
+            return makeBowShot(seed);
+        case Cue::ArrowHit:
+            return makeArrowHit(seed);
+        case Cue::ToolBreak:
+            return makeToolBreak(seed);
+        case Cue::Slam:
+            return makeSlam(seed);
+        case Cue::Warp:
+            return makeWarp(seed);
+        case Cue::Tick:
+            return makeTick(seed);
+        case Cue::Punch:
+            return makePunch(seed);
     }
     return {};
 }
@@ -43,6 +67,10 @@ SoundBank::SoundBank()
     }
     for (std::size_t i = 0; i < kCueCount; ++i)
         fill(cues[i], [cue = static_cast<Cue>(i)](std::uint32_t seed) { return makeCue(cue, seed); });
+    for (std::size_t speaker = 0; speaker < kSpeakerCount; ++speaker)
+        for (std::size_t mood = 0; mood < kMoodCount; ++mood)
+            fill(voices[speaker][mood],
+                 [speaker, mood](std::uint32_t seed) { return makeVoice(static_cast<Speaker>(speaker), static_cast<Mood>(mood), seed); });
     loopClips = { makeRainLoop(1), makeRoofRainLoop(1), makeWindLoop(1), makeUnderwaterLoop(1) };
 }
 
@@ -60,6 +88,9 @@ std::size_t SoundBank::sampleCount() const noexcept
     }
     for (const auto& clips : cues)
         add(clips);
+    for (const auto& moods : voices)
+        for (const auto& clips : moods)
+            add(clips);
     add(loopClips);
     return total;
 }

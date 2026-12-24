@@ -127,7 +127,7 @@ std::optional<PlacementResult> planPlacement(const PlacementRequest& request, co
 
     switch (item.shape) {
         case BlockShape::Cube:
-            return place(request.item);
+            return place(item.faced ? withState(request.item, opposite(facingFromYaw(request.yaw))) : request.item);
         case BlockShape::Plant:
             if (!canSupportPlant(get(below.x, below.y, below.z)))
                 return std::nullopt;
@@ -196,7 +196,19 @@ std::optional<PlacementResult> planPlacement(const PlacementRequest& request, co
             return place(withState(request.item, hang ? 1 : 0));
         }
         case BlockShape::Chest:
+        case BlockShape::Farmland:
             return place(request.item);
+        case BlockShape::Bed: {
+            const std::uint8_t facing = facingFromYaw(request.yaw);
+            const Int3 head = offsetOf(cell, facing);
+            const Int3 underHead{ head.x, head.y - 1, head.z };
+            if (!isCellFree(get(head.x, head.y, head.z), get) || !blockSupportsTop(get(below.x, below.y, below.z), get) ||
+                !blockSupportsTop(get(underHead.x, underHead.y, underHead.z), get))
+                return std::nullopt;
+            result.add(cell, withState(request.item, facing));
+            result.add(head, withState(request.item, static_cast<std::uint8_t>(facing | 4u)));
+            return result;
+        }
         case BlockShape::Sign:
         case BlockShape::Banner: {
             const std::optional<std::uint8_t> facing = replacesPlant ? std::nullopt : facingFromNormal(request.normal);
@@ -244,7 +256,7 @@ constexpr bool dependsOnSupport(BlockId id) noexcept
 {
     const BlockShape shape = blockDefinition(id).shape;
     return shape == BlockShape::Door || shape == BlockShape::Ladder || shape == BlockShape::Torch || shape == BlockShape::Carpet ||
-           shape == BlockShape::Lantern || shape == BlockShape::Sign || shape == BlockShape::Banner;
+           shape == BlockShape::Lantern || shape == BlockShape::Sign || shape == BlockShape::Banner || shape == BlockShape::Bed;
 }
 
 template <typename Get>
@@ -269,6 +281,13 @@ bool lostSupport(Int3 cell, const Get& get)
             if (partner.shape != BlockShape::Door || partner.item != definition.item || doorUpper(partner) == upper)
                 return true;
             return !upper && !isSturdy(get(cell.x, cell.y - 1, cell.z));
+        }
+        case BlockShape::Bed: {
+            const bool head = (definition.state & 4u) != 0;
+            const auto facing = static_cast<std::uint8_t>(definition.state & 3u);
+            const Int3 other = offsetOf(cell, head ? opposite(facing) : facing);
+            const BlockDefinition& partner = blockDefinition(get(other.x, other.y, other.z));
+            return partner.shape != BlockShape::Bed || partner.state != (definition.state ^ 4u);
         }
         case BlockShape::Carpet:
             return !blockSupportsTop(get(cell.x, cell.y - 1, cell.z), get);

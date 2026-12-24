@@ -28,6 +28,8 @@ struct OverworldConfig {
     bool generateOres = true;
     bool generateVillages = true;
     bool generatePonds = true;
+    bool grandCrypt = false;
+    bool woodedSpawn = false;
     std::vector<TreeClearing> treeClearings;
 };
 

@@ -32,6 +32,17 @@ class Soundscape {
     void setMuted(bool silent) noexcept { muted = silent; }
 
     void blocksChanged(std::span<const Engine::Voxel::BlockChange> changes);
+    void setLevels(SoundLevels wanted) noexcept { levels = wanted; }
+    void cue(Engine::Audio::Cue which, const glm::dvec3& at, float gain = 1.0f, float pitch = 1.0f)
+    {
+        play(bank.cue(which), at, gain, pitch);
+    }
+    void beside(Engine::Audio::Cue which, float gain = 1.0f, float pitch = 1.0f) { play(bank.cue(which), ears, gain, pitch); }
+    void voice(Engine::Audio::Speaker speaker, Engine::Audio::Mood mood, const glm::dvec3& at, float gain, float pitch = 1.0f)
+    {
+        play(bank.voice(speaker, mood), at, gain, pitch);
+    }
+    void chip(Engine::Voxel::BlockId id, const glm::dvec3& at);
     void blocksLanded(std::span<const Engine::Voxel::BlockChange> landings);
     void moved(std::span<const MovementEvent> events,
                const Hearing& hearing,

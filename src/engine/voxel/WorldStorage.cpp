@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <exception>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -28,7 +29,8 @@ constexpr std::uint8_t kColumnFormat = 1;
 constexpr int kMaxPalette = ChunkBlockCount;
 
 constexpr std::array<char, 8> kLevelMagic{ 'A', 'R', 'K', 'L', 'E', 'V', 'E', 'L' };
-constexpr std::uint32_t kLevelFormat = 1;
+constexpr std::uint32_t kLevelFormat = 2;
+constexpr std::uint32_t kFirstLevelFormat = 1;
 constexpr const char* kLevelName = "level.dat";
 constexpr const char* kLevelBackupName = "level.dat_old";
 constexpr const char* kRegionFolder = "region";
@@ -128,8 +130,13 @@ std::string levelBytes(const LevelData& level)
     putBytes(out, level.generatorVersion, 4);
     putBytes(out, static_cast<std::uint64_t>(level.lastPlayed), 8);
     putBytes(out, level.player ? 1u : 0u, 1);
+    std::string player;
     if (level.player)
-        appendPlayerState(out, *level.player);
+        appendPlayerState(player, *level.player);
+    putBytes(out, player.size(), 4);
+    out += player;
+    putBytes(out, level.game.size(), 4);
+    out += level.game;
     putBytes(out, crc32(out), 4);
     return out;
 }
@@ -144,17 +151,38 @@ std::optional<LevelData> parseLevel(const std::string& data)
     if (takeBytes(data, tail, 4) != crc32(body))
         return std::nullopt;
     std::size_t at = kLevelMagic.size();
-    if (takeBytes(body, at, 4) != kLevelFormat)
+    const std::uint64_t format = takeBytes(body, at, 4);
+    if (format < kFirstLevelFormat || format > kLevelFormat)
         return std::nullopt;
     LevelData level;
     level.seed = static_cast<std::uint32_t>(takeBytes(body, at, 4));
     level.generatorVersion = static_cast<std::uint32_t>(takeBytes(body, at, 4));
     level.lastPlayed = static_cast<std::int64_t>(takeBytes(body, at, 8));
     const bool hasPlayer = takeBytes(body, at, 1) != 0;
-    if (hasPlayer)
-        level.player = parsePlayerState(body.substr(at));
-    else if (at != body.size())
+    if (format == kFirstLevelFormat) {
+        if (hasPlayer)
+            level.player = parsePlayerState(body.substr(at));
+        else if (at != body.size())
+            return std::nullopt;
+        return level;
+    }
+    const auto takeBlock = [&]() -> std::optional<std::string_view> {
+        if (body.size() - at < 4)
+            return std::nullopt;
+        const std::size_t size = takeBytes(body, at, 4);
+        if (body.size() - at < size)
+            return std::nullopt;
+        const std::string_view block = body.substr(at, size);
+        at += size;
+        return block;
+    };
+    const std::optional<std::string_view> player = takeBlock();
+    const std::optional<std::string_view> game = takeBlock();
+    if (!player || !game || at != body.size())
         return std::nullopt;
+    if (hasPlayer)
+        level.player = parsePlayerState(*player);
+    level.game = std::string(*game);
     return level;
 }
 

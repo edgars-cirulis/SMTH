@@ -179,11 +179,11 @@ void drawDiagnosticsOverlay(OverlayCanvas& canvas, const DiagnosticsData& data)
                             player.keyRight, player.keyJump, player.keySneak, player.keySprint));
     line(kMuted, std::format("MOVE {:.2f} M/S   VY {:.2f}   {}", player.horizontalSpeed, player.verticalSpeed,
                              player.flying ? "FLYING" : (player.sneaking ? "SNEAKING" : (player.sprinting ? "SPRINTING" : "WALKING"))));
-    line(kMuted, "WASD MOVE  SPACE JUMP, TWICE: FLY  SHIFT SNEAK  CTRL OR W W SPRINT");
-    line(kMuted, std::format("ESC RELEASE MOUSE  E INVENTORY  C ZOOM  F5 VIEW: {}", player.cameraName));
-    line(kMuted, "LEFT BREAK  RIGHT PLACE  MIDDLE PICK  CTRL+Z UNDO  CTRL+Y REDO");
+    line(kMuted, "WASD MOVE  SPACE JUMP  SHIFT SNEAK  CTRL OR W W SPRINT  Q DROP");
+    line(kMuted, std::format("ESC MENU  E PACK  T CHAT  J GOALS  C ZOOM  F5 VIEW: {}", player.cameraName));
+    line(kMuted, "CREATIVE: SPACE TWICE FLY  CTRL+Z UNDO  CTRL+Y REDO");
     const int minutesOfDay = static_cast<int>(player.timeOfDayHours * 60.0f) % (24 * 60);
-    line(kMuted, std::format("TIME {:02d}:{:02d}   [ ] CHANGE TIME  P PAUSE   M SOUND: {}", minutesOfDay / 60, minutesOfDay % 60,
+    line(kMuted, std::format("TIME {:02d}:{:02d}   CREATURES {}   M SOUND: {}", minutesOfDay / 60, minutesOfDay % 60, player.creatures,
                              player.soundState));
     const WeatherState& air = player.weather;
     line(kMuted, std::format("WEATHER {}  RAIN {:.2f} SNOW {:.2f} WET {:.2f}  F6 CHANGES", weatherModeName(player.weatherMode), air.rain,

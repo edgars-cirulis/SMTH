@@ -17,6 +17,7 @@ layout(location = 5) flat out vec2 vLight;
 layout(location = 8) centroid out vec3 vLocalPosition;
 layout(location = 9) flat out vec3 vLocalNormal;
 layout(location = 10) flat out vec4 vRotation;
+layout(location = 11) flat out vec4 vTint;
 
 void main() {
     AvatarCorner corner = avatarCorner(uint(gl_VertexIndex));
@@ -28,5 +29,6 @@ void main() {
     vTextureTile = avatarTile(inTiles, corner.face);
     vLight = vec2(inSize.w, inBase.w);
     vRotation = inRotation;
+    vTint = unpackUnorm4x8(inTiles.z);
     gl_Position = uFrame.proj * (uFrame.view * vec4(vPosition, 1.0));
 }

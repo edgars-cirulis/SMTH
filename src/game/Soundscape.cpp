@@ -114,6 +114,11 @@ void Soundscape::blocksChanged(std::span<const BlockChange> changes)
     }
 }
 
+void Soundscape::chip(BlockId id, const glm::dvec3& at)
+{
+    play(bank.steps(soundMaterialOf(id)), at, 0.75f, 0.82f);
+}
+
 void Soundscape::blocksLanded(std::span<const BlockChange> landings)
 {
     for (std::size_t i = 0; i < std::min(landings.size(), kSoundsPerEdit); ++i)

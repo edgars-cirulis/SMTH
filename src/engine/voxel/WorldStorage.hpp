@@ -36,6 +36,7 @@ struct LevelData {
     std::uint32_t generatorVersion = 0;
     std::int64_t lastPlayed = 0;
     std::optional<PlayerState> player;
+    std::string game;
 };
 
 class RegionFile;

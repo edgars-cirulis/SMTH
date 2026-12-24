@@ -14,6 +14,7 @@ class GameAudio {
 
     Soundscape* scene();
 
+    void setLevels(SoundLevels wanted);
     void toggleMuted();
     bool isMuted() const noexcept { return muted; }
     bool available() const noexcept { return playback != nullptr; }
@@ -28,8 +29,12 @@ class GameAudio {
         Engine::Audio::AudioDevice device{ mixer };
     };
 
+    void prepare();
+
     std::future<std::unique_ptr<Playback>> preparing;
     std::unique_ptr<Playback> playback;
+    SoundLevels levels;
     bool muted = false;
+    bool attempted = false;
 };
 }

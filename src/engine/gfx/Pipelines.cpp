@@ -157,7 +157,8 @@ UniquePipelineLayout createLayout(VkDevice device, std::span<const VkDescriptorS
 PipelineLayouts createPipelineLayouts(VkDevice device,
                                       VkDescriptorSetLayout frameSet,
                                       VkDescriptorSetLayout materialSet,
-                                      VkDescriptorSetLayout sceneSet)
+                                      VkDescriptorSetLayout sceneSet,
+                                      VkDescriptorSetLayout interfaceSet)
 {
     const std::array<VkDescriptorSetLayout, 2> voxelSets{ frameSet, materialSet };
     const std::array<VkDescriptorSetLayout, 2> skySets{ frameSet, sceneSet };
@@ -166,7 +167,8 @@ PipelineLayouts createPipelineLayouts(VkDevice device,
         .sky = createLayout(device, skySets, { VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Render::SkyPush) }),
         .voxel = createLayout(device, voxelSets, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::VoxelPush) }),
         .translucent = createLayout(device, translucentSets, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::VoxelPush) }),
-        .overlay = createLayout(device, {}, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::OverlayPush) }),
+        .overlay = createLayout(device, { &interfaceSet, 1 },
+                                { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Render::OverlayPush) }),
         .outline = createLayout(device, {}, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::OutlinePush) }),
     };
 }
@@ -193,9 +195,10 @@ Pipelines createPipelines(const VulkanContext& context, const PipelineLayouts& l
     const std::span<const VkVertexInputAttributeDescription> avatarShadowAttributes(avatarAttributes.data(), 3);
     const std::array<VkVertexInputBindingDescription, 1> overlayBindings{ { { 0, sizeof(Render::OverlayVertex),
                                                                               VK_VERTEX_INPUT_RATE_VERTEX } } };
-    const std::array<VkVertexInputAttributeDescription, 2> overlayAttributes{ {
-        { 0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Render::OverlayVertex, x) },
+    const std::array<VkVertexInputAttributeDescription, 3> overlayAttributes{ {
+        { 0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Render::OverlayVertex, x) },
         { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Render::OverlayVertex, color) },
+        { 2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Render::OverlayVertex, shape) },
     } };
     const VkFormat scene = targets.sceneFormat;
     const VkFormat data = targets.dataFormat;
@@ -303,8 +306,8 @@ Pipelines createPipelines(const VulkanContext& context, const PipelineLayouts& l
                                                   .depthFormat = kDepthFormat,
                                                   .depthTest = true,
                                                   .depthBias = true }),
-        .overlay = createPipeline(context, { .vertexShader = "debug_overlay.vert",
-                                             .fragmentShader = "debug_overlay.frag",
+        .overlay = createPipeline(context, { .vertexShader = "interface.vert",
+                                             .fragmentShader = "interface.frag",
                                              .layout = layouts.overlay.get(),
                                              .bindings = overlayBindings,
                                              .attributes = overlayAttributes,
@@ -318,6 +321,14 @@ Pipelines createPipelines(const VulkanContext& context, const PipelineLayouts& l
                                              .depthTest = true,
                                              .depthWrite = false,
                                              .blend = Blend::Alpha }),
+        .cracks = createPipeline(context, { .vertexShader = "crack.vert",
+                                            .fragmentShader = "crack.frag",
+                                            .layout = layouts.outline.get(),
+                                            .colorFormat = scene,
+                                            .depthFormat = kDepthFormat,
+                                            .depthTest = true,
+                                            .depthWrite = false,
+                                            .blend = Blend::Alpha }),
     };
 }
 }

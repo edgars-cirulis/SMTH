@@ -47,6 +47,10 @@ struct GraphicsSettings {
     float weatherVolume = 0.8f;
     VolumetricLight volumetricLight = VolumetricLight::Low;
     float hazeAmount = 1.0f;
+    float fieldOfView = 70.0f;
+    float mouseSensitivity = 1.0f;
+    float interfaceScale = 0.0f;
+    bool fullscreen = false;
 
     friend bool operator==(const GraphicsSettings&, const GraphicsSettings&) = default;
 };
@@ -67,4 +71,5 @@ SettingsParseResult parseSettings(std::string_view text);
 std::string formatSettings(const GraphicsSettings& settings);
 
 SettingsParseResult loadSettingsFile(const std::string& path);
+bool saveSettingsFile(const std::string& path, const GraphicsSettings& settings);
 }

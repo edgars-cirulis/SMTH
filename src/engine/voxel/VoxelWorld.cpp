@@ -258,14 +258,6 @@ void VoxelWorld::markLightChanged(Int3 coord)
     markNeighboursDirty(coord);
 }
 
-std::size_t VoxelWorld::dirtyChunkCount() const noexcept
-{
-    return static_cast<std::size_t>(std::count_if(meshCandidates.begin(), meshCandidates.end(), [this](Int3 coord) {
-        const VoxelChunk* chunk = findChunk(coord);
-        return chunk && chunk->dirtyMesh();
-    }));
-}
-
 BoxList BlockView::boxes(int x, int y, int z, BoxKind kind)
 {
     const BlockId id = get(x, y, z);

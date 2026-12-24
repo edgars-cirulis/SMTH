@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 
+#include "TempWorld.hpp"
 #include "engine/voxel/BlockPlacement.hpp"
 #include "engine/voxel/BlockShapes.hpp"
 #include "engine/voxel/Blocks.hpp"
@@ -15,7 +16,6 @@
 #include <array>
 #include <cassert>
 #include <cmath>
-#include <filesystem>
 #include <iostream>
 #include <map>
 #include <numbers>
@@ -446,8 +446,7 @@ void testMeshing()
 
 void testPersistence()
 {
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "arkvion_building_blocks_world";
-    std::filesystem::remove_all(folder);
+    const Testing::TempFolder folder("arkvion_building_blocks_world");
     const std::array<BlockId, 6> row{
         withState(Blocks::FirstStairs, makeStairState(South, 1)),       withState(Blocks::FirstSlab, 1),
         withState(Blocks::OakGate, makeGateState(West, true)),          Blocks::Glass,
@@ -456,7 +455,7 @@ void testPersistence()
     int baseX = 0;
     int baseZ = 0;
     {
-        WorldStorage storage(folder);
+        WorldStorage storage(folder.path());
         ChunkManager manager(1);
         manager.setStorage(&storage);
         const Site site = prepareSite(manager);
@@ -470,13 +469,12 @@ void testPersistence()
         assert(storage.flush());
     }
 
-    WorldStorage storage(folder);
+    WorldStorage storage(folder.path());
     ChunkManager manager(1);
     manager.setStorage(&storage);
     manager.initializeStarterWorld();
     for (std::size_t i = 0; i < row.size(); ++i)
         assert(manager.getBlock(baseX + static_cast<int>(i), Site::y, baseZ + 3) == row[i]);
-    std::filesystem::remove_all(folder);
 }
 }
 

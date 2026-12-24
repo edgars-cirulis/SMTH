@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace Engine::Voxel {
@@ -431,11 +432,35 @@ WorldGenerationStats generateColumn(VoxelWorld& world, const OverworldConfig& co
     return stats;
 }
 
-SpawnSite findSpawnSite(const OverworldConfig& config)
+namespace {
+constexpr int kWoodedSpawnRings = 110;
+constexpr int kSpawnRings = 160;
+
+bool isWooded(Biome biome) noexcept
+{
+    return biome == Biome::Forest || biome == Biome::BirchForest || biome == Biome::DarkForest || biome == Biome::Taiga ||
+           biome == Biome::CherryGrove;
+}
+
+bool hasWoodNearby(const TerrainModel& terrain, int x, int z, Biome here)
+{
+    if (isWooded(here))
+        return true;
+    if (here != Biome::Plains && here != Biome::Meadow && here != Biome::Savanna)
+        return false;
+    constexpr int kWalk = 40;
+    for (int dz = -kWalk; dz <= kWalk; dz += kWalk)
+        for (int dx = -kWalk; dx <= kWalk; dx += kWalk)
+            if (isWooded(describeColumn(terrain, x + dx, z + dz, terrain.topSolid(x + dx, z + dz)).biome))
+                return true;
+    return false;
+}
+
+std::optional<SpawnSite> searchSpawnSite(const OverworldConfig& config, int rings, bool wooded)
 {
     const TerrainModel& terrain = terrainModel(config);
     const int sea = config.seaLevel;
-    for (int ring = 0; ring <= 160; ++ring) {
+    for (int ring = 0; ring <= rings; ++ring) {
         for (int j = -ring; j <= ring; ++j) {
             for (int i = -ring; i <= ring; ++i) {
                 if (std::max(std::abs(i), std::abs(j)) != ring)
@@ -474,11 +499,22 @@ SpawnSite findSpawnSite(const OverworldConfig& config)
                         suitable = nearby >= sea + 1 && std::abs(nearby - top) <= (std::abs(dx) <= 6 && std::abs(dz) <= 6 ? 3 : 5);
                     }
                 }
-                if (suitable)
-                    return { x, z };
+                if (suitable && (!wooded || hasWoodNearby(terrain, x, z, info.biome)))
+                    return SpawnSite{ x, z };
             }
         }
     }
-    return { 0, 0 };
+    return std::nullopt;
+}
+}
+
+SpawnSite findSpawnSite(const OverworldConfig& config)
+{
+    std::optional<SpawnSite> site;
+    if (config.woodedSpawn)
+        site = searchSpawnSite(config, kWoodedSpawnRings, true);
+    if (!site)
+        site = searchSpawnSite(config, kSpawnRings, false);
+    return site.value_or(SpawnSite{});
 }
 }

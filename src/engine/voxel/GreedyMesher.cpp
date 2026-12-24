@@ -307,7 +307,7 @@ void emitQuad(VoxelMeshData& mesh, IndexGroups& groups, const Face& face, const 
     const Float3 normal{ n[0], n[1], n[2] };
 
     const BlockDefinition& block = blockDefinition(face.block);
-    const BlockTile tile = quad.axis == 1 ? (face.sign > 0 ? block.top : block.bottom) : block.side;
+    const BlockTile tile = faceTile(block, quad.axis, face.sign);
 
     const float w = float(quad.width);
     const float h = float(quad.height);
@@ -407,7 +407,7 @@ void emitBoxFace(const VoxelChunkSnapshot& snapshot,
     const CornerDepth depth = boundary ? submergedDepth(snapshot, block, axis, sign) : CornerDepth{};
 
     const BlockDefinition& definition = blockDefinition(id);
-    const BlockTile tile = axis == 1 ? (sign > 0 ? definition.top : definition.bottom) : definition.side;
+    const BlockTile tile = faceTile(definition, axis, sign);
 
     const std::array<std::array<int, 2>, 4> corners{ { { boxMin(box, u), boxMin(box, v) },
                                                        { boxMax(box, u), boxMin(box, v) },

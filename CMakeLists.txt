@@ -6,6 +6,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+set(CMAKE_CXX_MODULE_STD OFF)
 
 if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -24,7 +26,7 @@ find_package(Threads REQUIRED)
 
 function(arkvion_configure_target target)
   if (MSVC)
-    target_compile_options(${target} PRIVATE /W4 /permissive- /Zc:__cplusplus /Zc:inline)
+    target_compile_options(${target} PRIVATE /W4 /utf-8 /permissive- /Zc:__cplusplus /Zc:inline)
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
   endif()
@@ -73,6 +75,7 @@ arkvion_configure_target(engine_core)
 add_library(audio_core STATIC
   src/engine/audio/Impact.cpp
   src/engine/audio/SoundSynth.cpp
+  src/engine/audio/VoiceSynth.cpp
   src/engine/audio/SoundBank.cpp
   src/engine/audio/Echo.cpp
   src/engine/audio/Mixer.cpp
@@ -89,8 +92,9 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
     src/engine/render/Wind.cpp
     src/engine/render/Lightning.cpp
     src/engine/render/DebugText.cpp
+    src/engine/render/InterfaceAssets.cpp
+    src/engine/render/InterfaceCanvas.cpp
     src/engine/render/DiagnosticsOverlay.cpp
-    src/engine/render/Hud.cpp
     src/engine/render/MaterialPacking.cpp
     src/engine/render/ShadowCascades.cpp
     src/engine/render/ShadowSchedule.cpp
@@ -102,10 +106,37 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
     src/game/Stride.cpp
     src/game/RoomSense.cpp
     src/game/Soundscape.cpp
+    src/game/Backdrop.cpp
+    src/game/Session.cpp
+    src/game/SessionActions.cpp
+    src/game/SessionScene.cpp
+    src/game/chat/Chat.cpp
+    src/game/chat/Commands.cpp
+    src/game/items/Items.cpp
+    src/game/items/ItemModels.cpp
+    src/game/items/Inventory.cpp
+    src/game/items/Recipes.cpp
+    src/game/survival/Vitals.cpp
+    src/game/survival/Mining.cpp
+    src/game/survival/Containers.cpp
+    src/game/survival/Drops.cpp
+    src/game/survival/Goals.cpp
+    src/game/mobs/Body.cpp
+    src/game/mobs/Creatures.cpp
+    src/game/mobs/MobKinds.cpp
+    src/game/mobs/MobModels.cpp
+    src/game/mobs/Pathfinder.cpp
+    src/game/world/Record.cpp
+    src/game/world/SavedGame.cpp
+    src/game/world/WorldLibrary.cpp
+    src/game/ui/Ui.cpp
+    src/game/ui/GameHud.cpp
+    src/game/ui/PackScreen.cpp
+    src/game/ui/Menus.cpp
   )
   arkvion_configure_target(game_core)
   target_include_directories(game_core SYSTEM PUBLIC external/glm)
-  target_link_libraries(game_core PUBLIC voxel_core audio_core)
+  target_link_libraries(game_core PUBLIC voxel_core engine_core audio_core)
 endif()
 
 if (ARKVION_BUILD_GAME)
@@ -144,6 +175,7 @@ if (ARKVION_BUILD_GAME)
   add_library(engine STATIC
     src/engine/audio/AudioDevice.cpp
     src/engine/gfx/AvatarRenderer.cpp
+    src/engine/gfx/InterfaceTextures.cpp
     src/engine/gfx/BiomeTintMap.cpp
     src/engine/gfx/PrecipitationMap.cpp
     src/engine/gfx/ChunkRenderer.cpp
@@ -229,9 +261,10 @@ if (ARKVION_BUILD_GAME)
   endforeach()
 
   add_custom_target(ARKVIONRuntimeFiles
-    COMMAND ${CMAKE_COMMAND} -E rm -rf "${ARKVION_GAME_DIR}/shaders"
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${ARKVION_GAME_DIR}/shaders" "${ARKVION_GAME_DIR}/interface"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${ARKVION_GAME_DIR}/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy ${SPIRV_FILES} "${ARKVION_GAME_DIR}/shaders"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets/interface" "${ARKVION_GAME_DIR}/interface"
     DEPENDS ${SPIRV_FILES}
     VERBATIM
   )
@@ -288,8 +321,13 @@ if (BUILD_TESTING)
     arkvion_add_test(player_smoke game_core)
     arkvion_add_test(building_tools_smoke game_core)
     arkvion_add_test(soundscape_smoke game_core)
-    arkvion_add_test(hud_layout_smoke game_core)
     arkvion_add_test(material_packing_smoke game_core)
     arkvion_add_test(avatar_smoke game_core)
+    arkvion_add_test(items_smoke game_core)
+    arkvion_add_test(worlds_smoke game_core)
+    arkvion_add_test(creatures_smoke game_core)
+    arkvion_add_test(session_smoke game_core)
+    arkvion_add_test(interface_smoke game_core)
+    target_compile_definitions(interface_smoke PRIVATE ARKVION_INTERFACE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/interface")
   endif()
 endif()

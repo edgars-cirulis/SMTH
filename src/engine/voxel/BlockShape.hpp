@@ -24,6 +24,8 @@ enum class BlockShape : std::uint8_t {
     Sign,
     Banner,
     Beam,
+    Bed,
+    Farmland,
 };
 
 enum class BlockCategory : std::uint8_t {

@@ -1,5 +1,6 @@
 #include "Uploader.hpp"
 
+#include "Commands.hpp"
 #include "VulkanCheck.hpp"
 
 #include <cstring>
@@ -108,6 +109,21 @@ void Uploader::toVolume(VkImage image, std::uint32_t width, std::uint32_t height
     barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     context.barrier(staged.cmd, { &barrier, 1 });
+}
+
+void Uploader::toImage(VkImage image, std::uint32_t mip, VkExtent2D size, std::span<const std::byte> pixels)
+{
+    const Staged staged = stage(pixels.size());
+    std::memcpy(staged.data, pixels.data(), pixels.size());
+    const VkImageSubresourceRange level{ VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, 0, 1 };
+    const VkImageMemoryBarrier2 before = transition(image, {}, kAsCopyTarget, level);
+    context.barrier(staged.cmd, { &before, 1 });
+    const VkBufferImageCopy region{ .bufferOffset = staged.offset,
+                                    .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1 },
+                                    .imageExtent = { size.width, size.height, 1 } };
+    vkCmdCopyBufferToImage(staged.cmd, staged.buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    const VkImageMemoryBarrier2 after = transition(image, kAsCopyTarget, kAsTexture, level);
+    context.barrier(staged.cmd, { &after, 1 });
 }
 
 void Uploader::submit()

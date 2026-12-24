@@ -2,9 +2,19 @@
 
 #include "KeyPress.hpp"
 
+#include <cstddef>
+#include <string>
+#include <vector>
+
 struct GLFWwindow;
 
 namespace Engine::Platform {
+struct KeyEvent {
+    int key = 0;
+    bool repeated = false;
+    std::size_t lettersBefore = 0;
+};
+
 class Input {
    public:
     explicit Input(GLFWwindow* window);
@@ -24,10 +34,12 @@ class Input {
     double scrollNotches() const noexcept { return scroll; }
 
     void setMenuOpen(bool open);
-    bool menuClicked() const noexcept { return menuClick; }
     double cursorX() const noexcept { return cursorXPixels; }
     double cursorY() const noexcept { return cursorYPixels; }
-    bool escapePressed() const noexcept { return escapeEdge; }
+
+    const std::vector<KeyEvent>& keysPressed() const noexcept { return keys; }
+    const std::u32string& typed() const noexcept { return characters; }
+    std::string clipboard() const;
 
    private:
     void setMouseCaptured(bool shouldCapture);
@@ -45,11 +57,11 @@ class Input {
     bool rightHeld = false;
     bool middleClick = false;
     bool menu = false;
-    bool menuClick = false;
-    bool escapeEdge = false;
     double cursorXPixels = 0.0;
     double cursorYPixels = 0.0;
     double scroll = 0.0;
+    std::vector<KeyEvent> keys;
+    std::u32string characters;
     KeyPress escapePress;
     KeyPress leftPress;
     KeyPress rightPress;

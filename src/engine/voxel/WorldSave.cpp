@@ -159,7 +159,7 @@ std::optional<WorldSave> loadWorldSave(const std::filesystem::path& path, std::u
         throw fail("it is not a world save");
 
     std::size_t at = kMagic.size();
-    if (const std::uint32_t version = takeBytes(data, at, 4); version != kVersion) {
+    if (const auto version = static_cast<std::uint32_t>(takeBytes(data, at, 4)); version != kVersion) {
         if (version < kVersion)
             throw OutdatedWorldSave("Cannot load " + path.string() + ": it was made for an older version of the terrain");
         throw fail("it was written by a newer version of the game");

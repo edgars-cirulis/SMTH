@@ -17,10 +17,15 @@ struct Point {
     float y = 0.0f;
 };
 
+enum class OverlayKind { Solid, Letters, Panel, Glow, Surface };
+
 struct OverlayVertex {
     float x = 0.0f;
     float y = 0.0f;
+    float u = 0.0f;
+    float v = 0.0f;
     Color color;
+    std::array<float, 4> shape{};
 };
 
 class OverlayCanvas {
@@ -29,9 +34,10 @@ class OverlayCanvas {
     void quad(const std::array<Point, 4>& corners, Color color);
     void text(float x, float y, std::string_view text, float scale, Color color);
 
+    void clear() noexcept { triangles.clear(); }
     const std::vector<OverlayVertex>& vertices() const noexcept { return triangles; }
 
-   private:
+   protected:
     std::vector<OverlayVertex> triangles;
 };
 }

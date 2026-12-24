@@ -52,9 +52,16 @@ double cryptScore(const TerrainModel& terrain, int x0, int z0, int width, int de
     return score + 10.0 * (highest - lowest) + 0.2 * std::sqrt(dx * dx + dz * dz);
 }
 
+DungeonBlueprint cryptOf(const OverworldConfig& config)
+{
+    return config.grandCrypt ? makeGrandCryptBlueprint() : makeCryptBlueprint();
+}
+
 void placeCrypt(VoxelWorld& world, const StarterPlan& plan, StarterWorldStats& stats)
 {
-    const DungeonBlueprint crypt = makeCryptBlueprint();
+    const DungeonBlueprint crypt = cryptOf(plan.config);
+    const auto built = [&crypt](int x, int z) { return crypt.layout[static_cast<std::size_t>(z)][static_cast<std::size_t>(x)] != ' '; };
+    const auto stepped = [&crypt](int x, int z) { return crypt.layout[static_cast<std::size_t>(z)][static_cast<std::size_t>(x)] == '/'; };
     const int x0 = plan.cryptX;
     const int z0 = plan.cryptZ;
     const int x1 = x0 + crypt.width() - 1;
@@ -63,19 +70,29 @@ void placeCrypt(VoxelWorld& world, const StarterPlan& plan, StarterWorldStats& s
     int highestGround = WorldMinY;
     for (int z = z0; z <= z1; ++z)
         for (int x = x0; x <= x1; ++x)
-            highestGround = std::max(highestGround, groundHeight(world, x, z));
+            if (built(x - x0, z - z0))
+                highestGround = std::max(highestGround, groundHeight(world, x, z));
     stats.cryptFloorY = highestGround + 1;
 
     for (int z = z0; z <= z1; ++z) {
         for (int x = x0; x <= x1; ++x) {
-            for (int y = groundHeight(world, x, z, stats.cryptFloorY - 1) + 1; y < stats.cryptFloorY; ++y)
+            if (!built(x - x0, z - z0))
+                continue;
+            const int ground = groundHeight(world, x, z, stats.cryptFloorY - 1);
+            const int below = stepped(x - x0, z - z0) ? z - z1 + 5 : 0;
+            if (below > 0 && ground >= stats.cryptFloorY - below)
+                continue;
+            for (int y = ground + 1; y < stats.cryptFloorY - below; ++y)
                 world.setBlock(x, y, z, Blocks::Stone);
-            for (int y = stats.cryptFloorY; y <= stats.cryptFloorY + crypt.wallHeight + 1; ++y)
+            for (int y = stats.cryptFloorY - below; y <= stats.cryptFloorY + crypt.wallHeight + 2; ++y)
                 world.setBlock(x, y, z, Air);
         }
     }
 
     stats.cryptBlocksPlaced = buildDungeon(world, crypt, { x0, stats.cryptFloorY, z0 });
+    stats.throne = dungeonThrone(crypt, { x0, stats.cryptFloorY, z0 });
+    stats.cryptWidth = crypt.width();
+    stats.cryptDepth = crypt.depth();
 }
 
 void prepareSpawn(VoxelWorld& world, StarterWorldStats& stats)
@@ -113,7 +130,7 @@ StarterPlan planStarterWorld(const OverworldConfig& base)
     plan.spawnZ = site.z;
 
     const TerrainModel& terrain = terrainModel(plan.config);
-    const DungeonBlueprint crypt = makeCryptBlueprint();
+    const DungeonBlueprint crypt = cryptOf(plan.config);
     const int spawnColumnX = floorDiv(site.x, ChunkSize);
     const int spawnColumnZ = floorDiv(site.z, ChunkSize);
     const int minX = (spawnColumnX - kStarterRadius) * ChunkSize + 2;

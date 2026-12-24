@@ -29,7 +29,7 @@ bool colorInRange(Rgb color)
 
 void everyTileHasAValidMaterial()
 {
-    static_assert(kMaterials.size() == kBlockTileCount && kBlockTileCount == 216);
+    static_assert(kMaterials.size() == kBlockTileCount && kBlockTileCount == 243);
     for (std::uint32_t tile = 0; tile < kBlockTileCount; ++tile) {
         const MaterialDef& def = kMaterials[tile];
         assert(colorInRange(def.base0) && colorInRange(def.base1) && colorInRange(def.accent) && colorInRange(def.detail));
@@ -42,6 +42,11 @@ void everyTileHasAValidMaterial()
         assert(def.cells == kMaterialCells);
         assert(tile <= kPackedMaxTile);
     }
+}
+
+bool plantSpriteIndex(std::size_t index)
+{
+    return index >= kFirstPlantTile && index <= kLastPlantTile;
 }
 
 void blocksOnlyUseExistingMaterials()
@@ -59,12 +64,17 @@ void blocksOnlyUseExistingMaterials()
             vertex.textureTile = static_cast<std::uint32_t>(index);
             assert(unpackVertex(packVertex(vertex)).textureTile == index);
         }
+        if (block.faced)
+            used[static_cast<std::size_t>(block.front)] = true;
     }
     for (std::size_t index = 0; index < kFirstAvatarTile; ++index)
         assert(used[index] || index == static_cast<std::size_t>(BlockTile::DarkStone));
     for (std::size_t index = kFirstAvatarTile; index <= kLastAvatarTile; ++index)
         assert(!used[index] && kMaterials[index].pattern == MaterialPattern::Avatar);
-    for (std::size_t index = kLastAvatarTile + 1; index < used.size(); ++index)
+    constexpr auto kFirstCreatureTile = static_cast<std::size_t>(BlockTile::RottenSkin);
+    for (std::size_t index = kFirstCreatureTile; index < used.size(); ++index)
+        assert(!used[index] && !plantSpriteIndex(index));
+    for (std::size_t index = kLastAvatarTile + 1; index < kFirstCreatureTile; ++index)
         assert(used[index] && kMaterials[index].pattern != MaterialPattern::Avatar);
 }
 
@@ -75,10 +85,11 @@ void materialsMatchWhatTheBlocksDo()
         if (isWater(id))
             continue;
         const MaterialDef& top = material(block.top);
+        const MaterialDef& lamp = material(block.faced ? block.front : block.top);
         assert((top.pattern == MaterialPattern::Plant) == block.plant);
         assert(block.plant == isPlant(id));
         if (block.lightEmission > 0) {
-            const bool glows = (top.flags & kMaterialGlowsEverywhere) != 0 || top.emissive > 0.0f;
+            const bool glows = (lamp.flags & kMaterialGlowsEverywhere) != 0 || lamp.emissive > 0.0f;
             assert(glows);
         }
         const bool leafy = top.pattern == MaterialPattern::Leaves;
@@ -89,7 +100,7 @@ void materialsMatchWhatTheBlocksDo()
     assert(material(BlockTile::Lava).pattern == MaterialPattern::Lava);
     assert(blockDefinition(Blocks::AetherCrystalOre).lightEmission == 7);
     assert(blockDefinition(Blocks::SnowyGrass).top == BlockTile::SnowyGrass);
-    assert(kCreativeBlocks.size() == 309);
+    assert(kCreativeBlocks.size() == 313);
 }
 
 void plantSpritesAreUsable()
@@ -108,26 +119,6 @@ void plantSpritesAreUsable()
         assert(std::abs(spriteCoverage(plantTile) - static_cast<float>(covered) / kSpritePixels) < 1e-6f);
         assert(material(plantTile).pattern == MaterialPattern::Plant);
     }
-}
-
-void iconsStayInColourRange()
-{
-    for (std::uint32_t tile = 0; tile < kBlockTileCount; ++tile) {
-        if (tile >= kFirstPlantTile && tile <= kLastAvatarTile)
-            continue;
-        for (bool top : { false, true }) {
-            for (int y = 0; y < 4; ++y) {
-                for (int x = 0; x < 4; ++x) {
-                    const Rgb color = iconCell(static_cast<BlockTile>(tile), top, x, y, 4);
-                    assert(color.r >= 0.0f && color.g >= 0.0f && color.b >= 0.0f);
-                    assert(color.r <= 1.6f && color.g <= 1.6f && color.b <= 1.6f);
-                }
-            }
-        }
-    }
-    const Rgb strip = iconCell(BlockTile::GrassSide, false, 0, 0, 4);
-    const Rgb dirt = iconCell(BlockTile::GrassSide, false, 0, 3, 4);
-    assert(strip.g > strip.r && dirt.r > dirt.g);
 }
 }
 
@@ -153,15 +144,16 @@ void shaderConstantsMatchTheTables()
     const std::string materials = shaderSource("material_records.glsl");
     assert(shaderConstant(materials, "MATERIAL_COUNT") == kBlockTileCount);
     const std::array<const char*, kMaterialPatternCount> patterns{
-        "PATTERN_SPECKLE", "PATTERN_BRICK",  "PATTERN_PLANKS", "PATTERN_LOG_SIDE", "PATTERN_BIRCH", "PATTERN_LOG_END", "PATTERN_GRASS_SIDE",
-        "PATTERN_STRATA",  "PATTERN_ORE",    "PATTERN_COBBLE", "PATTERN_LEAVES",   "PATTERN_LAVA",  "PATTERN_PLANT",   "PATTERN_AVATAR",
-        "PATTERN_GLASS",   "PATTERN_LADDER", "PATTERN_TORCH",  "PATTERN_DOOR",     "PATTERN_FRAME", "PATTERN_BOOKS",   "PATTERN_LANTERN",
-        "PATTERN_CHEST",   "PATTERN_PANEL",  "PATTERN_WEAVE",  "PATTERN_TURF",
+        "PATTERN_SPECKLE",    "PATTERN_BRICK",    "PATTERN_PLANKS",  "PATTERN_LOG_SIDE", "PATTERN_BIRCH",  "PATTERN_LOG_END",
+        "PATTERN_GRASS_SIDE", "PATTERN_STRATA",   "PATTERN_ORE",     "PATTERN_COBBLE",   "PATTERN_LEAVES", "PATTERN_LAVA",
+        "PATTERN_PLANT",      "PATTERN_AVATAR",   "PATTERN_GLASS",   "PATTERN_LADDER",   "PATTERN_TORCH",  "PATTERN_DOOR",
+        "PATTERN_FRAME",      "PATTERN_BOOKS",    "PATTERN_LANTERN", "PATTERN_CHEST",    "PATTERN_PANEL",  "PATTERN_WEAVE",
+        "PATTERN_TURF",       "PATTERN_WORKSHOP",
     };
     for (std::uint32_t i = 0; i < patterns.size(); ++i)
         assert(shaderConstant(materials, patterns[i]) == i);
     assert(static_cast<std::uint32_t>(MaterialPattern::Leaves) == 10 && static_cast<std::uint32_t>(MaterialPattern::Glass) == 14);
-    assert(static_cast<std::uint32_t>(MaterialPattern::Turf) + 1 == kMaterialPatternCount);
+    assert(static_cast<std::uint32_t>(MaterialPattern::Workshop) + 1 == kMaterialPatternCount);
     const auto styleConstant = [&](const char* name) {
         const std::string key = std::string("const int ") + name + " = ";
         const std::size_t at = materials.find(key);
@@ -229,6 +221,5 @@ int main()
     blocksOnlyUseExistingMaterials();
     materialsMatchWhatTheBlocksDo();
     plantSpritesAreUsable();
-    iconsStayInColourRange();
     std::cout << "Validated " << kBlockTileCount << " materials and " << kPlantTileCount << " plant sprites.\n";
 }

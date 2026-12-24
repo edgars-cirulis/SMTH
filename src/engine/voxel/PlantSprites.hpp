@@ -252,6 +252,45 @@ constexpr PlantSprite bush()
     return sprite;
 }
 
+constexpr PlantSprite wheat(int height, bool ears)
+{
+    PlantSprite sprite;
+    std::uint32_t state = 97u + static_cast<std::uint32_t>(height);
+    for (int stalk = 0; stalk < 6; ++stalk) {
+        const int x = 1 + stalk * 5 / 2 + static_cast<int>(nextRandom(state) % 2);
+        const int top = height - static_cast<int>(nextRandom(state) % 3);
+        for (int y = 0; y < top; ++y)
+            sprite.set(x, y, y < top / 2 ? kShade : kBase);
+        if (!ears) {
+            sprite.set(x + 1, top - 2, kBase);
+            continue;
+        }
+        for (int y = top - 5; y < top; ++y) {
+            sprite.set(x, y, kAccent);
+            sprite.set(x + (y % 2 == 0 ? 1 : -1), y, kDetail);
+        }
+    }
+    return sprite;
+}
+
+constexpr PlantSprite sapling()
+{
+    PlantSprite sprite;
+    std::uint32_t state = 409u;
+    for (int y = 0; y < 6; ++y)
+        sprite.set(7 + (y > 3 ? 1 : 0), y, kAccent);
+    for (int y = 4; y < 14; ++y) {
+        for (int x = 2; x < 14; ++x) {
+            const int dx = x - 8;
+            const int dy = y - 9;
+            if (dx * dx + dy * dy > 22 || nextRandom(state) % 7 == 0)
+                continue;
+            sprite.set(x, y, nextRandom(state) % 3 == 0 ? kShade : kBase);
+        }
+    }
+    return sprite;
+}
+
 constexpr PlantSprite heather()
 {
     PlantSprite sprite;
@@ -289,6 +328,10 @@ inline constexpr std::array<PlantSprite, kPlantTileCount> kPlantSprites{
     detail::sugarCane(),
     detail::bush(),
     detail::heather(),
+    detail::wheat(6, false),
+    detail::wheat(11, false),
+    detail::wheat(15, true),
+    detail::sapling(),
 };
 
 constexpr const PlantSprite& plantSprite(BlockTile tile)

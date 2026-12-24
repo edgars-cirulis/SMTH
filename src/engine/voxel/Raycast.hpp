@@ -3,6 +3,7 @@
 #include "BlockShape.hpp"
 #include "VoxelTypes.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>

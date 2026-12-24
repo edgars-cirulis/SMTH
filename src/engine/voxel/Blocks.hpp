@@ -100,15 +100,6 @@ inline constexpr BlockId FirstPlant = ShortGrass;
 inline constexpr BlockId LastPlant = Heather;
 }
 
-constexpr bool isPlant(BlockId id) noexcept
-{
-    return id >= Blocks::FirstPlant && id <= Blocks::LastPlant;
-}
-constexpr bool isOpenCell(BlockId id) noexcept
-{
-    return id == Air || isPlant(id);
-}
-
 constexpr bool isWater(BlockId id) noexcept
 {
     return id == Blocks::Water || (id >= Blocks::FlowingWater1 && id <= Blocks::FallingWater);
@@ -151,6 +142,8 @@ struct BlockDefinition {
     BlockId full = 0;
     BlockCategory category = BlockCategory::Hidden;
     bool cutout = false;
+    BlockTile front{};
+    bool faced = false;
 
     constexpr bool castsAmbientOcclusion() const { return solid && occludesFaces; }
     constexpr bool isShaped() const { return shape != BlockShape::Cube && shape != BlockShape::Plant; }
@@ -285,7 +278,7 @@ constexpr BlockCategory legacyCategory(BlockId id)
 {
     if (id == Air || (id >= Blocks::FlowingWater1 && id <= Blocks::FallingWater))
         return BlockCategory::Hidden;
-    if (isPlant(id))
+    if (id >= Blocks::FirstPlant && id <= Blocks::LastPlant)
         return BlockCategory::Plants;
     switch (id) {
         case Blocks::Wood:
@@ -555,6 +548,10 @@ inline constexpr std::size_t kSignStates = 4;
 inline constexpr std::size_t kBannerStates = 4;
 inline constexpr std::size_t kBeamStates = 4;
 inline constexpr std::size_t kLanternStates = 2;
+inline constexpr std::size_t kFurnaceStates = 8;
+inline constexpr std::size_t kBedStates = 8;
+inline constexpr std::size_t kFarmlandStates = 2;
+inline constexpr std::size_t kWheatStates = 3;
 
 inline constexpr BlockId kFirstSlab = static_cast<BlockId>(kFirstCube + kCubeCount);
 inline constexpr BlockId kFirstStairs = static_cast<BlockId>(kFirstSlab + kFamilies.size() * kSlabStates);
@@ -572,7 +569,13 @@ inline constexpr BlockId kChest = static_cast<BlockId>(kFirstLantern + kLanternS
 inline constexpr BlockId kFirstSign = static_cast<BlockId>(kChest + 1);
 inline constexpr BlockId kFirstBanner = static_cast<BlockId>(kFirstSign + kWoods.size() * kSignStates);
 inline constexpr BlockId kFirstBeam = static_cast<BlockId>(kFirstBanner + kColorCount * kBannerStates);
-inline constexpr std::size_t kBlockCount = kFirstBeam + kWoods.size() * kBeamStates;
+inline constexpr BlockId kCraftingTable = static_cast<BlockId>(kFirstBeam + kWoods.size() * kBeamStates);
+inline constexpr BlockId kFirstFurnace = static_cast<BlockId>(kCraftingTable + 1);
+inline constexpr BlockId kFirstBed = static_cast<BlockId>(kFirstFurnace + kFurnaceStates);
+inline constexpr BlockId kFirstFarmland = static_cast<BlockId>(kFirstBed + kBedStates);
+inline constexpr BlockId kFirstWheat = static_cast<BlockId>(kFirstFarmland + kFarmlandStates);
+inline constexpr BlockId kSapling = static_cast<BlockId>(kFirstWheat + kWheatStates);
+inline constexpr std::size_t kBlockCount = kSapling + 1;
 
 constexpr BlockDefinition shapedBlock(std::string_view name,
                                       BlockShape shape,
@@ -761,6 +764,51 @@ constexpr std::array<BlockDefinition, kBlockCount> buildBlockTable()
         def.item = kChest;
         table[kChest] = def;
     }
+    {
+        BlockDefinition def = cube("crafting_table", BlockTile::CraftingSide);
+        def.top = BlockTile::CraftingTop;
+        def.bottom = BlockTile::OakPlanks;
+        def.item = kCraftingTable;
+        def.category = BlockCategory::Utility;
+        table[kCraftingTable] = def;
+    }
+    for (std::size_t state = 0; state < kFurnaceStates; ++state) {
+        const bool lit = (state & 4u) != 0;
+        BlockDefinition def = cube("furnace", BlockTile::PolishedAndesite);
+        def.front = lit ? BlockTile::FurnaceLit : BlockTile::FurnaceFront;
+        def.faced = true;
+        def.state = static_cast<std::uint8_t>(state);
+        def.lightEmission = lit ? 13 : 0;
+        def.item = kFirstFurnace;
+        def.category = state == 0 ? BlockCategory::Utility : BlockCategory::Hidden;
+        table[kFirstFurnace + state] = def;
+    }
+    for (std::size_t state = 0; state < kBedStates; ++state) {
+        const bool head = (state & 4u) != 0;
+        BlockDefinition def =
+            shapedBlock("bed", BlockShape::Bed, static_cast<std::uint8_t>(state), head ? BlockTile::BedHead : BlockTile::BedFoot,
+                        BlockTile::BedSide, BlockTile::OakPlanks, 0, state == 0 ? BlockCategory::Utility : BlockCategory::Hidden);
+        def.item = kFirstBed;
+        table[kFirstBed + state] = def;
+    }
+    for (std::size_t state = 0; state < kFarmlandStates; ++state) {
+        BlockDefinition def = shapedBlock("farmland", BlockShape::Farmland, static_cast<std::uint8_t>(state), BlockTile::Farmland,
+                                          BlockTile::Dirt, BlockTile::Dirt, kPartialLight, BlockCategory::Hidden);
+        def.item = kFirstFarmland;
+        table[kFirstFarmland + state] = def;
+    }
+    for (std::size_t state = 0; state < kWheatStates; ++state) {
+        BlockDefinition def = plantBlock("wheat", static_cast<BlockTile>(static_cast<std::uint32_t>(BlockTile::WheatSprout) + state));
+        def.state = static_cast<std::uint8_t>(state);
+        def.item = kFirstWheat;
+        table[kFirstWheat + state] = def;
+    }
+    {
+        BlockDefinition def = plantBlock("sapling", BlockTile::Sapling);
+        def.item = kSapling;
+        def.category = BlockCategory::Plants;
+        table[kSapling] = def;
+    }
     return table;
 }
 
@@ -806,6 +854,13 @@ inline constexpr BlockId WhiteBanner = detail::kFirstBanner;
 inline constexpr BlockId FirstBanner = detail::kFirstBanner;
 inline constexpr BlockId OakBeam = detail::kFirstBeam;
 inline constexpr BlockId FirstBeam = detail::kFirstBeam;
+inline constexpr BlockId CraftingTable = detail::kCraftingTable;
+inline constexpr BlockId Furnace = detail::kFirstFurnace;
+inline constexpr BlockId Bed = detail::kFirstBed;
+inline constexpr BlockId Farmland = detail::kFirstFarmland;
+inline constexpr BlockId Wheat = detail::kFirstWheat;
+inline constexpr BlockId RipeWheat = static_cast<BlockId>(detail::kFirstWheat + detail::kWheatStates - 1);
+inline constexpr BlockId Sapling = detail::kSapling;
 }
 
 constexpr bool isRegisteredBlock(BlockId id)
@@ -816,6 +871,40 @@ constexpr bool isRegisteredBlock(BlockId id)
 constexpr const BlockDefinition& blockDefinition(BlockId id)
 {
     return detail::kBlockTable[isRegisteredBlock(id) ? id : Air];
+}
+
+constexpr bool isPlant(BlockId id) noexcept
+{
+    return blockDefinition(id).plant;
+}
+constexpr bool isOpenCell(BlockId id) noexcept
+{
+    return id == Air || isPlant(id);
+}
+constexpr bool isWheat(BlockId id) noexcept
+{
+    return id >= Blocks::Wheat && id <= Blocks::RipeWheat;
+}
+constexpr bool isFurnace(BlockId id) noexcept
+{
+    return id >= Blocks::Furnace && id < Blocks::Furnace + detail::kFurnaceStates;
+}
+constexpr bool isBed(BlockId id) noexcept
+{
+    return blockDefinition(id).shape == BlockShape::Bed;
+}
+constexpr bool isFarmland(BlockId id) noexcept
+{
+    return blockDefinition(id).shape == BlockShape::Farmland;
+}
+constexpr BlockTile faceTile(const BlockDefinition& block, int axis, int sign) noexcept
+{
+    if (axis == 1)
+        return sign > 0 ? block.top : block.bottom;
+    if (!block.faced)
+        return block.side;
+    const std::uint8_t facing = axis == 0 ? (sign > 0 ? East : West) : (sign > 0 ? South : North);
+    return (block.state & 3u) == facing ? block.front : block.side;
 }
 
 constexpr bool isShaped(BlockId id)
@@ -873,7 +962,7 @@ struct CreativeTab {
 };
 
 inline constexpr std::array<CreativeTab, kCategoryCount> kCreativeTabs = [] {
-    constexpr std::array<std::string_view, kCategoryCount> names{ "NATURAL", "WOOD", "STONE", "COLOR", "SHAPES", "UTILITY", "PLANTS" };
+    constexpr std::array<std::string_view, kCategoryCount> names{ "Natural", "Wood", "Stone", "Color", "Shapes", "Utility", "Plants" };
     std::array<CreativeTab, kCategoryCount> tabs{};
     std::size_t first = 0;
     for (std::size_t category = 0; category < kCategoryCount; ++category) {
@@ -890,6 +979,6 @@ inline constexpr std::array<CreativeTab, kCategoryCount> kCreativeTabs = [] {
 constexpr bool canSupportPlant(BlockId id)
 {
     const BlockDefinition& definition = blockDefinition(id);
-    return definition.solid && definition.occludesFaces;
+    return definition.solid && (definition.occludesFaces || definition.shape == BlockShape::Farmland);
 }
 }

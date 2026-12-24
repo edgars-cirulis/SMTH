@@ -158,7 +158,6 @@ class Builder {
 
     int width() const noexcept { return piece.width; }
     int depth() const noexcept { return piece.depth; }
-    int ground() const noexcept { return piece.groundY; }
     std::uint8_t dir(int local) const noexcept { return static_cast<std::uint8_t>((piece.facing + local) & 3); }
     int worldX(int u, int v) const noexcept { return piece.anchorX + u * rightX - v * frontX; }
     int worldZ(int u, int v) const noexcept { return piece.anchorZ + u * rightZ - v * frontZ; }
@@ -292,6 +291,13 @@ void furnishTable(const Builder& b, const Palette& palette, int u, int v)
     b.put(u, 1, v + 1, stairsOf(palette.plankFamily, b.dir(2)));
 }
 
+void furnishBed(const Builder& b, int u, int h, int v)
+{
+    const std::uint8_t towardsWall = b.dir(2);
+    b.put(u, h, v, withState(Blocks::Bed, towardsWall));
+    b.put(u, h, v + 1, withState(Blocks::Bed, static_cast<std::uint8_t>(towardsWall | 4u)));
+}
+
 void buildHouse(const Builder& b, const Palette& palette, const VillagePiece& piece, Random& random, const HouseShape& shape, bool chimney)
 {
     const int w = b.width();
@@ -345,8 +351,8 @@ void buildHouse(const Builder& b, const Palette& palette, const VillagePiece& pi
         b.box(1, 4, 1, w - 2, 4, d - 2, palette.floor);
         b.put(1, 4, d - 2, Air);
         b.box(1, 1, d - 2, 1, 5, d - 2, ladderOf(b.dir(0)));
-        b.put(w - 2, 5, d - 2, kRedWool);
-        b.put(w - 2, 5, d - 3, kWhiteWool);
+        furnishBed(b, w - 2, 5, d - 3);
+        b.put(w - 3, 1, d - 2, Blocks::Chest);
         b.put(2, 6, d - 2, torchOf(b.dir(0)));
         b.put(w - 3, 6, d - 2, torchOf(b.dir(0)));
         b.put(2, 3, d - 2, torchOf(b.dir(0)));
@@ -356,8 +362,7 @@ void buildHouse(const Builder& b, const Palette& palette, const VillagePiece& pi
     }
 
     if (random.chance(0.8f)) {
-        b.put(1, 1, d - 2, kWhiteWool);
-        b.put(1, 1, d - 3, random.chance(0.5f) ? kRedWool : kBlueWool);
+        furnishBed(b, 1, 1, d - 3);
     }
     if (chimney) {
         const int top = wh + 3;
@@ -366,9 +371,9 @@ void buildHouse(const Builder& b, const Palette& palette, const VillagePiece& pi
     }
     furnishTable(b, palette, w - 2, 1);
     if (random.chance(0.6f))
-        b.box(1, 1, 1, 1, 2, 1, kBookshelf);
-    if (random.chance(0.4f))
-        b.put(1, 1, 2, kHayBale);
+        b.put(1, 1, 1, Blocks::Chest);
+    else
+        b.put(1, 1, 1, Blocks::CraftingTable);
     b.put(2, 3, d - 2, torchOf(b.dir(0)));
     if (w - 3 != 2 && !chimney)
         b.put(w - 3, 3, d - 2, torchOf(b.dir(0)));

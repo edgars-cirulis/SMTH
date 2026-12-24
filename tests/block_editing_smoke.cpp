@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 
+#include "TempWorld.hpp"
 #include "engine/voxel/Blocks.hpp"
 #include "engine/voxel/ChunkManager.hpp"
 #include "engine/voxel/GreedyMesher.hpp"
@@ -90,15 +91,14 @@ void discard(const std::filesystem::path& file)
     std::filesystem::remove(file, ignored);
 }
 
-void testPersistence(const std::filesystem::path& folder)
+void testPersistence()
 {
-    std::filesystem::remove_all(folder);
-
+    const Testing::TempFolder folder("csos_block_editing_world");
     int groundY = WorldMaxY;
     int originX = 0;
     int originZ = 0;
     {
-        WorldStorage storage(folder);
+        WorldStorage storage(folder.path());
         ChunkManager manager(1);
         manager.setStorage(&storage);
         const StarterWorldStats stats = manager.initializeStarterWorld();
@@ -134,7 +134,7 @@ void testPersistence(const std::filesystem::path& folder)
         assert(storage.flush());
     }
 
-    WorldStorage storage(folder);
+    WorldStorage storage(folder.path());
     ChunkManager manager(1);
     manager.setStorage(&storage);
     manager.initializeStarterWorld();
@@ -144,7 +144,6 @@ void testPersistence(const std::filesystem::path& folder)
     manager.loadAround({ floorDiv(originX, ChunkSize) + 10, 0, floorDiv(originZ, ChunkSize) }, 1);
     assert(manager.getBlock(originX + 165, 120, originZ + 5) == Blocks::Sand);
     assert(manager.unsavedColumns() == 0 && manager.editCount() == 0);
-    std::filesystem::remove_all(folder);
 }
 
 void makeLegacySave(const std::filesystem::path& file)
@@ -322,7 +321,7 @@ int main()
     testDiagonalNeighbour();
     testEditedChunksJumpTheQueue();
     const std::filesystem::path file = std::filesystem::temp_directory_path() / "csos_block_editing_smoke.sav";
-    testPersistence(std::filesystem::temp_directory_path() / "csos_block_editing_world");
+    testPersistence();
     testDamagedSaves(file);
     testOutdatedSave(file);
     testEncodeThenWrite(file);

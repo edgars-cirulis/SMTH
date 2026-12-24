@@ -87,16 +87,12 @@ void OverlayCanvas::rect(float x, float y, float width, float height, Color colo
     if (width <= 0.0f || height <= 0.0f)
         return;
 
-    const OverlayVertex topLeft{ x, y, color };
-    const OverlayVertex topRight{ x + width, y, color };
-    const OverlayVertex bottomRight{ x + width, y + height, color };
-    const OverlayVertex bottomLeft{ x, y + height, color };
-    triangles.insert(triangles.end(), { topLeft, topRight, bottomRight, topLeft, bottomRight, bottomLeft });
+    quad({ Point{ x, y }, { x + width, y }, { x + width, y + height }, { x, y + height } }, color);
 }
 
 void OverlayCanvas::quad(const std::array<Point, 4>& corners, Color color)
 {
-    const auto vertex = [&](std::size_t i) { return OverlayVertex{ corners[i].x, corners[i].y, color }; };
+    const auto vertex = [&](std::size_t i) { return OverlayVertex{ .x = corners[i].x, .y = corners[i].y, .color = color }; };
     triangles.insert(triangles.end(), { vertex(0), vertex(1), vertex(2), vertex(0), vertex(2), vertex(3) });
 }
 

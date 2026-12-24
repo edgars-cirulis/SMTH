@@ -121,6 +121,8 @@ void Player::spawn(const glm::dvec3& eyePosition, float yaw, float pitch, bool f
     isFlying = flying;
     jumpDelay = flyTapTimer = sprintTapTimer = 0;
     stepLag = 0.0;
+    fallen = landing = 0.0;
+    leapt = false;
     jumpPress = {};
     forwardPress = {};
 }
@@ -234,13 +236,13 @@ double Player::clearDistance(int axis, double distance, const BoxQuery& boxes) c
 {
     if (distance == 0.0)
         return 0.0;
-    const glm::dvec3 low = feet - glm::dvec3(kHalfWidth, 0.0, kHalfWidth);
-    const glm::dvec3 high = feet + glm::dvec3(kHalfWidth, bodyHeight(), kHalfWidth);
+    const std::array<double, 3> low{ feet.x - kHalfWidth, feet.y, feet.z - kHalfWidth };
+    const std::array<double, 3> high{ feet.x + kHalfWidth, feet.y + bodyHeight(), feet.z + kHalfWidth };
     const auto a = static_cast<std::size_t>(axis);
     const auto b = static_cast<std::size_t>((axis + 1) % 3);
     const auto c = static_cast<std::size_t>((axis + 2) % 3);
-    const std::array<int, 3> lowCell{ blockAt(low.x + kEpsilon), blockAt(low.y + kEpsilon) - 1, blockAt(low.z + kEpsilon) };
-    const std::array<int, 3> highCell{ blockAt(high.x - kEpsilon), blockAt(high.y - kEpsilon), blockAt(high.z - kEpsilon) };
+    const std::array<int, 3> lowCell{ blockAt(low[0] + kEpsilon), blockAt(low[1] + kEpsilon) - 1, blockAt(low[2] + kEpsilon) };
+    const std::array<int, 3> highCell{ blockAt(high[0] - kEpsilon), blockAt(high[1] - kEpsilon), blockAt(high[2] - kEpsilon) };
 
     std::array<int, 3> from = lowCell;
     std::array<int, 3> to = highCell;
@@ -413,7 +415,7 @@ void Player::tick(const MoveInput& input, const Surroundings& around)
     if (flyTapTimer > 0)
         --flyTapTimer;
     if (jumpPress(input.jump)) {
-        if (flyTapTimer > 0) {
+        if (flyTapTimer > 0 && flightAllowed) {
             isFlying = !isFlying;
             flyTapTimer = 0;
         } else {
@@ -448,14 +450,14 @@ void Player::tick(const MoveInput& input, const Surroundings& around)
     const bool movingForward = input.forward && !input.back;
     if (sprintTapTimer > 0)
         --sprintTapTimer;
-    bool wantsSprint = input.sprint;
+    bool wantsSprint = input.sprint && sprintAllowed;
     if (forwardPress(input.forward)) {
-        wantsSprint |= sprintTapTimer > 0;
+        wantsSprint |= sprintTapTimer > 0 && sprintAllowed;
         sprintTapTimer = kDoubleTapTicks;
     }
     if (!isSprinting && wantsSprint && movingForward && !isSneaking && !wading)
         isSprinting = true;
-    if (isSprinting && (!movingForward || isSneaking || horizontalCollision || wading))
+    if (isSprinting && (!sprintAllowed || !movingForward || isSneaking || horizontalCollision || wading))
         isSprinting = false;
     swimSprint = swimming && isSprinting && (swimSprint || eyesUnderwater);
 
@@ -468,6 +470,7 @@ void Player::tick(const MoveInput& input, const Surroundings& around)
     strafe *= kInputScale;
     ahead *= kInputScale;
 
+    leapt = false;
     if (jumpDelay > 0)
         --jumpDelay;
     if (isFlying) {
@@ -480,6 +483,7 @@ void Player::tick(const MoveInput& input, const Surroundings& around)
         if (!swimming || (onGround && shallow)) {
             if ((onGround || (swimming && shallow)) && jumpDelay == 0) {
                 velocity.y = std::max(kJumpPower, velocity.y);
+                leapt = true;
                 if (isSprinting) {
                     velocity.x += std::cos(static_cast<double>(current.yaw)) * kSprintJumpBoost;
                     velocity.z += std::sin(static_cast<double>(current.yaw)) * kSprintJumpBoost;
@@ -550,10 +554,35 @@ void Player::tick(const MoveInput& input, const Surroundings& around)
         velocity.y = (velocity.y - kGravity) * kVerticalDrag;
     }
 
+    landing = 0.0;
+    if (isFlying || swimming || onLadder) {
+        fallen = 0.0;
+    } else {
+        fallen += std::max(0.0, -moved.y);
+        if (blockedBelow) {
+            landing = fallen;
+            fallen = 0.0;
+        }
+    }
     onGround = blockedBelow;
     horizontalCollision = blockedHorizontally;
     clampToWorld();
     updateEyes();
+}
+
+void Player::allow(bool mayFly, bool maySprint) noexcept
+{
+    flightAllowed = mayFly;
+    sprintAllowed = maySprint;
+    isFlying = isFlying && mayFly;
+}
+
+void Player::push(const glm::dvec3& perSecond) noexcept
+{
+    velocity.x = 0.5 * velocity.x + perSecond.x * kTickSeconds;
+    velocity.z = 0.5 * velocity.z + perSecond.z * kTickSeconds;
+    velocity.y = std::max(velocity.y, perSecond.y * kTickSeconds);
+    onGround = false;
 }
 
 void Player::updateEyes()

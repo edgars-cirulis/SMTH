@@ -71,7 +71,8 @@ struct MaterialBlock {
 static_assert(sizeof(MaterialBlock) == Voxel::kBlockTileCount * 96 + Voxel::kPlantTileCount * kSpriteVectors * 16);
 
 inline constexpr std::size_t kAvatarPartCount = 15;
-inline constexpr std::size_t kMaxProps = 192;
+inline constexpr std::size_t kMaxFigures = 2048;
+inline constexpr std::size_t kMaxProps = 768;
 
 struct AvatarInstance {
     glm::vec4 rotation{ 0.0f, 0.0f, 0.0f, 1.0f };
@@ -83,7 +84,8 @@ struct AvatarInstance {
     float blockLight = 0.0f;
     std::uint32_t tilesLow = 0;
     std::uint32_t tilesHigh = 0;
-    std::uint32_t spare[2]{};
+    std::uint32_t tint = 0;
+    std::uint32_t spare = 0;
 };
 static_assert(sizeof(AvatarInstance) == 80);
 
@@ -150,5 +152,6 @@ inline constexpr std::uint32_t kOutlineVertexCount = 12 * 6;
 
 struct OverlayPush {
     glm::vec2 viewportSize{};
+    std::uint32_t manualSrgb = 0;
 };
 }

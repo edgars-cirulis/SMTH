@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SoundSynth.hpp"
+#include "VoiceSynth.hpp"
 
 #include <array>
 #include <span>
@@ -16,8 +17,20 @@ enum class Cue : std::uint8_t {
     ThunderNear,
     ThunderMiddle,
     ThunderFar,
+    Bite,
+    Pickup,
+    Sparkle,
+    LevelUp,
+    GoalReached,
+    BowShot,
+    ArrowHit,
+    ToolBreak,
+    Slam,
+    Warp,
+    Tick,
+    Punch,
 };
-inline constexpr std::size_t kCueCount = static_cast<std::size_t>(Cue::ThunderFar) + 1;
+inline constexpr std::size_t kCueCount = static_cast<std::size_t>(Cue::Punch) + 1;
 
 enum class Loop : std::uint8_t {
     Rain,
@@ -40,6 +53,10 @@ class SoundBank {
     std::span<const Clip> places(SoundMaterial material) const noexcept { return table[static_cast<std::size_t>(material)].places; }
     std::span<const Clip> breaks(SoundMaterial material) const noexcept { return table[static_cast<std::size_t>(material)].breaks; }
     std::span<const Clip> cue(Cue which) const noexcept { return cues[static_cast<std::size_t>(which)]; }
+    std::span<const Clip> voice(Speaker speaker, Mood mood) const noexcept
+    {
+        return voices[static_cast<std::size_t>(speaker)][static_cast<std::size_t>(mood)];
+    }
     std::span<const Clip, kLoopCount> loops() const noexcept { return loopClips; }
 
     std::size_t sampleCount() const noexcept;
@@ -53,6 +70,7 @@ class SoundBank {
 
     std::array<MaterialClips, kSoundMaterialCount> table;
     std::array<std::array<Clip, kCueVariants>, kCueCount> cues;
+    std::array<std::array<std::array<Clip, kCueVariants>, kMoodCount>, kSpeakerCount> voices;
     std::array<Clip, kLoopCount> loopClips;
 };
 }

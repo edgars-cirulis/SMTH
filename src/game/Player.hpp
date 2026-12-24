@@ -61,6 +61,11 @@ class Player {
     void unstick(const SolidQuery& isSolid);
     void unstick(const BoxQuery& boxes);
     void look(double dx, double dy);
+    void allow(bool mayFly, bool maySprint) noexcept;
+    void push(const glm::dvec3& perSecond) noexcept;
+    void setFlying(bool fly) noexcept { isFlying = fly && flightAllowed; }
+    double landedFrom() const noexcept { return landing; }
+    bool jumped() const noexcept { return leapt; }
     void tick(const MoveInput& input, const Surroundings& around);
     void tick(const MoveInput& input, const SolidQuery& isSolid, const SolidQuery& isWater = {});
 
@@ -82,9 +87,10 @@ class Player {
     bool occupies(Engine::Voxel::Int3 cell) const;
     bool intersects(Engine::Voxel::Int3 cell, const Engine::Voxel::BoxList& boxes) const;
     bool climbing() const noexcept { return onLadder; }
+    double bodyHeight() const noexcept;
+    glm::dvec3 feetPosition() const noexcept { return feet; }
 
    private:
-    double bodyHeight() const noexcept;
     bool collides(const glm::dvec3& feetPosition, double height, const BoxQuery& boxes) const;
     bool collidesAt(const glm::dvec3& offset, const BoxQuery& boxes) const;
     double clearDistance(int axis, double distance, const BoxQuery& boxes) const;
@@ -117,6 +123,11 @@ class Player {
     bool isSprinting = false;
     bool horizontalCollision = false;
     bool onLadder = false;
+    bool flightAllowed = true;
+    bool sprintAllowed = true;
+    bool leapt = false;
+    double fallen = 0.0;
+    double landing = 0.0;
     int jumpDelay = 0;
     int flyTapTimer = 0;
     int sprintTapTimer = 0;

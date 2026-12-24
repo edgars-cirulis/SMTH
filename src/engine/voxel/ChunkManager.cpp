@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <exception>
 #include <limits>
 #include <optional>
 #include <utility>
@@ -103,9 +104,8 @@ ChunkManager::~ChunkManager()
         worker.join();
 }
 
-StarterWorldStats ChunkManager::initializeStarterWorld(std::uint32_t seed)
+void ChunkManager::dropWorld()
 {
-    std::lock_guard worldLock(worldMutex);
     {
         std::lock_guard jobsLock(jobsMutex);
         ++worldGeneration;
@@ -132,7 +132,41 @@ StarterWorldStats ChunkManager::initializeStarterWorld(std::uint32_t seed)
     generationRetryAfter.clear();
     streamingSettled = false;
     areaChanged = true;
-    const StarterPlan plan = planStarterWorld({ .seed = seed });
+    changeCount = 0;
+    dirtyColumns.clear();
+    activeCells.clear();
+}
+
+void ChunkManager::remeshAll()
+{
+    std::lock_guard worldLock(worldMutex);
+    for (const Int3 coord : world.chunkCoordinates())
+        world.markDirty(coord);
+}
+
+void ChunkManager::closeWorld()
+{
+    {
+        std::lock_guard worldLock(worldMutex);
+        dropWorld();
+        initialized = false;
+    }
+    std::unique_lock lock(jobsMutex);
+    idleCv.wait(lock, [this] { return activeGenerations == 0; });
+    generatedColumns.clear();
+    storage = nullptr;
+}
+
+StarterWorldStats ChunkManager::initializeStarterWorld(std::uint32_t seed)
+{
+    return initializeStarterWorld(OverworldConfig{ .seed = seed });
+}
+
+StarterWorldStats ChunkManager::initializeStarterWorld(const OverworldConfig& base)
+{
+    std::lock_guard worldLock(worldMutex);
+    dropWorld();
+    const StarterPlan plan = planStarterWorld(base);
     worldConfig = plan.config;
     const StarterWorldStats stats = buildStarterWorld(world, plan);
     changeCount = 0;
@@ -811,6 +845,13 @@ ChunkManager::StreamArea ChunkManager::streamArea() const
     return { streamCenter, renderRadius };
 }
 
+std::size_t ChunkManager::unmeshedWithin(int radius) const
+{
+    std::lock_guard lock(worldMutex);
+    const StreamArea around{ streamCenter, radius };
+    return world.dirtyChunkCount([&around](Int3 coord) { return around.contains(coord); });
+}
+
 bool ChunkManager::isChunkRenderable(Int3 coord) const
 {
     return streamArea().contains(coord);
@@ -844,7 +885,7 @@ ChunkManagerDebugStats ChunkManager::debugStats() const
     stats.activeChunks = world.chunkCount();
     stats.cachedChunks = cachedChunks.size();
     stats.activeBlocks = world.blockCount();
-    stats.dirtyChunks = world.dirtyChunkCount();
+    stats.dirtyChunks = world.dirtyChunkCount([](Int3) { return true; });
 
     std::lock_guard jobsLock(jobsMutex);
     stats.queuedMeshJobs = jobs.size();

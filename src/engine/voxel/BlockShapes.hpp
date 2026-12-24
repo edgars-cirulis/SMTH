@@ -565,6 +565,20 @@ constexpr BoxList shapeBoxes(BlockId id, BoxKind kind, const At& at) noexcept
         case BlockShape::Chest:
             list.add(1, 0, 1, 15, 14, 15);
             break;
+        case BlockShape::Bed:
+            if (kind == BoxKind::Visual) {
+                list.add(0, 3, 0, 16, 9, 16);
+                list.add(1, 0, 1, 4, 3, 4);
+                list.add(12, 0, 1, 15, 3, 4);
+                list.add(1, 0, 12, 4, 3, 15);
+                list.add(12, 0, 12, 15, 3, 15);
+            } else {
+                list.add(0, 0, 0, 16, 9, 16);
+            }
+            break;
+        case BlockShape::Farmland:
+            list.add(0, 0, 0, 16, 15, 16);
+            break;
         case BlockShape::Sign:
             shape_detail::addSign(list, definition, kind);
             break;

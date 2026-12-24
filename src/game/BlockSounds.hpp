@@ -8,7 +8,7 @@ constexpr Engine::Audio::SoundMaterial soundMaterialOf(Engine::Voxel::BlockTile 
 {
     using Engine::Audio::SoundMaterial;
     using Engine::Voxel::BlockTile;
-    if ((tile >= BlockTile::ShortGrass && tile <= BlockTile::Heather) || tile == BlockTile::CactusSide || tile == BlockTile::CactusTop)
+    if ((tile >= BlockTile::ShortGrass && tile <= BlockTile::Sapling) || tile == BlockTile::CactusSide || tile == BlockTile::CactusTop)
         return SoundMaterial::Leaves;
     if (tile >= BlockTile::WoolWhite && tile <= BlockTile::WoolBlack)
         return SoundMaterial::Cloth;
@@ -57,6 +57,15 @@ constexpr Engine::Audio::SoundMaterial soundMaterialOf(Engine::Voxel::BlockTile 
         case BlockTile::DarkOakPlanks:
         case BlockTile::Bookshelf:
             return SoundMaterial::Wood;
+        case BlockTile::CraftingTop:
+        case BlockTile::CraftingSide:
+            return SoundMaterial::Wood;
+        case BlockTile::BedHead:
+        case BlockTile::BedFoot:
+        case BlockTile::BedSide:
+            return SoundMaterial::Cloth;
+        case BlockTile::Farmland:
+            return SoundMaterial::Soil;
         case BlockTile::Lantern:
         case BlockTile::LanternHanging:
             return SoundMaterial::Metal;

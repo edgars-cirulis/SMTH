@@ -2,13 +2,28 @@
 
 #include <GLFW/glfw3.h>
 
+#include <utility>
+
 namespace Engine::Platform {
 namespace {
 double pendingScroll = 0.0;
+std::vector<KeyEvent> pendingKeys;
+std::u32string pendingCharacters;
 
 void onScroll(GLFWwindow*, double, double yOffset)
 {
     pendingScroll += yOffset;
+}
+
+void onKey(GLFWwindow*, int key, int, int action, int)
+{
+    if (action != GLFW_RELEASE)
+        pendingKeys.push_back({ key, action == GLFW_REPEAT, pendingCharacters.size() });
+}
+
+void onCharacter(GLFWwindow*, unsigned int code)
+{
+    pendingCharacters.push_back(static_cast<char32_t>(code));
 }
 }
 
@@ -16,7 +31,8 @@ Input::Input(GLFWwindow* window) : window(window)
 {
     glfwSetInputMode(window, GLFW_STICKY_MOUSE_BUTTONS, GLFW_TRUE);
     glfwSetScrollCallback(window, onScroll);
-    setMouseCaptured(true);
+    glfwSetKeyCallback(window, onKey);
+    glfwSetCharCallback(window, onCharacter);
 }
 
 bool Input::windowFocused() const
@@ -52,13 +68,12 @@ void Input::update()
     leftClick = false;
     rightClick = false;
     middleClick = false;
-    menuClick = false;
-    escapeEdge = false;
     leftHeld = false;
     rightHeld = false;
     scroll = 0.0;
-    const double scrolled = pendingScroll;
-    pendingScroll = 0.0;
+    const double scrolled = std::exchange(pendingScroll, 0.0);
+    keys = std::exchange(pendingKeys, {});
+    characters = std::exchange(pendingCharacters, {});
 
     if (!windowFocused()) {
         setMouseCaptured(false);
@@ -71,8 +86,7 @@ void Input::update()
     }
 
     const bool escapeDown = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
-    escapeEdge = escapePress(escapeDown);
-    if (escapeEdge && !menu)
+    if (escapePress(escapeDown) && !menu)
         setMouseCaptured(false);
 
     const bool wasCaptured = captured;
@@ -81,7 +95,12 @@ void Input::update()
     const bool middle = middlePress(glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS);
 
     if (menu) {
-        menuClick = left;
+        leftClick = left;
+        rightClick = right;
+        middleClick = middle;
+        leftHeld = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+        rightHeld = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+        scroll = scrolled;
         double x = 0.0;
         double y = 0.0;
         glfwGetCursorPos(window, &x, &y);
@@ -119,6 +138,12 @@ void Input::update()
     lastX = x;
     lastY = y;
     haveLastPosition = true;
+}
+
+std::string Input::clipboard() const
+{
+    const char* text = glfwGetClipboardString(window);
+    return text ? text : "";
 }
 
 bool Input::keyDown(int glfwKey) const
