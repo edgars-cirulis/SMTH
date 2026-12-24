@@ -17,6 +17,7 @@ float approach(float seconds, float lag) noexcept
 }
 
 constexpr double kFirstCalmSeconds = 180.0;
+constexpr float kNaturalPace = 3.0f;
 }
 
 float stormAt(double seconds, std::uint32_t seed) noexcept
@@ -28,6 +29,14 @@ float stormAt(double seconds, std::uint32_t seed) noexcept
     const float front = static_cast<float>(0.5 + 0.5 * (0.60 * slow + 0.28 * middle + 0.12 * fast));
     const float calm = smoothstep(0.0f, 1.0f, static_cast<float>(std::min(seconds / kFirstCalmSeconds, 1.0)));
     return smoothstep(0.62f, 0.84f, front) * calm;
+}
+
+float showerAt(double seconds, std::uint32_t seed) noexcept
+{
+    constexpr double kTwoPi = 2.0 * std::numbers::pi;
+    const double slow = std::sin(kTwoPi * seconds / 74.0 + phase(seed, 7));
+    const double fast = std::sin(kTwoPi * seconds / 23.0 + phase(seed, 8));
+    return static_cast<float>(0.74 + 0.26 * (0.7 * slow + 0.3 * fast));
 }
 
 float electricAt(double seconds, std::uint32_t seed) noexcept
@@ -49,11 +58,11 @@ LocalWeather localWeather(float storm, float temperature, float humidity, float 
 {
     const float moist = smoothstep(-0.34f, -0.12f, humidity);
     const float snowShare = 1.0f - smoothstep(-0.52f, -0.38f, temperature);
-    const float fall = smoothstep(0.15f, 0.55f, storm) * moist;
+    const float fall = smoothstep(0.30f, 0.80f, storm) * moist;
     LocalWeather local;
     local.rain = fall * (1.0f - snowShare);
     local.snow = fall * snowShare;
-    local.overcast = storm * (0.45f + 0.55f * moist);
+    local.overcast = smoothstep(0.0f, 0.60f, storm) * (0.45f + 0.55f * moist);
     local.thunder = std::clamp(electric, 0.0f, 1.0f) * smoothstep(0.55f, 0.85f, storm) * local.rain;
     return local;
 }
@@ -99,14 +108,21 @@ void Weather::update(float seconds, float temperature, float humidity, const Obs
             electric = 1.0f;
             break;
     }
-    storm += (target - storm) * approach(seconds, 4.0f);
+    const bool natural = weatherMode == WeatherMode::Auto;
+    const float pace = natural ? kNaturalPace : 1.0f;
+    storm += (target - storm) * approach(seconds, 4.0f * pace);
 
-    const LocalWeather local = localWeather(storm, temperature, humidity, electric);
-    const float quick = approach(seconds, 3.0f);
+    LocalWeather local = localWeather(storm, temperature, humidity, electric);
+    if (natural) {
+        const float shower = showerAt(clock, seed);
+        local.rain *= shower;
+        local.snow *= shower;
+    }
+    const float quick = approach(seconds, 3.0f * pace);
     current.rain += (local.rain - current.rain) * quick;
     current.snow += (local.snow - current.snow) * quick;
-    current.overcast += (local.overcast - current.overcast) * approach(seconds, 6.0f);
-    current.thunder += (local.thunder - current.thunder) * approach(seconds, 5.0f);
+    current.overcast += (local.overcast - current.overcast) * approach(seconds, 6.0f * pace);
+    current.thunder += (local.thunder - current.thunder) * approach(seconds, 5.0f * pace);
 
     const WindState air = windAt(clock, seed, storm);
     current.wind = { air.directionX, air.directionZ, air.mean * windScale, air.speed * windScale, air.gust };

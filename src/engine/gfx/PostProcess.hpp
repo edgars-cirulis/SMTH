@@ -4,10 +4,12 @@
 #include "Resources.hpp"
 #include "VulkanContext.hpp"
 #include "engine/core/Settings.hpp"
+#include "engine/render/ShaderInterface.hpp"
 
 #include <array>
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <span>
 #include <vector>
 
 namespace Engine::Gfx {
@@ -30,10 +32,10 @@ class PostProcess {
         float precipitation = 0.0f;
         float timeSeconds = 0.0f;
         std::uint32_t frameIndex = 0;
-        bool skip = false;
+        bool plain = false;
     };
 
-    PostProcess(VulkanContext& context, const GraphicsSettings& settings);
+    PostProcess(VulkanContext& context, const GraphicsSettings& settings, VkDescriptorSetLayout frameSet);
 
     PostProcess(const PostProcess&) = delete;
     PostProcess& operator=(const PostProcess&) = delete;
@@ -50,17 +52,24 @@ class PostProcess {
     bool occlusionEnabled() const noexcept { return settings.ambientOcclusion > 0.0f; }
     bool reflectionsEnabled() const noexcept { return settings.reflections; }
     bool temporalEnabled() const noexcept { return settings.temporalAa; }
-    bool effectsEnabled() const noexcept { return occlusionEnabled() || reflectionsEnabled() || temporalEnabled(); }
+    VkDescriptorSetLayout sceneSetLayout() const noexcept { return sceneLayout.get(); }
+    VkDescriptorSet sceneSet() const noexcept { return sceneDescriptor; }
 
-    void beginScene(VkCommandBuffer cmd, const VkClearColorValue& clearColor);
-    void endScene(VkCommandBuffer cmd);
-    void recordEffects(VkCommandBuffer cmd, const EffectParams& params);
+    void beginSolids(VkCommandBuffer cmd, const VkClearColorValue& clearColor);
+    void endSolids(VkCommandBuffer cmd);
+    void recordClouds(VkCommandBuffer cmd, VkDescriptorSet frameSet, const glm::mat4& projection);
+    void beginSky(VkCommandBuffer cmd);
+    void endSky(VkCommandBuffer cmd);
+    void recordLighting(VkCommandBuffer cmd, VkDescriptorSet frameSet, const EffectParams& params);
+    void beginTranslucents(VkCommandBuffer cmd, bool keepBackground);
+    void endTranslucents(VkCommandBuffer cmd);
+    void recordTemporal(VkCommandBuffer cmd, VkDescriptorSet frameSet, const EffectParams& params);
     void recordBloom(VkCommandBuffer cmd);
     void beginComposite(VkCommandBuffer cmd, const Frame& frame, const CompositeParams& params);
     void endComposite(VkCommandBuffer cmd, const Frame& frame);
 
    private:
-    enum Source : std::size_t { Resolved, Lit, HistoryA, HistoryB, SourceCount };
+    enum Source : std::size_t { Lit, HistoryA, HistoryB, SourceCount };
 
     struct BloomLevel {
         Image image;
@@ -69,9 +78,19 @@ class PostProcess {
 
     void createTargets();
     void writeDescriptors();
-    void barrierToSampled(VkCommandBuffer cmd, VkImage image) const;
-    void barrierToTarget(VkCommandBuffer cmd, VkImage image) const;
-    void drawEffect(VkCommandBuffer cmd, VkPipeline pipeline, VkDescriptorSet set, VkImageView target, VkExtent2D extent, const void* push);
+    bool multisampled() const noexcept { return sampleCount != VK_SAMPLE_COUNT_1_BIT; }
+    Render::EffectPush scenePush(const glm::mat4& projection) const;
+    void beginPass(VkCommandBuffer cmd,
+                   std::span<const VkRenderingAttachmentInfo> colors,
+                   const VkRenderingAttachmentInfo* depth,
+                   VkExtent2D extent);
+    void drawEffect(VkCommandBuffer cmd,
+                    VkPipeline pipeline,
+                    VkDescriptorSet frameSet,
+                    VkDescriptorSet set,
+                    const Image& target,
+                    VkExtent2D extent,
+                    const Render::EffectPush& push);
     VkImageView sourceView(Source source) const;
 
     VulkanContext& context;
@@ -81,14 +100,17 @@ class PostProcess {
     VkResolveModeFlagBits depthResolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
     VkExtent2D windowSize{};
     VkExtent2D sceneSize{};
-    VkExtent2D occlusionSize{};
+    VkExtent2D halfSize{};
 
-    Image depth;
-    Image depthResolved;
     Image msaaColor;
-    Image resolved;
     Image msaaData;
+    Image msaaDepth;
+    Image solid;
     Image data;
+    Image solidDepth;
+    Image frontDepth;
+    Image clouds;
+    Image air;
     Image lit;
     std::array<Image, 2> occlusion;
     std::array<Image, 2> history;
@@ -99,17 +121,19 @@ class PostProcess {
     UniqueSampler pointSampler;
     UniqueDescriptorSetLayout setLayout;
     UniqueDescriptorSetLayout effectSetLayout;
+    UniqueDescriptorSetLayout sceneLayout;
     UniqueDescriptorPool descriptorPool;
     std::vector<VkDescriptorSet> downSets;
     std::vector<VkDescriptorSet> upSets;
     std::array<VkDescriptorSet, SourceCount> bloomSourceSets{};
     std::array<VkDescriptorSet, SourceCount> compositeSets{};
     std::array<VkDescriptorSet, SourceCount> compositePlainSets{};
-    VkDescriptorSet occlusionSet{};
+    VkDescriptorSet solidSet{};
     VkDescriptorSet blurHorizontalSet{};
     VkDescriptorSet blurVerticalSet{};
-    std::array<VkDescriptorSet, 2> lightingSets{};
-    std::array<std::array<VkDescriptorSet, 2>, 2> temporalSets{};
+    VkDescriptorSet lightingSet{};
+    VkDescriptorSet sceneDescriptor{};
+    std::array<VkDescriptorSet, 2> temporalSets{};
     UniquePipelineLayout layout;
     UniquePipelineLayout effectLayout;
     UniquePipeline downPipeline;
@@ -117,10 +141,12 @@ class PostProcess {
     UniquePipeline compositePipeline;
     UniquePipeline occlusionPipeline;
     UniquePipeline blurPipeline;
+    UniquePipeline cloudPipeline;
+    UniquePipeline airPipeline;
     UniquePipeline lightingPipeline;
     UniquePipeline temporalPipeline;
 
-    Source finalSource = Resolved;
+    Source finalSource = Lit;
     std::uint32_t historyIndex = 0;
     bool historyValid = false;
     bool historyLayoutReady = false;

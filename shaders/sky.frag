@@ -3,11 +3,10 @@
 
 #include "color.glsl"
 #include "shared.glsl"
+#include "noise.glsl"
 #include "sky_common.glsl"
 #include "clouds.glsl"
 #include "bolt.glsl"
-#include "shadow_sampling.glsl"
-#include "volumetric.glsl"
 
 layout(push_constant) uniform SkyPush {
     vec3 forward;
@@ -27,6 +26,8 @@ layout(push_constant) uniform SkyPush {
     vec3 underwaterColor;
     float underwater;
 } pc;
+
+layout(set = 1, binding = 3) uniform sampler2D tClouds;
 
 layout(location = 0) in vec2 vNdc;
 layout(location = 0) out vec4 outColor;
@@ -189,11 +190,9 @@ void main() {
     const float sunRadius = 0.040;
     float disc = 1.0 - smoothstep(sunRadius * 0.92, sunRadius, sunAngle);
     float limb = 1.0 - 0.28 * pow(clamp(sunAngle / sunRadius, 0.0, 1.0), 2.0);
-    float glow = exp(-sunAngle * 16.0) * 0.40 + exp(-sunAngle * 3.2) * 0.10 + max(sunDot, 0.0) * max(sunDot, 0.0) * 0.015;
-    vec3 sunLight = sunTint * (disc * limb * 14.0 + glow) * sunVisible;
+    vec3 sunLight = sunTint * (disc * limb * 14.0 * sunVisible) + sunGlow(dir, sdir);
 
-    float jitter = interleavedGradientNoise(gl_FragCoord.xy);
-    vec4 clouds = cloudLayer(ro, dir, pc.time, 12, true, jitter);
+    vec4 clouds = textureLod(tClouds, vNdc * 0.5 + 0.5, 0.0);
     bool seesPastClouds = clouds.a > 0.015;
 
     vec3 night = vec3(0.0);
@@ -213,7 +212,6 @@ void main() {
     }
 
     vec3 col = behind * clouds.a + clouds.rgb;
-    col = applyAir(col, dir, uFrame.fogRange.y, uFrame.weatherSky.y, jitter);
     col += lightningBolts(dir, max(tanHalfFovPerPixel, 0.0004)) * uFrame.weatherSky.y;
 
     vec3 scene = col * exposure;

@@ -10,8 +10,9 @@
 #include "fog.glsl"
 #include "light.glsl"
 #include "clouds.glsl"
-#include "volumetric.glsl"
 #include "caustics.glsl"
+#include "surface_data.glsl"
+#include "lamps.glsl"
 
 #ifdef AVATAR
 #include "avatar_math.glsl"
@@ -80,16 +81,17 @@ vec3 cascadeColor(float viewDepth) {
 void main() {
     vec3 faceNormal = normalize(vNormal);
     vec3 world = vPosition + uFrame.worldOrigin.xyz;
-    float footprint = max(length(dFdx(FOOTPRINT_POSITION)), length(dFdy(FOOTPRINT_POSITION)));
+    vec3 across = dFdx(FOOTPRINT_POSITION);
+    vec3 down = dFdy(FOOTPRINT_POSITION);
     vec3 V = normalize(uFrame.cameraPosition.xyz - vPosition);
     vec3 L = normalize(uFrame.sunDirection.xyz);
     vec3 foliageTint = materialHas(vTextureTile, MATERIAL_BIOME_TINT) ? biomeFactor(world.xz, TINT_PLANTS) : vec3(1.0);
 #ifdef AVATAR
-    Surface surface = evaluateMaterial(vTextureTile, vLocalPosition, vLocalNormal, vUv, footprint, rotateByQuaternion(conjugate(vRotation), V),
+    Surface surface = evaluateMaterial(vTextureTile, vLocalPosition, vLocalNormal, vUv, across, down, rotateByQuaternion(conjugate(vRotation), V),
                                        rotateByQuaternion(conjugate(vRotation), L), uFrame.fogRange.w, foliageTint);
     surface.normal = normalize(rotateByQuaternion(vRotation, surface.normal));
 #else
-    Surface surface = evaluateMaterial(vTextureTile, world, faceNormal, vUv, footprint, V, L, uFrame.fogRange.w, foliageTint);
+    Surface surface = evaluateMaterial(vTextureTile, vPosition, faceNormal, vUv, across, down, V, L, uFrame.fogRange.w, foliageTint);
 #endif
 #ifdef SOLID_ONLY
     const bool foliage = false;
@@ -110,24 +112,33 @@ void main() {
     float metallic = surface.metallic;
 
     float openSky = smoothstep(0.80, 1.0, clamp(vLight.x, 0.0, 1.0));
-    float wetSheen = 0.0;
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
     float wetness = uFrame.weather.z;
     float snowCover = uFrame.weather.w;
     if ((wetness > 0.002 || snowCover > 0.002) && openSky > 0.0) {
         float facing = smoothstep(0.35, 0.85, faceNormal.y);
         float wet = wetness * openSky * mix(0.55, 1.0, facing);
-        wetSheen = wetness * openSky * facing;
-        albedo *= mix(1.0, 0.66, wet);
-        roughness = mix(roughness, 0.14, wet * 0.8);
+        float porous = (1.0 - metallic) * smoothstep(0.25, 0.80, roughness);
+        albedo *= mix(1.0, 0.58, wet * porous);
+        roughness = mix(roughness, 0.30, wet * 0.75);
 #ifndef AVATAR
-        if (snowCover > 0.002 && !isPlantTile(vTextureTile)) {
-            float luck = hashToUnit(blockHash);
+        if (facing > 0.0 && !isPlantTile(vTextureTile)) {
+            float basin = valueNoise2(world.xz * 0.31) * 0.62 + valueNoise2(world.xz * 0.93 + 7.0) * 0.38 + (surface.depth - 0.5) * 0.16;
+            float shore = mix(1.05, 0.55, wetness) + 0.18 * (1.0 - surface.pools);
+            float puddle = step(0.01, surface.pools) * facing * openSky * smoothstep(shore, shore + 0.07, basin) * (1.0 - snowCover);
+            albedo *= mix(1.0, 0.70, puddle);
+            roughness = mix(roughness, 0.045, puddle);
+            N = normalize(mix(N, faceNormal, puddle));
+            surface.occlusion = mix(surface.occlusion, 1.0, puddle);
+            surface.selfShadow = mix(surface.selfShadow, 1.0, puddle);
+            float luck = 0.15 + 0.85 * hashToUnit(blockHash);
             float coat = facing * openSky * smoothstep(luck - 0.15, luck + 0.15, snowCover * 1.25);
             albedo = mix(albedo, vec3(0.86, 0.90, 0.96), coat);
             roughness = mix(roughness, 0.85, coat);
             metallic *= 1.0 - coat;
         }
 #endif
+        F0 = mix(vec3(0.04), albedo, metallic);
     }
 
     vec3 H = normalize(V + L);
@@ -155,7 +166,7 @@ void main() {
     float skyBrightness = lightCurve(skyLevel);
     float blockBrightness = lightCurve(clamp(vLight.y, 0.0, 1.0));
     if (sunReaches && sunVisibility > 0.0)
-        sunVisibility *= cloudShadow(world, L, uFrame.fogRange.w);
+        sunVisibility *= cloudShadow(world, L);
 
     vec3 radiance = uFrame.sunColor.rgb * uFrame.sunDirection.w * exposure;
     float water = max(vSubmerged - 1.0, 0.0);
@@ -165,7 +176,6 @@ void main() {
         float net = causticLight(onSurface, uFrame.fogRange.w, causticFootprint);
         radiance *= exp(-water * vec3(0.26, 0.10, 0.07)) * mix(1.0, net, 1.0 - 0.12 * water);
     }
-    vec3 F0 = mix(vec3(0.04), albedo, metallic);
     vec3 F = fresnelSchlick(VoH, F0);
     vec3 specular = distributionGGX(N, H, roughness) * geometrySmith(NoV, NoL, roughness) * F /
                     max(4.0 * NoV * NoL, 1e-6);
@@ -180,11 +190,13 @@ void main() {
         irradiance = irradiance * 1.22 + radiance * (0.035 * backlight);
     }
 
+    LampLight lamps = lampLight(vPosition, N, V, clamp(vLight.y, 0.0, 1.0), roughness, F0, foliage);
+    color += lamps.diffuse * albedo * ((1.0 - metallic) / PI) + lamps.specular;
+
     float occlusion = surface.occlusion;
     float voxelAo = clamp(vVoxelAo, 0.839, 1.0);
     vec3 ambientLight = (albedo / PI) * irradiance * (occlusion * voxelAo);
     color += ambientLight;
-    color += F0 * 0.022 * (occlusion * mix(1.0, voxelAo, 0.20)) * max(skyBrightness, blockBrightness);
 
     float ambientShare = dot(ambientLight, vec3(0.2126, 0.7152, 0.0722)) / max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
     if (surface.glow > 0.0) {
@@ -192,21 +204,15 @@ void main() {
         ambientShare *= 1.0 - min(surface.glow, 1.0);
     }
 
-    vec3 toFragment = vPosition - uFrame.cameraPosition.xyz;
-    float fragmentDistance = length(toFragment);
-    vec3 fogged = applyFog(color, toFragment);
-    color = mix(color, fogged, mix(0.12, 1.0, skyBrightness));
-    color = applyAir(color, toFragment / max(fragmentDistance, 1e-4), fragmentDistance, mix(0.10, 1.0, skyBrightness),
-                     interleavedGradientNoise(gl_FragCoord.xy));
+    color = mix(color, applyFog(color, vPosition - uFrame.cameraPosition.xyz), mix(0.12, 1.0, skyBrightness));
     color *= max(uFrame.sunColor.w, 0.0001);
 
     outColor = vec4(toScene(color), foliage ? surface.alpha : 1.0);
 #ifdef AVATAR
     outData = vec4(0.0);
 #else
-    vec3 reflectance = fresnelSchlick(NoV, F0);
-    float reflectivity = clamp(dot(reflectance, vec3(0.2126, 0.7152, 0.0722)) * (1.0 + 2.5 * wetSheen) + 0.05 * wetSheen, 0.0, 1.0);
-    outData = vec4(clamp(ambientShare, 0.0, 1.0), reflectivity, roughness, 1.0);
+    vec3 reflectance = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - NoV, 5.0);
+    outData = packSurface(ambientShare, dot(reflectance, vec3(0.2126, 0.7152, 0.0722)) * occlusion, roughness, skyBrightness);
 #endif
 }
 

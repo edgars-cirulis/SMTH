@@ -3,9 +3,10 @@
 
 #include "effects.glsl"
 
-layout(set = 0, binding = 0) uniform sampler2D tColor;
-layout(set = 0, binding = 1) uniform sampler2D tHistory;
-layout(set = 0, binding = 3) uniform sampler2D tData;
+layout(set = 1, binding = 0) uniform sampler2D tColor;
+layout(set = 1, binding = 1) uniform sampler2D tHistory;
+layout(set = 1, binding = 3) uniform sampler2D tData;
+layout(set = 1, binding = 4) uniform sampler2D tSolidDepth;
 
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
@@ -83,7 +84,9 @@ void main() {
     if (outside > 1.0)
         history = middle + offset / outside;
 
-    float motion = sky ? 0.85 : texelFetch(tData, p, 0).a;
+    bool overWater = depth < texelFetch(tSolidDepth, p, 0).r - 1e-7;
+    float still = overWater ? 0.55 : smoothstep(0.05, 0.25, texelFetch(tData, p, 0).a);
+    float motion = sky ? 0.85 : still;
     float travel = length((previousUv - uv) / pc.texelSize);
     float weight = pc.historyWeight * mix(0.35, 1.0, motion) * (1.0 - 0.35 * smoothstep(1.0, 12.0, travel));
     outColor = vec4(expand(mix(current, history, weight)), 1.0);

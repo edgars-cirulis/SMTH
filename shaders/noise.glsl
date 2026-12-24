@@ -1,6 +1,8 @@
 #ifndef NOISE_GLSL
 #define NOISE_GLSL
 
+const mat2 GOLDEN_TURN = mat2(-0.73736888, 0.67549029, -0.67549029, -0.73736888);
+
 uint hashBlock(ivec3 block) {
     uvec3 v = uvec3(block + ivec3(1 << 20));
     uint h = v.x * 0x8da6b343u ^ v.y * 0xd8163841u ^ v.z * 0xcb1ab31fu;

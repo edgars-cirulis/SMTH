@@ -142,6 +142,7 @@ vec4 cloudLayer(vec3 ro, vec3 rd, float time, int steps, bool lit, float jitter)
     float glowA = uFrame.strikeInfo.z;
     float glowB = uFrame.strikeInfo.w;
     float gloom = 1.0 - 0.35 * uFrame.storm.z;
+    float heavy = clamp(uFrame.weatherSky.x * 5.0, 0.0, 1.0);
 
     vec3 color = vec3(0.0);
     float transmittance = 1.0;
@@ -168,6 +169,8 @@ vec4 cloudLayer(vec3 ro, vec3 rd, float time, int steps, bool lit, float jitter)
         }
         vec3 direct = sunRadiance * cloudScatter(phases, lightDepth);
         vec3 ambient = mix(skyBottom, skyTop, h) * 0.36 * (1.0 - 2.4 * uFrame.weatherSky.x * (1.0 - 0.6 * h)) * mix(gloom, 1.0, h);
+        if (heavy > 0.01)
+            ambient *= mix(1.0, 0.42 + 1.05 * cloudNoise(vec3((p.xz - uFrame.windDrift.xy) * 0.0075, 14.3)), heavy * (1.0 - 0.6 * h));
         vec3 scattered = direct + ambient;
         if (glowA + glowB > 0.003)
             scattered += LIGHTNING_TINT * (7.0 * cloudLightning(p, strikeA, strikeB, glowA, glowB));
@@ -211,14 +214,28 @@ vec4 cirrusLayer(vec3 ro, vec3 rd, float time) {
     return vec4(lit * alpha, 1.0 - alpha);
 }
 
-float cloudShadow(vec3 worldPosition, vec3 toSun, float time) {
+const float CLOUD_MAP_SPAN = 1536.0;
+const float CLOUD_MAP_TEXEL = CLOUD_MAP_SPAN / 256.0;
+
+vec2 towardClouds(vec3 worldPosition, vec3 toSun) {
+    float climb = max(0.5 * (CLOUD_BASE + CLOUD_TOP) - worldPosition.y, 0.0) / max(toSun.y, 0.08);
+    return worldPosition.xz + toSun.xz * climb;
+}
+
+vec2 cloudMapCenter() {
+    vec2 center = towardClouds(uFrame.cameraPosition.xyz + uFrame.worldOrigin.xyz, normalize(uFrame.sunDirection.xyz));
+    return floor(center / CLOUD_MAP_TEXEL) * CLOUD_MAP_TEXEL;
+}
+
+float cloudShade(vec2 xz, float time) {
+    float threshold = cloudThreshold(time);
+    return mix(0.30, 1.0, exp(-2.4 * smoothstep(threshold, threshold + 0.17, cloudPatches(xz, time))));
+}
+
+float cloudShadow(vec3 worldPosition, vec3 toSun) {
     if (toSun.y < 0.08 || worldPosition.y > CLOUD_TOP)
         return 1.0;
-    float t = max((0.5 * (CLOUD_BASE + CLOUD_TOP) - worldPosition.y) / toSun.y, 0.0);
-    vec3 p = worldPosition + toSun * t;
-    float threshold = cloudThreshold(time);
-    float cover = smoothstep(threshold, threshold + 0.17, cloudPatches(p.xz, time));
-    return mix(0.30, 1.0, exp(-2.4 * cover));
+    return textureLod(tCloudShadow, (towardClouds(worldPosition, toSun) - cloudMapCenter()) / CLOUD_MAP_SPAN + 0.5, 0.0).r;
 }
 
 #endif

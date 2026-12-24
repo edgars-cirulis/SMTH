@@ -150,18 +150,18 @@ std::string shaderSource(const char* name)
 
 void shaderConstantsMatchTheTables()
 {
-    const std::string materials = shaderSource("materials.glsl");
+    const std::string materials = shaderSource("material_records.glsl");
     assert(shaderConstant(materials, "MATERIAL_COUNT") == kBlockTileCount);
     const std::array<const char*, kMaterialPatternCount> patterns{
-        "PATTERN_SPECKLE",    "PATTERN_BRICK",  "PATTERN_PLANKS",  "PATTERN_LOG_SIDE", "PATTERN_BIRCH",  "PATTERN_LOG_END",
-        "PATTERN_GRASS_SIDE", "PATTERN_STRATA", "PATTERN_ORE",     "PATTERN_COBBLE",   "PATTERN_LEAVES", "PATTERN_LAVA",
-        "PATTERN_PLANT",      "PATTERN_AVATAR", "PATTERN_GLASS",   "PATTERN_LADDER",   "PATTERN_TORCH",  "PATTERN_DOOR",
-        "PATTERN_FRAME",      "PATTERN_BOOKS",  "PATTERN_LANTERN", "PATTERN_CHEST",    "PATTERN_PANEL",  "PATTERN_WEAVE",
+        "PATTERN_SPECKLE", "PATTERN_BRICK",  "PATTERN_PLANKS", "PATTERN_LOG_SIDE", "PATTERN_BIRCH", "PATTERN_LOG_END", "PATTERN_GRASS_SIDE",
+        "PATTERN_STRATA",  "PATTERN_ORE",    "PATTERN_COBBLE", "PATTERN_LEAVES",   "PATTERN_LAVA",  "PATTERN_PLANT",   "PATTERN_AVATAR",
+        "PATTERN_GLASS",   "PATTERN_LADDER", "PATTERN_TORCH",  "PATTERN_DOOR",     "PATTERN_FRAME", "PATTERN_BOOKS",   "PATTERN_LANTERN",
+        "PATTERN_CHEST",   "PATTERN_PANEL",  "PATTERN_WEAVE",  "PATTERN_TURF",
     };
     for (std::uint32_t i = 0; i < patterns.size(); ++i)
         assert(shaderConstant(materials, patterns[i]) == i);
     assert(static_cast<std::uint32_t>(MaterialPattern::Leaves) == 10 && static_cast<std::uint32_t>(MaterialPattern::Glass) == 14);
-    assert(static_cast<std::uint32_t>(MaterialPattern::Weave) + 1 == kMaterialPatternCount);
+    assert(static_cast<std::uint32_t>(MaterialPattern::Turf) + 1 == kMaterialPatternCount);
     const auto styleConstant = [&](const char* name) {
         const std::string key = std::string("const int ") + name + " = ";
         const std::size_t at = materials.find(key);

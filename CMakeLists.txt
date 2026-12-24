@@ -84,6 +84,7 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
     src/engine/render/Atmosphere.cpp
     src/engine/render/AvatarAnimator.cpp
     src/engine/render/AvatarModel.cpp
+    src/engine/render/Lamps.cpp
     src/engine/render/Weather.cpp
     src/engine/render/Wind.cpp
     src/engine/render/Lightning.cpp
@@ -148,13 +149,15 @@ if (ARKVION_BUILD_GAME)
     src/engine/gfx/ChunkRenderer.cpp
     src/engine/gfx/GpuTimer.cpp
     src/engine/gfx/PostProcess.cpp
-    src/engine/gfx/MaterialBuffer.cpp
+    src/engine/gfx/Commands.cpp
+    src/engine/gfx/MaterialLibrary.cpp
     src/engine/gfx/MeshArena.cpp
     src/engine/gfx/NoiseTexture.cpp
     src/engine/gfx/Pipelines.cpp
     src/engine/gfx/Renderer.cpp
     src/engine/gfx/Resources.cpp
     src/engine/gfx/ShadowMap.cpp
+    src/engine/gfx/SkyMaps.cpp
     src/engine/gfx/Uploader.cpp
     src/engine/gfx/VulkanContext.cpp
     src/engine/platform/Input.cpp
@@ -275,6 +278,7 @@ if (BUILD_TESTING)
   if (TARGET game_core)
     arkvion_add_test(atmosphere_smoke game_core)
     arkvion_add_test(weather_smoke game_core)
+    arkvion_add_test(lamps_smoke game_core)
     arkvion_add_test(shadow_cascades_smoke game_core)
     arkvion_add_test(shadow_cull_smoke game_core)
     arkvion_add_test(shadow_schedule_smoke game_core)

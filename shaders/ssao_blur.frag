@@ -3,7 +3,7 @@
 
 #include "effects.glsl"
 
-layout(set = 0, binding = 3) uniform sampler2D tOcclusion;
+layout(set = 1, binding = 3) uniform sampler2D tOcclusion;
 
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outOcclusion;

@@ -11,6 +11,7 @@ enum class Blend {
     None,
     Alpha,
     Additive,
+    Premultiplied,
 };
 
 struct PipelineDesc {
@@ -37,11 +38,15 @@ UniquePipelineLayout createLayout(VkDevice device, std::span<const VkDescriptorS
 struct PipelineLayouts {
     UniquePipelineLayout sky;
     UniquePipelineLayout voxel;
+    UniquePipelineLayout translucent;
     UniquePipelineLayout overlay;
     UniquePipelineLayout outline;
 };
 
-PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout frameSet, VkDescriptorSetLayout materialSet);
+PipelineLayouts createPipelineLayouts(VkDevice device,
+                                      VkDescriptorSetLayout frameSet,
+                                      VkDescriptorSetLayout materialSet,
+                                      VkDescriptorSetLayout sceneSet);
 
 struct Pipelines {
     UniquePipeline sky;
@@ -49,6 +54,8 @@ struct Pipelines {
     UniquePipeline voxelCutout;
     UniquePipeline water;
     UniquePipeline precipitation;
+    UniquePipeline splashes;
+    UniquePipeline flames;
     UniquePipeline shadowSolid;
     UniquePipeline shadowCutout;
     UniquePipeline avatar;

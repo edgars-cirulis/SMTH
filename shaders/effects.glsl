@@ -13,10 +13,11 @@ layout(push_constant) uniform EffectPush {
     vec4 reflection;
 } pc;
 
-layout(set = 0, binding = 2) uniform sampler2D tDepth;
+layout(set = 1, binding = 2) uniform sampler2D tDepth;
 
 const uint FLAG_HISTORY = 1u;
 const uint FLAG_VERTICAL = 4u;
+const uint FLAG_PLAIN = 8u;
 const float SKY_DEPTH = 0.99999;
 
 ivec2 fullSize() {
@@ -53,8 +54,6 @@ vec3 reconstructNormal(ivec2 p, vec3 center) {
     float length2 = dot(n, n);
     return length2 > 1e-14 ? n * inversesqrt(length2) : vec3(0.0, 0.0, 1.0);
 }
-
-const mat2 GOLDEN_TURN = mat2(-0.73736888, 0.67549029, -0.67549029, -0.73736888);
 
 float luma(vec3 c) {
     return dot(c, vec3(0.2126, 0.7152, 0.0722));

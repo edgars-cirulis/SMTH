@@ -17,8 +17,22 @@ namespace Engine::Gfx {
 namespace {
 constexpr std::size_t kOverlayVertexCapacity = 128 * 1024;
 constexpr float kWorldStatsInterval = 0.25f;
-constexpr std::uint32_t kMaxDrops = 9000;
+constexpr std::uint32_t kMaxDrops = 15000;
+constexpr std::uint32_t kMaxSplashes = 1400;
+constexpr std::uint32_t kFrameTextures = 6;
+constexpr float kShadowTapsTemporal = 4.0f;
+constexpr float kShadowTapsStill = 9.0f;
 constexpr VkClearColorValue kClearColor{ { 0.05f, 0.06f, 0.08f, 1.0f } };
+
+UniqueDescriptorSetLayout createFrameSetLayout(VkDevice device)
+{
+    constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    std::array<VkDescriptorSetLayoutBinding, 1 + kFrameTextures> bindings{};
+    bindings[0] = { 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, kStages, nullptr };
+    for (std::uint32_t i = 1; i <= kFrameTextures; ++i)
+        bindings[i] = { i, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, kStages, nullptr };
+    return createDescriptorSetLayout(device, bindings);
+}
 }
 
 Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world, const GraphicsSettings& settings)
@@ -33,13 +47,16 @@ Renderer::Renderer(VulkanContext& context, Voxel::ChunkManager& world, const Gra
     , biomeTint(context)
     , precipitation(context)
     , shadowMap(context, static_cast<std::uint32_t>(settings.shadowResolution))
-    , post(context, settings)
+    , skyMaps(context)
+    , frameSetLayout(createFrameSetLayout(context.device()))
+    , post(context, settings, frameSetLayout.get())
     , timer(context)
 {
     if (settings.dynamicResolution)
         dynamicResolution.emplace(settings.renderScale, 1000.0f / static_cast<float>(settings.targetFps));
     createFrameResources();
-    layouts = createPipelineLayouts(context.device(), frameSetLayout.get(), materials.setLayout());
+    layouts = createPipelineLayouts(context.device(), frameSetLayout.get(), materials.setLayout(), post.sceneSetLayout());
+    skyMaps.createPipelines(frameSetLayout.get());
     pipelines = createPipelines(context, layouts, pipelineTargets());
     pipelineColorFormat = context.colorFormat();
     chunks.uploadAll();
@@ -63,33 +80,9 @@ void Renderer::createFrameResources()
 {
     const VkDevice device = context.device();
 
-    const std::array<VkDescriptorSetLayoutBinding, 5> bindings{ {
-        { .binding = 0,
-          .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-          .descriptorCount = 1,
-          .stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT },
-        { .binding = 1,
-          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-          .descriptorCount = 1,
-          .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT },
-        { .binding = 2,
-          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-          .descriptorCount = 1,
-          .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT },
-        { .binding = 3,
-          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-          .descriptorCount = 1,
-          .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT },
-        { .binding = 4,
-          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-          .descriptorCount = 1,
-          .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT },
-    } };
-    frameSetLayout = createDescriptorSetLayout(device, bindings);
-
     const std::array<VkDescriptorPoolSize, 2> sizes{ {
         { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight },
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 4 },
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * kFrameTextures },
     } };
     descriptorPool = createDescriptorPool(device, kFramesInFlight, sizes);
 
@@ -98,46 +91,34 @@ void Renderer::createFrameResources()
         frame.uniforms = Buffer(context.deviceRef(), sizeof(Render::FrameUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, kHostMemory);
         frame.overlayVertices = Buffer(context.deviceRef(), sizeof(Render::OverlayVertex) * kOverlayVertexCapacity,
                                        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, kHostMemory);
+        frame.flames =
+            Buffer(context.deviceRef(), sizeof(Render::FlameInstance) * Render::kMaxFlames, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, kHostMemory);
         frame.set = allocateDescriptorSet(device, descriptorPool.get(), frameSetLayout.get());
 
         const VkDescriptorBufferInfo uniforms{ frame.uniforms.handle(), 0, sizeof(Render::FrameUniforms) };
-        const VkDescriptorImageInfo shadows{ shadowMap.sampler(), shadowMap.view(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL };
-        const VkDescriptorImageInfo noiseImage{ noise.sampler(), noise.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        const VkDescriptorImageInfo tintImage{ biomeTint.sampler(), biomeTint.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        const VkDescriptorImageInfo ceilingImage{ precipitation.sampler(), precipitation.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-        const std::array<VkWriteDescriptorSet, 5> writes{ {
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-              .dstSet = frame.set,
-              .dstBinding = 0,
-              .descriptorCount = 1,
-              .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-              .pBufferInfo = &uniforms },
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-              .dstSet = frame.set,
-              .dstBinding = 1,
-              .descriptorCount = 1,
-              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-              .pImageInfo = &shadows },
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-              .dstSet = frame.set,
-              .dstBinding = 2,
-              .descriptorCount = 1,
-              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-              .pImageInfo = &noiseImage },
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-              .dstSet = frame.set,
-              .dstBinding = 3,
-              .descriptorCount = 1,
-              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-              .pImageInfo = &tintImage },
-            { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-              .dstSet = frame.set,
-              .dstBinding = 4,
-              .descriptorCount = 1,
-              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-              .pImageInfo = &ceilingImage },
+        const std::array<VkDescriptorImageInfo, kFrameTextures> textures{ {
+            { shadowMap.sampler(), shadowMap.view(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL },
+            { noise.sampler(), noise.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+            { biomeTint.sampler(), biomeTint.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+            { precipitation.sampler(), precipitation.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+            { skyMaps.sampler(), skyMaps.reflectionView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+            { skyMaps.sampler(), skyMaps.cloudShadeView(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
         } };
-        vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+        std::array<VkWriteDescriptorSet, 1 + kFrameTextures> writes{};
+        writes[0] = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                      .dstSet = frame.set,
+                      .dstBinding = 0,
+                      .descriptorCount = 1,
+                      .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                      .pBufferInfo = &uniforms };
+        for (std::uint32_t i = 0; i < kFrameTextures; ++i)
+            writes[i + 1] = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                              .dstSet = frame.set,
+                              .dstBinding = i + 1,
+                              .descriptorCount = 1,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                              .pImageInfo = &textures[i] };
+        vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 }
 
@@ -187,6 +168,7 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
     const Render::ShadowCascades& cascades = shadowPlan.cascades;
     lastShadowRedraw = shadowPlan.redraw;
     chunks.buildDrawLists(frame->slot, cascades.viewProj, shadowPlan.redraw, scene.sun.direction);
+    gatherLamps(resources, scene);
     writeUniforms(resources, scene, cascades);
     avatar.upload(frame->slot,
                   scene.avatar ? std::span<const Render::AvatarInstance>(scene.avatar->parts) : std::span<const Render::AvatarInstance>(),
@@ -204,27 +186,35 @@ void Renderer::drawFrame(const Render::RenderScene& scene)
     timer.begin(frame->cmd, frame->slot);
     recordShadows(*frame, scene, cascades, shadowPlan.redraw);
     timer.mark(frame->cmd, frame->slot, GpuTimer::ShadowsDone);
-    recordScene(*frame, scene);
-    timer.mark(frame->cmd, frame->slot, GpuTimer::SceneDone);
-    {
-        const glm::vec3 originShift = glm::vec3(float((scene.originChunk.x - previousOrigin.x) * Voxel::ChunkSize), 0.0f,
-                                                float((scene.originChunk.z - previousOrigin.z) * Voxel::ChunkSize));
-        PostProcess::EffectParams effects;
-        effects.projection = frameProjection;
-        effects.steadyProjection = camera.proj;
-        effects.reproject =
-            hasPrevious ? Render::reprojectionMatrix(previousProjection, previousView, originShift, camera.view) : glm::mat4(1.0f);
-        effects.precipitation = scene.weather.precipitation();
-        effects.timeSeconds = scene.timeSeconds;
-        effects.frameIndex = frameCounter;
-        effects.skip = scene.debugView != Render::DebugView::Off;
-        post.recordEffects(frame->cmd, effects);
-        previousProjection = camera.proj;
-        previousView = camera.view;
-        previousOrigin = scene.originChunk;
-        hasPrevious = true;
-        ++frameCounter;
-    }
+    const VkDescriptorSet frameSet = resources.set;
+    skyMaps.record(frame->cmd, frameSet);
+    recordSolids(*frame, scene);
+    timer.mark(frame->cmd, frame->slot, GpuTimer::VoxelsDone);
+    post.recordClouds(frame->cmd, frameSet, frameProjection);
+    recordSky(*frame, scene);
+    timer.mark(frame->cmd, frame->slot, GpuTimer::SkyDone);
+
+    const glm::vec3 originShift = glm::vec3(float((scene.originChunk.x - previousOrigin.x) * Voxel::ChunkSize), 0.0f,
+                                            float((scene.originChunk.z - previousOrigin.z) * Voxel::ChunkSize));
+    const PostProcess::EffectParams effects{
+        .projection = frameProjection,
+        .steadyProjection = camera.proj,
+        .reproject = hasPrevious ? Render::reprojectionMatrix(previousProjection, previousView, originShift, camera.view) : glm::mat4(1.0f),
+        .precipitation = scene.weather.precipitation(),
+        .timeSeconds = scene.timeSeconds,
+        .frameIndex = frameCounter,
+        .plain = scene.debugView != Render::DebugView::Off,
+    };
+    post.recordLighting(frame->cmd, frameSet, effects);
+    timer.mark(frame->cmd, frame->slot, GpuTimer::LightingDone);
+    recordTranslucents(*frame, scene);
+    timer.mark(frame->cmd, frame->slot, GpuTimer::WaterDone);
+    post.recordTemporal(frame->cmd, frameSet, effects);
+    previousProjection = camera.proj;
+    previousView = camera.view;
+    previousOrigin = scene.originChunk;
+    hasPrevious = true;
+    ++frameCounter;
     timer.mark(frame->cmd, frame->slot, GpuTimer::EffectsDone);
     if (scene.debugView == Render::DebugView::Off && post.bloomEnabled())
         post.recordBloom(frame->cmd);
@@ -256,8 +246,9 @@ void Renderer::writeUniforms(const FrameResources& resources,
     uniforms.fogColor = glm::vec4(sky.fog, sky.underwater);
     const Render::FogRange fog = Render::terrainFogRange(float(settings.viewDistanceChunks * Voxel::ChunkSize), sky.fogScale);
     uniforms.fogRange = glm::vec4(fog.start, fog.end, sky.dayAmount, scene.timeSeconds);
-    uniforms.ambientSky = glm::vec4(sky.ambientSky, 0.0f);
-    uniforms.ambientGround = glm::vec4(sky.ambientGround, 0.0f);
+    const bool temporal = post.temporalEnabled() && scene.debugView == Render::DebugView::Off;
+    uniforms.ambientSky = glm::vec4(sky.ambientSky, temporal ? float(frameCounter % 64u) : 0.0f);
+    uniforms.ambientGround = glm::vec4(sky.ambientGround, temporal ? kShadowTapsTemporal : kShadowTapsStill);
     uniforms.worldOrigin =
         glm::vec4(float(scene.originChunk.x * Voxel::ChunkSize), 0.0f, float(scene.originChunk.z * Voxel::ChunkSize), 0.0f);
     uniforms.weather = glm::vec4(scene.weather.rain, scene.weather.snow, scene.weather.wetness, scene.weather.snowCover);
@@ -266,6 +257,9 @@ void Renderer::writeUniforms(const FrameResources& resources,
     uniforms.weatherSky = glm::vec4(0.20f * scene.weather.overcast, sky.cameraSky, sky.hazeHeight, shaftSteps);
     uniforms.airLight = glm::vec4(sky.airLight, sky.hazeDensity * settings.hazeAmount);
     uniforms.airDirection = glm::vec4(sky.sunDirection, glm::dot(sky.airDirection, sky.sunDirection) >= 0.0f ? 1.0f : -1.0f);
+    uniforms.lampInfo = { static_cast<float>(lamps.lampCount()), lamps.carried() ? 1.0f : 0.0f, 0.0f, 0.0f };
+    std::copy(lamps.spots().begin(), lamps.spots().end(), uniforms.lampSpots);
+    std::copy(lamps.glow().begin(), lamps.glow().end(), uniforms.lampGlow);
     writeWeatherUniforms(uniforms, scene);
     resources.uniforms.write(&uniforms, sizeof(uniforms));
 }
@@ -297,6 +291,16 @@ void Renderer::writeWeatherUniforms(Render::FrameUniforms& uniforms, const Rende
         glows[i] = strike.glow;
     }
     uniforms.strikeInfo = glm::vec4(seeds[0], seeds[1], glows[0], glows[1]);
+}
+
+void Renderer::gatherLamps(const FrameResources& resources, const Render::RenderScene& scene)
+{
+    lamps.clear();
+    chunks.collectLamps(scene.camera.position, lamps);
+    if (scene.heldLamp)
+        lamps.add(*scene.heldLamp, scene.camera.position);
+    lamps.finish(scene.timeSeconds);
+    resources.flames.write(lamps.flames().data(), lamps.flames().size_bytes());
 }
 
 std::uint32_t Renderer::writeOverlay(const FrameResources& resources, const Render::RenderScene& scene)
@@ -362,12 +366,10 @@ void Renderer::recordShadows(const Frame& frame,
     context.endLabel(cmd);
 }
 
-void Renderer::recordScene(const Frame& frame, const Render::RenderScene& scene)
+void Renderer::recordSolids(const Frame& frame, const Render::RenderScene& scene)
 {
     const VkCommandBuffer cmd = frame.cmd;
-    post.beginScene(cmd, kClearColor);
-    const Render::CameraView& camera = scene.camera;
-
+    post.beginSolids(cmd, kClearColor);
     context.beginLabel(cmd, "voxels");
     const std::array<VkDescriptorSet, 2> sets{ frames[frame.slot].set, materials.set() };
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.voxelSolid.get());
@@ -381,8 +383,14 @@ void Renderer::recordScene(const Frame& frame, const Render::RenderScene& scene)
         avatar.drawBody(cmd, frame.slot);
     avatar.drawProps(cmd, frame.slot);
     context.endLabel(cmd);
-    timer.mark(cmd, frame.slot, GpuTimer::VoxelsDone);
+    post.endSolids(cmd);
+}
 
+void Renderer::recordSky(const Frame& frame, const Render::RenderScene& scene)
+{
+    const VkCommandBuffer cmd = frame.cmd;
+    const Render::CameraView& camera = scene.camera;
+    post.beginSky(cmd);
     context.beginLabel(cmd, "sky");
     const Render::SkyPush sky{ .forward = camera.forward,
                                .tanHalfFov = std::tan(camera.fovRadians * 0.5f),
@@ -399,54 +407,75 @@ void Renderer::recordScene(const Frame& frame, const Render::RenderScene& scene)
                                .dayAmount = scene.atmosphere.dayAmount,
                                .underwaterColor = Render::underwaterFogColor(scene.atmosphere.dayAmount),
                                .underwater = scene.atmosphere.underwater };
+    const std::array<VkDescriptorSet, 2> sets{ frames[frame.slot].set, post.sceneSet() };
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.sky.get());
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.sky.get(), 0, static_cast<uint32_t>(sets.size()), sets.data(), 0,
                             nullptr);
     vkCmdPushConstants(cmd, layouts.sky.get(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(sky), &sky);
     vkCmdDraw(cmd, 3, 1, 0, 0);
     context.endLabel(cmd);
-    timer.mark(cmd, frame.slot, GpuTimer::SkyDone);
+    post.endSky(cmd);
+}
 
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.voxel.get(), 0, static_cast<uint32_t>(sets.size()), sets.data(),
-                            0, nullptr);
-
-    context.beginLabel(cmd, "water");
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.water.get());
-    chunks.draw(cmd, frame.slot, DrawList::Water);
-    context.endLabel(cmd);
-    timer.mark(cmd, frame.slot, GpuTimer::WaterDone);
-
-    if (scene.weather.precipitation() > 0.01f) {
+void Renderer::recordTranslucents(const Frame& frame, const Render::RenderScene& scene)
+{
+    const VkCommandBuffer cmd = frame.cmd;
+    const bool water = chunks.hasDraws(frame.slot, DrawList::Water);
+    post.beginTranslucents(cmd, water);
+    const std::array<VkDescriptorSet, 3> sets{ frames[frame.slot].set, materials.set(), post.sceneSet() };
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layouts.translucent.get(), 0, static_cast<uint32_t>(sets.size()),
+                            sets.data(), 0, nullptr);
+    if (water) {
+        context.beginLabel(cmd, "water");
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.water.get());
+        chunks.draw(cmd, frame.slot, DrawList::Water);
+        context.endLabel(cmd);
+    }
+    if (scene.target && !scene.target->boxes.empty())
+        recordOutline(cmd, scene);
+    if (const auto flames = static_cast<std::uint32_t>(lamps.flames().size()); flames > 0) {
+        context.beginLabel(cmd, "flames");
+        const VkBuffer instances = frames[frame.slot].flames.handle();
+        const VkDeviceSize start = 0;
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.flames.get());
+        vkCmdBindVertexBuffers(cmd, 0, 1, &instances, &start);
+        vkCmdDraw(cmd, Render::kFlameVertexCount, flames, 0, 0);
+        context.endLabel(cmd);
+    }
+    if (const float falling = scene.weather.precipitation(); falling > 0.01f) {
         context.beginLabel(cmd, "precipitation");
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.precipitation.get());
-        const std::uint32_t drops = std::min(kMaxDrops, static_cast<std::uint32_t>(kMaxDrops * scene.weather.precipitation()) + 200u);
-        vkCmdDraw(cmd, 6, drops, 0, 0);
-        context.endLabel(cmd);
-    }
-
-    if (scene.target && !scene.target->boxes.empty()) {
-        context.beginLabel(cmd, "block outline");
-        const Voxel::Int3 block = scene.target->block;
-        const Voxel::Int3 origin = scene.originChunk;
-        const VkExtent2D sceneSize = post.sceneExtent();
-        const float halfWidthPixels = std::max(1.0f, float(sceneSize.height) / 800.0f);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.outline.get());
-        for (const Voxel::Box& box : scene.target->boxes) {
-            const Render::OutlinePush outline{
-                .viewProj = frameProjection * camera.view,
-                .block = { float(block.x - origin.x * Voxel::ChunkSize) + float(box.x0) / 16.0f, float(block.y) + float(box.y0) / 16.0f,
-                           float(block.z - origin.z * Voxel::ChunkSize) + float(box.z0) / 16.0f, 0.0f },
-                .camera = { camera.position, halfWidthPixels },
-                .viewport = { float(sceneSize.width), float(sceneSize.height) },
-                .size = { float(box.x1 - box.x0) / 16.0f, float(box.y1 - box.y0) / 16.0f, float(box.z1 - box.z0) / 16.0f, 0.0f }
-            };
-            vkCmdPushConstants(cmd, layouts.outline.get(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(outline), &outline);
-            vkCmdDraw(cmd, Render::kOutlineVertexCount, 1, 0, 0);
+        if (scene.weather.rain > 0.01f) {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.splashes.get());
+            vkCmdDraw(cmd, 6, static_cast<std::uint32_t>(float(kMaxSplashes) * scene.weather.rain), 0, 0);
         }
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.precipitation.get());
+        vkCmdDraw(cmd, 6, std::min(kMaxDrops, static_cast<std::uint32_t>(float(kMaxDrops) * falling) + 200u), 0, 0);
         context.endLabel(cmd);
     }
+    post.endTranslucents(cmd);
+}
 
-    post.endScene(cmd);
+void Renderer::recordOutline(VkCommandBuffer cmd, const Render::RenderScene& scene) const
+{
+    context.beginLabel(cmd, "block outline");
+    const Voxel::Int3 block = scene.target->block;
+    const Voxel::Int3 origin = scene.originChunk;
+    const VkExtent2D sceneSize = post.sceneExtent();
+    const float halfWidthPixels = std::max(1.0f, float(sceneSize.height) / 800.0f);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.outline.get());
+    for (const Voxel::Box& box : scene.target->boxes) {
+        const Render::OutlinePush outline{
+            .viewProj = frameProjection * scene.camera.view,
+            .block = { float(block.x - origin.x * Voxel::ChunkSize) + float(box.x0) / 16.0f, float(block.y) + float(box.y0) / 16.0f,
+                       float(block.z - origin.z * Voxel::ChunkSize) + float(box.z0) / 16.0f, 0.0f },
+            .camera = { scene.camera.position, halfWidthPixels },
+            .viewport = { float(sceneSize.width), float(sceneSize.height) },
+            .size = { float(box.x1 - box.x0) / 16.0f, float(box.y1 - box.y0) / 16.0f, float(box.z1 - box.z0) / 16.0f, 0.0f }
+        };
+        vkCmdPushConstants(cmd, layouts.outline.get(), VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(outline), &outline);
+        vkCmdDraw(cmd, Render::kOutlineVertexCount, 1, 0, 0);
+    }
+    context.endLabel(cmd);
 }
 
 void Renderer::recordComposite(const Frame& frame, const Render::RenderScene& scene, std::uint32_t overlayVertexCount)

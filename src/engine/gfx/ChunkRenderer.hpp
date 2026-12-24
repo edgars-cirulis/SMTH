@@ -52,6 +52,8 @@ class ChunkRenderer {
                         std::uint32_t redrawCascades,
                         const glm::vec3& towardsSun);
 
+    void collectLamps(const glm::vec3& eye, Render::LampSelection& lamps) const;
+    bool hasDraws(std::uint32_t slot, DrawList list) const noexcept { return !frames[slot].runs[static_cast<std::size_t>(list)].empty(); }
     void draw(VkCommandBuffer cmd, std::uint32_t slot, DrawList list) const;
 
     void setCaveCulling(bool enabled) noexcept { caveCulling = enabled; }
@@ -71,6 +73,7 @@ class ChunkRenderer {
         std::uint32_t waterIndexCount = 0;
         glm::vec3 boundsMin{};
         glm::vec3 boundsMax{};
+        std::vector<Render::Lamp> lamps;
         std::uint64_t revisionToken = 0;
     };
     struct Resident {

@@ -695,7 +695,7 @@ constexpr std::array<BlockDefinition, kBlockCount> buildBlockTable()
     }
     for (std::size_t state = 0; state < kTorchStates; ++state) {
         const BlockTile tile = state == 0 ? BlockTile::Torch : BlockTile::WallTorch;
-        BlockDefinition def = shapedBlock("torch", BlockShape::Torch, static_cast<std::uint8_t>(state), tile, tile, tile, 0,
+        BlockDefinition def = shapedBlock("torch", BlockShape::Torch, static_cast<std::uint8_t>(state), tile, tile, BlockTile::OakPlanks, 0,
                                           state == 0 ? BlockCategory::Utility : BlockCategory::Hidden);
         def.lightEmission = 14;
         def.solid = false;

@@ -13,6 +13,9 @@ const float kOutside = 0.0015;
 const float kTowardCamera = 0.004;
 const float kTowardCameraPerBlock = 0.0006;
 
+layout(location = 0) noperspective out float vAcross;
+layout(location = 1) flat out float vHalfWidth;
+
 const int kEnd[6] = int[](0, 0, 1, 0, 1, 1);
 const float kSide[6] = float[](-1.0, 1.0, 1.0, -1.0, 1.0, -1.0);
 
@@ -44,6 +47,8 @@ void main() {
 
     if (clipStart.z < 0.0 && clipFinish.z < 0.0) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        vAcross = 0.0;
+        vHalfWidth = 0.0;
         return;
     }
     if (clipStart.z < 0.0)
@@ -62,8 +67,10 @@ void main() {
     along2d = length2d > 1e-4 ? along2d / length2d : vec2(1.0, 0.0);
     vec2 across = vec2(-along2d.y, along2d.x);
 
-    float halfWidth = pc.camera.w;
+    float halfWidth = pc.camera.w + 0.75;
     bool atFinish = kEnd[corner] == 1;
     vec2 pixel = (atFinish ? pixelFinish + along2d * halfWidth : pixelStart - along2d * halfWidth) + across * (kSide[corner] * halfWidth);
+    vAcross = kSide[corner] * halfWidth;
+    vHalfWidth = pc.camera.w;
     gl_Position = vec4(pixel / halfScreen, atFinish ? ndcFinish.z : ndcStart.z, 1.0);
 }

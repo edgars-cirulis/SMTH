@@ -18,7 +18,7 @@ void main() {
     vec3 position = sealedPosition(v, QUAD_SEAL_SHADOW) + inChunkOffset.xyz;
     vUv = v.uv;
     vTextureTile = v.tile;
-    vWorld = position + uFrame.worldOrigin.xyz;
+    vWorld = position;
     vNormal = v.normal;
     gl_Position = pc.shadowViewProj * vec4(position, 1.0);
 }

@@ -10,7 +10,6 @@ layout(location = 2) in vec3 vWorld;
 layout(location = 3) flat in vec3 vNormal;
 
 void main() {
-    float footprint = max(length(dFdx(vWorld)), length(dFdy(vWorld)));
-    if (materialCoverage(vTextureTile, vWorld, vNormal, vUv, footprint) < 0.5)
+    if (materialCoverage(vTextureTile, vWorld, vNormal, vUv) < 0.5)
         discard;
 }

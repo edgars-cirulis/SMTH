@@ -321,7 +321,9 @@ void VulkanContext::createDevice()
     VkPhysicalDeviceFeatures available{};
     vkGetPhysicalDeviceFeatures(physical, &available);
     multiDrawSupported = available.multiDrawIndirect && available.drawIndirectFirstInstance;
+    anisotropySupported = available.samplerAnisotropy == VK_TRUE;
     VkPhysicalDeviceFeatures enabled{};
+    enabled.samplerAnisotropy = available.samplerAnisotropy;
     enabled.multiDrawIndirect = multiDrawSupported ? VK_TRUE : VK_FALSE;
     enabled.drawIndirectFirstInstance = multiDrawSupported ? VK_TRUE : VK_FALSE;
     enabled.independentBlend = VK_TRUE;

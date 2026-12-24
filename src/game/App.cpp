@@ -695,7 +695,7 @@ Engine::Render::RenderScene App::buildScene(const FrameView& view,
     scene.atmosphere = sky.atmosphere;
     scene.atmosphere.cameraSky = cameraSky;
     scene.atmosphere.underwater = submerged ? 1.0f : 0.0f;
-    scene.exposure = kExposure * (1.0f + 0.25f * state.overcast);
+    scene.exposure = kExposure * (1.0f + 0.10f * state.overcast);
     scene.timeSeconds = timeSeconds;
     scene.debugView = debugView;
     scene.caveCulling = caveCulling;
@@ -710,8 +710,13 @@ Engine::Render::RenderScene App::buildScene(const FrameView& view,
     }
 
     debris.append(scene.props, origin);
+    const glm::vec2 sway = kHeldSway * strideOffset();
+    const float swing = avatarAnimator.swingProgress();
+    scene.heldLamp = heldItem.lamp(pose, origin, swing, sway);
     if (cameraMode == CameraMode::FirstPerson)
-        heldItem.append(scene.props, pose, origin, avatarAnimator.swingProgress(), kHeldSway * strideOffset(), avatarLight);
+        heldItem.append(scene.props, pose, origin, swing, sway, avatarLight);
+    else if (scene.heldLamp)
+        scene.heldLamp->carriedScale = 0.0f;
 
     if (showOverlay) {
         const MoveInput keys = readMoveInput();

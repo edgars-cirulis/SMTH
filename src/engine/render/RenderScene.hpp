@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FrameStats.hpp"
+#include "Lamps.hpp"
 #include "ShaderInterface.hpp"
 #include "Weather.hpp"
 #include "engine/voxel/BlockShape.hpp"
@@ -122,6 +123,7 @@ struct RenderScene {
     std::optional<TargetBoxes> target;
     std::optional<AvatarDraw> avatar;
     std::vector<AvatarInstance> props;
+    std::optional<Lamp> heldLamp;
     HudState hud;
     std::optional<OverlayRequest> overlay;
 };

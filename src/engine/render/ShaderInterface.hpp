@@ -7,6 +7,8 @@
 #include <glm/glm.hpp>
 
 namespace Engine::Render {
+inline constexpr std::size_t kMaxLamps = 12;
+
 struct FrameUniforms {
     glm::mat4 view{ 1.0f };
     glm::mat4 proj{ 1.0f };
@@ -36,6 +38,9 @@ struct FrameUniforms {
     glm::vec4 strikeA{ 0.0f };
     glm::vec4 strikeB{ 0.0f };
     glm::vec4 strikeInfo{ 0.0f };
+    glm::vec4 lampInfo{ 0.0f };
+    glm::vec4 lampSpots[kMaxLamps]{};
+    glm::vec4 lampGlow[kMaxLamps]{};
 };
 static_assert(offsetof(FrameUniforms, cascadeViewProj) == 128);
 static_assert(offsetof(FrameUniforms, cameraPosition) == 384);
@@ -44,7 +49,8 @@ static_assert(offsetof(FrameUniforms, cameraNear) == 448);
 static_assert(offsetof(FrameUniforms, debugView) == 460);
 static_assert(offsetof(FrameUniforms, skyZenith) == 464);
 static_assert(offsetof(FrameUniforms, wind) == 640);
-static_assert(sizeof(FrameUniforms) == 736);
+static_assert(offsetof(FrameUniforms, lampInfo) == 736);
+static_assert(sizeof(FrameUniforms) == 752 + kMaxLamps * 32);
 
 struct MaterialRecord {
     glm::vec4 base0{ 0.0f };
@@ -129,6 +135,7 @@ struct EffectPush {
 static_assert(sizeof(EffectPush) == 128);
 inline constexpr std::uint32_t kEffectHistoryValid = 1u;
 inline constexpr std::uint32_t kEffectBlurVertical = 4u;
+inline constexpr std::uint32_t kEffectPlain = 8u;
 
 struct OutlinePush {
     glm::mat4 viewProj{ 1.0f };

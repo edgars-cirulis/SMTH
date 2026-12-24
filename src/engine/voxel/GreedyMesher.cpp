@@ -455,6 +455,18 @@ void emitBoxFace(const VoxelChunkSnapshot& snapshot,
     pushQuadIndices(indices, base, packedAo, packedSky, packedBlock, sign);
 }
 
+void emitLamp(VoxelMeshData& mesh, const std::array<int, 3>& block, BlockId id, const Box& body)
+{
+    const BlockShape shape = blockDefinition(id).shape;
+    if (shape != BlockShape::Torch && shape != BlockShape::Lantern)
+        return;
+    const bool burning = shape == BlockShape::Torch;
+    const float height = burning ? float(body.y1) : 0.5f * float(body.y0 + body.y1);
+    mesh.lamps.push_back({ { float(block[0]) + float(body.x0 + body.x1) / 32.0f, float(block[1]) + height / 16.0f,
+                             float(block[2]) + float(body.z0 + body.z1) / 32.0f },
+                           burning });
+}
+
 void emitShapes(const VoxelChunkSnapshot& snapshot, VoxelMeshData& mesh, IndexGroups& groups)
 {
     for (int y = 0; y < ChunkSize; ++y) {
@@ -466,6 +478,8 @@ void emitShapes(const VoxelChunkSnapshot& snapshot, VoxelMeshData& mesh, IndexGr
                 const BoxList boxes =
                     shapeBoxes(id, BoxKind::Visual, [&](int dx, int dy, int dz) { return safeBlock(snapshot, x + dx, y + dy, z + dz); });
                 const std::array<int, 3> block{ x, y, z };
+                if (boxes.begin() != boxes.end())
+                    emitLamp(mesh, block, id, *boxes.begin());
                 for (const Box& box : boxes) {
                     for (int axis = 0; axis < 3; ++axis) {
                         for (const int sign : { -1, 1 }) {

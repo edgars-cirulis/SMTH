@@ -142,6 +142,11 @@ void applyWeather(SkyState& state, float overcast, float precipitation)
     state.light.intensity *= 1.0f - 0.80f * cover;
     state.light.color = glm::mix(state.light.color, glm::vec3(1.0f), 0.6f * cover);
 
+    const float gloom = 1.0f - sky.dayAmount * (1.0f - (1.0f - 0.16f * cover) * (1.0f - 0.40f * falling));
+    sky.horizon *= gloom;
+    sky.zenith *= gloom * (1.0f - 0.18f * falling * sky.dayAmount);
+    sky.fog *= gloom;
+
     sky.twilight *= 1.0f - 0.75f * cover;
     sky.starVisibility *= 1.0f - cover;
     sky.fogScale *= 1.0f - 0.06f * cover - 0.06f * falling;

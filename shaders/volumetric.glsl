@@ -63,12 +63,14 @@ float airPhase(float cosTheta) {
     return 0.70 * cloudHenyeyGreenstein(cosTheta, 0.72) + 0.30 * cloudHenyeyGreenstein(cosTheta, -0.25);
 }
 
-vec3 applyAir(vec3 color, vec3 dir, float distance, float openness, float jitter) {
+const vec4 CLEAR_AIR = vec4(0.0, 0.0, 0.0, 1.0);
+
+vec4 airBetween(vec3 dir, float distance, float openness, float jitter) {
     if (uFrame.fogColor.w > 0.5 || uFrame.airLight.w <= 0.0 || openness <= 0.002)
-        return color;
+        return CLEAR_AIR;
     float range = min(distance, uFrame.fogRange.y);
     if (range < 0.5)
-        return color;
+        return CLEAR_AIR;
 
     vec3 camera = uFrame.cameraPosition.xyz;
     vec3 origin = uFrame.worldOrigin.xyz;
@@ -77,7 +79,7 @@ vec3 applyAir(vec3 color, vec3 dir, float distance, float openness, float jitter
 
     float totalDepth = airOpticalDepth(startHeight, dir.y, range, density);
     if (totalDepth < AIR_NEGLIGIBLE)
-        return color;
+        return CLEAR_AIR;
     float transmittance = exp(-totalDepth);
 
     vec3 sunDirection = normalize(uFrame.airDirection.xyz);
@@ -111,10 +113,10 @@ vec3 applyAir(vec3 color, vec3 dir, float distance, float openness, float jitter
 
     float cloudy = 1.0;
     if (amplitude > 0.5 * AIR_MIN_AMPLITUDE)
-        cloudy = cloudShadow(camera + origin + dir * (0.5 * range), normalize(uFrame.sunDirection.xyz), uFrame.fogRange.w);
+        cloudy = cloudShadow(camera + origin + dir * (0.5 * range), normalize(uFrame.sunDirection.xyz));
     vec3 sunInScatter = uFrame.airLight.rgb * (AIR_PI * phase * AIR_SHAFT_STRENGTH * mix(1.0, cloudy, 0.8)) * lit;
     vec3 skyInScatter = skyBaseColor(dir, sunDirection) * (1.0 - transmittance);
-    return color * transmittance + skyInScatter + sunInScatter;
+    return vec4(skyInScatter + sunInScatter, transmittance);
 }
 
 #endif

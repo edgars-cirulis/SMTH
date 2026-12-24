@@ -3,6 +3,7 @@
 #include "VulkanCheck.hpp"
 #include "VulkanContext.hpp"
 #include "engine/render/DebugText.hpp"
+#include "engine/render/Lamps.hpp"
 #include "engine/render/ShaderInterface.hpp"
 #include "engine/voxel/PackedVertex.hpp"
 
@@ -96,6 +97,8 @@ UniquePipeline createPipeline(const VulkanContext& context, const PipelineDesc& 
                                                          .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
                                                          .alphaBlendOp = VK_BLEND_OP_ADD,
                                                          .colorWriteMask = kAllChannels };
+    if (desc.blend == Blend::Premultiplied)
+        blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
     if (desc.blend == Blend::Additive) {
         blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
         blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -144,19 +147,25 @@ UniquePipelineLayout createLayout(VkDevice device, std::span<const VkDescriptorS
     const VkPipelineLayoutCreateInfo info{ .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
                                            .setLayoutCount = static_cast<std::uint32_t>(sets.size()),
                                            .pSetLayouts = sets.data(),
-                                           .pushConstantRangeCount = 1,
+                                           .pushConstantRangeCount = push.size > 0 ? 1u : 0u,
                                            .pPushConstantRanges = &push };
     VkPipelineLayout layout{};
     vkCheck(vkCreatePipelineLayout(device, &info, nullptr, &layout), "vkCreatePipelineLayout");
     return { device, layout };
 }
 
-PipelineLayouts createPipelineLayouts(VkDevice device, VkDescriptorSetLayout frameSet, VkDescriptorSetLayout materialSet)
+PipelineLayouts createPipelineLayouts(VkDevice device,
+                                      VkDescriptorSetLayout frameSet,
+                                      VkDescriptorSetLayout materialSet,
+                                      VkDescriptorSetLayout sceneSet)
 {
     const std::array<VkDescriptorSetLayout, 2> voxelSets{ frameSet, materialSet };
+    const std::array<VkDescriptorSetLayout, 2> skySets{ frameSet, sceneSet };
+    const std::array<VkDescriptorSetLayout, 3> translucentSets{ frameSet, materialSet, sceneSet };
     return {
-        .sky = createLayout(device, voxelSets, { VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Render::SkyPush) }),
+        .sky = createLayout(device, skySets, { VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Render::SkyPush) }),
         .voxel = createLayout(device, voxelSets, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::VoxelPush) }),
+        .translucent = createLayout(device, translucentSets, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::VoxelPush) }),
         .overlay = createLayout(device, {}, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::OverlayPush) }),
         .outline = createLayout(device, {}, { VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(Render::OutlinePush) }),
     };
@@ -192,12 +201,28 @@ Pipelines createPipelines(const VulkanContext& context, const PipelineLayouts& l
     const VkFormat data = targets.dataFormat;
     const VkSampleCountFlagBits samples = targets.sceneSamples;
 
+    const std::array<VkVertexInputBindingDescription, 1> flameBindings{ { { 0, sizeof(Render::FlameInstance),
+                                                                            VK_VERTEX_INPUT_RATE_INSTANCE } } };
+    const std::array<VkVertexInputAttributeDescription, 2> flameAttributes{ {
+        { 0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Render::FlameInstance, spot) },
+        { 1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Render::FlameInstance, look) },
+    } };
+    const auto translucent = [&](const char* vertex, const char* fragment, Blend blend) {
+        return createPipeline(context, { .vertexShader = vertex,
+                                         .fragmentShader = fragment,
+                                         .layout = layouts.translucent.get(),
+                                         .colorFormat = scene,
+                                         .depthFormat = kDepthFormat,
+                                         .depthTest = true,
+                                         .depthWrite = false,
+                                         .blend = blend });
+    };
+
     return {
         .sky = createPipeline(context, { .vertexShader = "sky.vert",
                                          .fragmentShader = "sky.frag",
                                          .layout = layouts.sky.get(),
                                          .colorFormat = scene,
-                                         .dataFormat = data,
                                          .depthFormat = kDepthFormat,
                                          .depthTest = true,
                                          .depthWrite = false,
@@ -227,30 +252,24 @@ Pipelines createPipelines(const VulkanContext& context, const PipelineLayouts& l
                                                  .writeData = true }),
         .water = createPipeline(context, { .vertexShader = "water.vert",
                                            .fragmentShader = "water.frag",
-                                           .layout = layouts.voxel.get(),
+                                           .layout = layouts.translucent.get(),
                                            .bindings = voxelBindings,
                                            .attributes = voxelAttributes,
                                            .colorFormat = scene,
-                                           .dataFormat = data,
                                            .depthFormat = kDepthFormat,
-                                           .depthTest = true,
-                                           .depthWrite = false,
-                                           .blend = Blend::Alpha,
-                                           .samples = samples,
-                                           .writeData = true }),
-        .precipitation = createPipeline(context,
-                                        {
-                                            .vertexShader = "precip.vert",
-                                            .fragmentShader = "precip.frag",
-                                            .layout = layouts.voxel.get(),
+                                           .depthTest = true }),
+        .precipitation = translucent("precip.vert", "precip.frag", Blend::Alpha),
+        .splashes = translucent("splash.vert", "splash.frag", Blend::Alpha),
+        .flames = createPipeline(context, { .vertexShader = "flame.vert",
+                                            .fragmentShader = "flame.frag",
+                                            .layout = layouts.translucent.get(),
+                                            .bindings = flameBindings,
+                                            .attributes = flameAttributes,
                                             .colorFormat = scene,
-                                            .dataFormat = data,
                                             .depthFormat = kDepthFormat,
                                             .depthTest = true,
                                             .depthWrite = false,
-                                            .blend = Blend::Alpha,
-                                            .samples = samples,
-                                        }),
+                                            .blend = Blend::Premultiplied }),
         .shadowSolid = createPipeline(context, { .vertexShader = "shadow_solid.vert",
                                                  .layout = layouts.voxel.get(),
                                                  .bindings = voxelBindings,
@@ -295,11 +314,10 @@ Pipelines createPipelines(const VulkanContext& context, const PipelineLayouts& l
                                              .fragmentShader = "outline.frag",
                                              .layout = layouts.outline.get(),
                                              .colorFormat = scene,
-                                             .dataFormat = data,
                                              .depthFormat = kDepthFormat,
                                              .depthTest = true,
                                              .depthWrite = false,
-                                             .samples = samples }),
+                                             .blend = Blend::Alpha }),
     };
 }
 }

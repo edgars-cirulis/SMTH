@@ -15,7 +15,7 @@ float sampleShadowTap(int cascade, vec2 uv, float referenceDepth) {
     return texture(tShadowMaps, vec4(uv, float(cascade), referenceDepth));
 }
 
-const mat2 GOLDEN_TURN = mat2(-0.73736888, 0.67549029, -0.67549029, -0.73736888);
+const int RING_TAPS = 4;
 const float PENUMBRA_BLOCKS = 0.07;
 const float PENUMBRA_MAX_TEXELS = 5.0;
 
@@ -61,17 +61,23 @@ float sampleCascade(vec3 position, vec3 normal, vec3 toSun, int cascade, out boo
     alongLight = abs(alongLight) < 0.12 ? (alongLight < 0.0 ? -0.12 : 0.12) : alongLight;
     vec2 planeSlope = -depthPerBlock * vec2(dot(normal, axisX), dot(normal, axisY)) / alongLight;
 
-    int taps = int(clamp(ceil(radius * 3.0), 5.0, 16.0));
-    float turn = 6.2831853 * interleavedGradientNoise(gl_FragCoord.xy);
+    float turn = 6.2831853 * interleavedGradientNoise(gl_FragCoord.xy + 5.588238 * uFrame.ambientSky.w);
     vec2 spoke = vec2(cos(turn), sin(turn)) * radius;
     float visibility = 0.0;
-    for (int i = 0; i < taps; ++i) {
-        vec2 offsetTexels = sqrt((float(i) + 0.5) / float(taps)) * spoke;
-        spoke = GOLDEN_TURN * spoke;
-        float planeDepth = dot(planeSlope, offsetTexels) * texelBlocks;
-        visibility += sampleShadowTap(cascade, uv + offsetTexels * texelSize, referenceDepth + planeDepth);
+    for (int i = 0; i < RING_TAPS; ++i) {
+        vec2 offsetTexels = spoke * 0.86;
+        spoke = vec2(-spoke.y, spoke.x);
+        visibility += sampleShadowTap(cascade, uv + offsetTexels * texelSize, referenceDepth + dot(planeSlope, offsetTexels) * texelBlocks);
     }
-    return visibility / float(taps);
+    if (visibility <= 0.001 || visibility >= float(RING_TAPS) - 0.001)
+        return visibility / float(RING_TAPS);
+    int inner = int(uFrame.ambientGround.w);
+    for (int i = 0; i < inner; ++i) {
+        vec2 offsetTexels = sqrt((float(i) + 0.5) / float(inner)) * spoke;
+        spoke = GOLDEN_TURN * spoke;
+        visibility += sampleShadowTap(cascade, uv + offsetTexels * texelSize, referenceDepth + dot(planeSlope, offsetTexels) * texelBlocks);
+    }
+    return visibility / float(RING_TAPS + inner);
 }
 
 float sampleSunShadow(vec3 position, vec3 normal, vec3 toSun) {

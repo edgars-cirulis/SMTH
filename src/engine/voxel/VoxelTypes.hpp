@@ -134,11 +134,17 @@ constexpr int faceOf(int axis, int sign) noexcept
 using FaceConnectivity = std::uint16_t;
 inline constexpr FaceConnectivity kAllFacesConnected = 0x7FFF;
 
+struct LampSpot {
+    Float3 position{};
+    bool burning = true;
+};
+
 struct VoxelMeshData {
     std::vector<VoxelVertex> vertices;
     std::vector<std::uint32_t> indices;
     std::array<std::uint32_t, kFaceGroups + 1> groupStart{};
     std::vector<std::uint32_t> waterIndices;
+    std::vector<LampSpot> lamps;
     FaceConnectivity visibility = kAllFacesConnected;
 
     bool empty() const noexcept { return indices.empty() && waterIndices.empty(); }

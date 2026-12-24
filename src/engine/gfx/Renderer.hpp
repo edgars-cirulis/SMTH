@@ -4,15 +4,17 @@
 #include "BiomeTintMap.hpp"
 #include "ChunkRenderer.hpp"
 #include "GpuTimer.hpp"
-#include "MaterialBuffer.hpp"
+#include "MaterialLibrary.hpp"
 #include "NoiseTexture.hpp"
 #include "Pipelines.hpp"
 #include "PostProcess.hpp"
 #include "PrecipitationMap.hpp"
 #include "Resources.hpp"
 #include "ShadowMap.hpp"
+#include "SkyMaps.hpp"
 #include "Uploader.hpp"
 #include "VulkanContext.hpp"
+#include "engine/render/Lamps.hpp"
 #include "engine/render/RenderScene.hpp"
 #include "engine/voxel/ChunkManager.hpp"
 
@@ -38,6 +40,7 @@ class Renderer {
     struct FrameResources {
         Buffer uniforms;
         Buffer overlayVertices;
+        Buffer flames;
         VkDescriptorSet set{};
     };
 
@@ -49,7 +52,11 @@ class Renderer {
     void writeWeatherUniforms(Render::FrameUniforms& uniforms, const Render::RenderScene& scene) const;
     std::uint32_t writeOverlay(const FrameResources& resources, const Render::RenderScene& scene);
     void recordShadows(const Frame& frame, const Render::RenderScene& scene, const Render::ShadowCascades& cascades, std::uint32_t redraw);
-    void recordScene(const Frame& frame, const Render::RenderScene& scene);
+    void recordSolids(const Frame& frame, const Render::RenderScene& scene);
+    void recordSky(const Frame& frame, const Render::RenderScene& scene);
+    void recordTranslucents(const Frame& frame, const Render::RenderScene& scene);
+    void recordOutline(VkCommandBuffer cmd, const Render::RenderScene& scene) const;
+    void gatherLamps(const FrameResources& resources, const Render::RenderScene& scene);
     void recordComposite(const Frame& frame, const Render::RenderScene& scene, std::uint32_t overlayVertexCount);
 
     VulkanContext& context;
@@ -57,16 +64,17 @@ class Renderer {
     GraphicsSettings settings;
     Uploader uploader;
     ChunkRenderer chunks;
-    MaterialBuffer materials;
+    MaterialLibrary materials;
     AvatarRenderer avatar;
     NoiseTexture noise;
     BiomeTintMap biomeTint;
     PrecipitationMap precipitation;
     ShadowMap shadowMap;
+    SkyMaps skyMaps;
+    UniqueDescriptorSetLayout frameSetLayout;
     PostProcess post;
     GpuTimer timer;
 
-    UniqueDescriptorSetLayout frameSetLayout;
     UniqueDescriptorPool descriptorPool;
     std::array<FrameResources, kFramesInFlight> frames;
 
@@ -74,6 +82,7 @@ class Renderer {
     Pipelines pipelines;
     VkFormat pipelineColorFormat = VK_FORMAT_UNDEFINED;
 
+    Render::LampSelection lamps;
     Render::ShadowSchedule shadowSchedule;
     std::uint32_t lastShadowRedraw = 0;
     std::optional<Render::DynamicResolution> dynamicResolution;

@@ -121,6 +121,8 @@ ChunkRenderer::ChunkMesh ChunkRenderer::upload(const Voxel::VoxelMeshData& data)
     mesh.firstIndex = static_cast<std::uint32_t>((mesh.block.offset + vertexBytes) / sizeof(std::uint32_t));
     mesh.firstWaterIndex = mesh.firstIndex + mesh.indexCount;
     mesh.groupStart = data.groupStart;
+    for (const Voxel::LampSpot& lamp : data.lamps)
+        mesh.lamps.push_back({ { lamp.position.x, lamp.position.y, lamp.position.z }, lamp.burning });
 
     const VkBuffer buffer = arena.buffer(mesh.block.page);
     uploader.toBuffer(buffer, mesh.block.offset, vertices);
@@ -301,6 +303,14 @@ void ChunkRenderer::buildDrawLists(std::uint32_t slot,
     if (!commandScratch.empty()) {
         frame.commands.write(commandScratch.data(), commandScratch.size() * sizeof(VkDrawIndexedIndirectCommand));
         frame.instances.write(instanceScratch.data(), instanceScratch.size() * sizeof(glm::vec4));
+    }
+}
+
+void ChunkRenderer::collectLamps(const glm::vec3& eye, Render::LampSelection& lamps) const
+{
+    for (const Resident& resident : residents) {
+        for (const Render::Lamp& lamp : resident.mesh->lamps)
+            lamps.add({ lamp.position + glm::vec3(resident.offset), lamp.burning }, eye);
     }
 }
 

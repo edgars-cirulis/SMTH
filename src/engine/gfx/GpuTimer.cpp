@@ -42,11 +42,11 @@ void GpuTimer::collect(std::uint32_t slot)
         return static_cast<float>(static_cast<double>((ticks[to] - ticks[from]) & mask) * millisecondsPerTick);
     };
     const float shadow = between(FrameStart, ShadowsDone);
-    const float scene = between(ShadowsDone, SceneDone);
     const float voxels = between(ShadowsDone, VoxelsDone);
     const float sky = between(VoxelsDone, SkyDone);
-    const float water = between(SkyDone, WaterDone);
-    const float effects = between(SceneDone, EffectsDone);
+    const float water = between(LightingDone, WaterDone);
+    const float scene = voxels + sky + water;
+    const float effects = between(SkyDone, LightingDone) + between(WaterDone, EffectsDone);
     const float bloom = between(EffectsDone, BloomDone);
     const float composite = between(BloomDone, FrameEnd);
     const float total = between(FrameStart, FrameEnd);

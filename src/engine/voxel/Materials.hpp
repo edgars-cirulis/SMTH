@@ -49,8 +49,9 @@ enum class MaterialPattern : std::uint8_t {
     Chest,
     Panel,
     Weave,
+    Turf,
 };
-inline constexpr std::uint32_t kMaterialPatternCount = static_cast<std::uint32_t>(MaterialPattern::Weave) + 1;
+inline constexpr std::uint32_t kMaterialPatternCount = static_cast<std::uint32_t>(MaterialPattern::Turf) + 1;
 
 enum class PanelStyle : std::uint8_t {
     Polished,
@@ -289,8 +290,9 @@ constexpr MaterialDef meadow(std::uint32_t low, std::uint32_t high, float variat
 {
     MaterialDef def = speckle(low, high, variation);
     def.flags |= kMaterialBiomeTint | kMaterialPatchy;
-    def.relief = 0.12f;
+    def.relief = 0.36f;
     def.bevel = 0.0f;
+    def.pattern = MaterialPattern::Turf;
     return def;
 }
 
@@ -904,6 +906,7 @@ constexpr Rgb iconCell(BlockTile tile, bool topFace, int x, int y, int n)
         case MaterialPattern::Lava:
             color = mix(def.base1, def.accent, detail::iconRandom(x, y, salt + 19));
             break;
+        case MaterialPattern::Turf:
         case MaterialPattern::Speckle:
             if (def.param > 0.0f && detail::iconRandom(x, y, salt + 21) < def.param)
                 color = mix(def.accent, def.detail, detail::iconRandom(x, y, salt + 23));

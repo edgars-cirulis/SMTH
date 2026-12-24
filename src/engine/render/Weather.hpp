@@ -39,6 +39,7 @@ LocalWeather localWeather(float storm, float temperature, float humidity, float 
 
 float stormAt(double seconds, std::uint32_t seed) noexcept;
 
+float showerAt(double seconds, std::uint32_t seed) noexcept;
 float electricAt(double seconds, std::uint32_t seed) noexcept;
 
 float cloudSpeed(float meanWind) noexcept;
