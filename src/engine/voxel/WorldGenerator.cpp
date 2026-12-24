@@ -4,6 +4,7 @@
 #include "Features.hpp"
 #include "Ponds.hpp"
 #include "Village.hpp"
+#include "Waystones.hpp"
 
 #include <algorithm>
 #include <array>
@@ -414,6 +415,8 @@ WorldGenerationStats generateColumn(VoxelWorld& world, const OverworldConfig& co
         placeGroundCover(buffer, config, terrain, tops, infos, features);
     if (config.generateVillages)
         placeVillage(buffer, terrain, config.generatePlants, features);
+    if (config.waystones)
+        stats.waystones += placeWaystones(buffer, config, terrain);
     stats.plantsCreated += features.plants;
     stats.rockBlocks += features.rockBlocks;
     stats.treesCreated += features.trees;

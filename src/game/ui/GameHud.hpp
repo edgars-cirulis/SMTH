@@ -18,11 +18,11 @@ struct ChatBox {
 struct HudChoices {
     bool hint = false;
     bool details = false;
+    bool chatting = false;
 };
 
 void drawHud(Ui& ui, const Session& session, const HudChoices& choices);
 void drawNotices(Ui& ui, const Session& session);
 void drawChat(Ui& ui, const Session& session, const ChatBox& box);
-float drawStatus(Ui& ui, const Session& session, const Area& bar);
 Area hotbarArea(const Ui& ui);
 }

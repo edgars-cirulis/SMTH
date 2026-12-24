@@ -31,6 +31,9 @@ struct Mob {
     float graze = 0.0f;
     float hurt = 0.0f;
     float stagger = 0.0f;
+    float immune = 0.0f;
+    float exposed = 0.0f;
+    float windup = 0.0f;
     float death = 0.0f;
     float attackClock = -1.0f;
     float attackRest = 0.0f;
@@ -52,12 +55,16 @@ struct Mob {
     bool lit = false;
     bool slainByPlayer = false;
     bool crying = false;
+    bool champion = false;
+    bool summoned = false;
     std::optional<glm::dvec3> goal;
     std::optional<glm::dvec3> home;
     std::vector<Engine::Voxel::Int3> path;
     std::size_t step = 0;
 
-    float scale() const noexcept { return childhood > 0.0f ? 0.55f : 1.0f; }
+    float scale() const noexcept { return childhood > 0.0f ? 0.55f : (champion ? 1.22f : 1.0f); }
+    float fullHealth() const noexcept;
+    std::string title() const;
     bool alive() const noexcept { return health > 0.0f; }
 };
 
@@ -69,6 +76,8 @@ struct FlyingArrow {
     float age = 0.0f;
     bool fromPlayer = false;
     bool stuck = false;
+    bool bolt = false;
+    bool spare = false;
 };
 
 struct Quarry {
@@ -89,6 +98,7 @@ struct Habitat {
     Difficulty difficulty = Difficulty::Normal;
     bool monsters = true;
     bool animals = true;
+    bool twins = false;
     std::function<Engine::Voxel::Biome(int, int)> biome;
 };
 
@@ -98,6 +108,13 @@ struct CreatureEvents {
         Harm harm = Harm::Zombie;
         glm::dvec3 push{ 0.0 };
         std::uint32_t attacker = 0;
+    };
+    struct Wound {
+        std::uint32_t mob = 0;
+        glm::dvec3 position{ 0.0 };
+        float damage = 0.0f;
+        bool precise = false;
+        bool spare = false;
     };
     struct Call {
         MobKind kind = MobKind::Cow;
@@ -111,6 +128,8 @@ struct CreatureEvents {
         std::vector<ItemStack> loot;
         int experience = 0;
         bool byPlayer = false;
+        bool champion = false;
+        bool summoned = false;
     };
     enum class Noise : std::uint8_t { Bow, ArrowLands, Slam, Birth };
     struct Bang {
@@ -118,6 +137,7 @@ struct CreatureEvents {
         glm::dvec3 position{ 0.0 };
     };
     std::vector<Strike> strikes;
+    std::vector<Wound> wounds;
     std::vector<Call> calls;
     std::vector<Fallen> fallen;
     std::vector<Bang> bangs;
@@ -132,9 +152,13 @@ class Creatures {
     CreatureEvents tick(float seconds, const Engine::Voxel::ChunkManager& world, const Quarry& player, const Habitat& habitat);
 
     Mob* spawn(MobKind kind, const glm::dvec3& feet, float heading = 0.0f);
+    Mob* summon(MobKind kind, const glm::dvec3& feet, bool champion);
+    int summonedLeft() const;
     Mob* find(std::uint32_t id);
     Mob* aimedAt(const glm::dvec3& from, const glm::vec3& direction, double reach);
-    bool hit(Mob& mob, float damage, const glm::dvec3& push, bool byPlayer);
+    std::vector<Mob*> facing(const glm::dvec3& from, const glm::vec3& direction, double reach, double leastCosine);
+    bool hit(Mob& mob, float damage, const glm::dvec3& push, bool byPlayer, float stagger = 0.22f);
+    void daze(std::uint32_t id, float seconds);
     enum class Fed { No, Healed, InLove, Tamed, Refused };
     Fed feed(Mob& mob, ItemId item);
     void shoot(const FlyingArrow& arrow) { arrows.push_back(arrow); }

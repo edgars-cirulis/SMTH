@@ -591,11 +591,6 @@ glm::mat4 rootOf(MobKind kind, const MobPose& pose, const glm::vec3& feet)
 }
 }
 
-std::size_t mobPartCount(MobKind kind)
-{
-    return bonesOf(kind).size();
-}
-
 void appendMob(std::vector<Engine::Render::AvatarInstance>& out,
                MobKind kind,
                const MobPose& pose,
@@ -634,6 +629,7 @@ void appendMob(std::vector<Engine::Render::AvatarInstance>& out,
         instance.tilesLow = packTiles(bone.faces, 0);
         instance.tilesHigh = packTiles(bone.faces, 4);
         instance.tint = tint;
+        instance.form = Engine::Render::softForm(instance.size, 0.20f, 1.3f);
         out.push_back(instance);
     }
 }

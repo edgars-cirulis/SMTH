@@ -9,11 +9,6 @@ namespace {
 constexpr float kPeak = 0.92f;
 constexpr float kLoopFade = 0.75f;
 
-float follow(float seconds) noexcept
-{
-    return 1.0f - std::exp(-1.0f / (seconds * kSampleRateF));
-}
-
 std::vector<float> silence(float seconds)
 {
     return std::vector<float>(samplesIn(seconds), 0.0f);
@@ -32,18 +27,6 @@ Clip finish(std::vector<float> samples, float wantedLoudness, float fadeOut = 0.
     fadeEdges(samples, 0.0002f, fadeOut);
     levelTo(samples, wantedLoudness, kPeak);
     return { std::move(samples), 1 };
-}
-
-void sustain(std::vector<float>& samples, float share)
-{
-    const float rise = follow(0.030f);
-    const float fall = follow(0.450f);
-    float envelope = 0.0f;
-    for (float& sample : samples) {
-        const float size = std::abs(sample);
-        envelope += (size - envelope) * (size > envelope ? rise : fall);
-        sample *= std::pow(envelope + 0.004f, -share);
-    }
 }
 
 float stepLoudness(SoundMaterial material) noexcept
@@ -89,7 +72,8 @@ void addBubbles(std::vector<float>& out, int count, float start, float spread, f
 {
     for (int i = 0; i < count; ++i) {
         const float position = random.unit();
-        addBubble(out, start + spread * position * position, random.pitchBetween(low, high), gain * (0.2f + 0.8f * random.unit()));
+        const float loud = 0.2f + 0.8f * random.unit();
+        addBubble(out, start + spread * position * position, random.pitchBetween(low, high), gain * loud);
     }
 }
 
@@ -294,78 +278,6 @@ Clip makeSwimStroke(std::uint32_t seed)
     return finish(std::move(out), 0.070f, 0.12f);
 }
 
-Clip makeThunder(float distance, std::uint32_t seed)
-{
-    constexpr float kSoundSpeed = 343.0f;
-    constexpr float kSegment = 5.0f;
-    constexpr float kCloudBase = 2600.0f;
-    constexpr int kSegments = static_cast<int>(kCloudBase / kSegment);
-    Random random(seed * 1277u + 23u);
-
-    std::vector<float> dry = silence((std::hypot(distance, kCloudBase) - distance) / kSoundSpeed + 3.0f);
-    float x = distance;
-    float z = 0.0f;
-    float leanX = 0.0f;
-    float leanZ = 0.0f;
-    for (int i = 0; i < kSegments; ++i) {
-        if (i % 6 == 0) {
-            leanX = 0.72f * leanX + 0.85f * random.noise();
-            leanZ = 0.72f * leanZ + 0.85f * random.noise();
-        }
-        const float stepX = leanX + 0.45f * random.noise();
-        const float stepZ = leanZ + 0.45f * random.noise();
-        const float length = std::sqrt(stepX * stepX + stepZ * stepZ + 1.0f);
-        x += kSegment * stepX;
-        z += kSegment * stepZ;
-        const float height = kSegment * static_cast<float>(i);
-        const float range = std::sqrt(x * x + z * z + height * height);
-        const float delay = (range - distance) / kSoundSpeed + 0.25f;
-        const float along = std::abs(stepX * x + stepZ * z + height) / (length * range);
-        const float facing = 0.12f + 0.88f * std::pow(1.0f - std::min(along, 1.0f), 1.6f);
-        const float width = (0.0022f + 0.0000085f * range) * random.between(0.7f, 1.5f);
-        const float strength = facing * distance / range * random.between(0.5f, 1.0f);
-        if (delay < 0.0f)
-            continue;
-        const std::size_t first = samplesIn(delay);
-        const std::size_t count = std::max<std::size_t>(samplesIn(width), 8);
-        for (std::size_t s = 0; s < count && first + s < dry.size(); ++s) {
-            const float phase = static_cast<float>(s) / static_cast<float>(count);
-            const float edge = std::min({ 1.0f, 26.0f * phase, 26.0f * (1.0f - phase) });
-            dry[first + s] += strength * edge * (1.0f - 2.0f * phase);
-        }
-    }
-
-    constexpr int kEchoes = 9;
-    std::vector<float> out = dry;
-    for (int echo = 0; echo < kEchoes; ++echo) {
-        const std::size_t late = samplesIn(random.between(0.12f, 1.9f));
-        const float gain = random.between(0.12f, 0.34f) * std::exp(-static_cast<float>(late) / (1.6f * kSampleRateF));
-        OnePole dull;
-        dull.setCutoff(random.between(180.0f, 700.0f));
-        for (std::size_t i = late; i < out.size(); ++i)
-            out[i] += gain * dull.low(dry[i - late]);
-    }
-    OnePole air;
-    OnePole airAgain;
-    const float cutoff = std::clamp(1.1e6f / (distance + 60.0f), 260.0f, 7000.0f);
-    air.setCutoff(cutoff);
-    airAgain.setCutoff(1.6f * cutoff);
-    for (float& sample : out)
-        sample = airAgain.low(air.low(sample));
-    std::size_t begin = 0;
-    float peak = 0.0f;
-    for (const float sample : out)
-        peak = std::max(peak, std::abs(sample));
-    while (begin < out.size() && std::abs(out[begin]) < 0.02f * peak)
-        ++begin;
-    out.erase(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(begin));
-    for (float& sample : out)
-        sample /= std::max(peak, 1.0e-6f);
-    sustain(out, 0.60f);
-    softenPeaks(out, 1.0f);
-    return finish(std::move(out), 0.42f, 1.2f);
-}
-
 Clip makeRainLoop(std::uint32_t seed)
 {
     return makeLoop(9.0f, 0.11f, seed + 31u, [seed](std::vector<float>& out, Random& random) {
@@ -386,13 +298,17 @@ Clip makeRainLoop(std::uint32_t seed)
         const int drops = static_cast<int>(430.0f * seconds);
         for (int i = 0; i < drops; ++i) {
             const float pick = random.unit();
-            addMode(out, seconds * random.unit(),
-                    { random.pitchBetween(1700.0f, 7800.0f), random.between(0.002f, 0.007f), 0.05f + 0.50f * pick * pick * pick * pick },
-                    kTau * random.unit());
+            const float phase = kTau * random.unit();
+            const float hertz = random.pitchBetween(1700.0f, 7800.0f);
+            const float decay = random.between(0.002f, 0.007f);
+            addMode(out, seconds * random.unit(), { hertz, decay, 0.05f + 0.50f * pick * pick * pick * pick }, phase);
         }
         const int plops = static_cast<int>(22.0f * seconds);
-        for (int i = 0; i < plops; ++i)
-            addBubble(out, seconds * random.unit(), random.pitchBetween(520.0f, 2300.0f), 0.10f * random.unit());
+        for (int i = 0; i < plops; ++i) {
+            const float loud = 0.10f * random.unit();
+            const float hertz = random.pitchBetween(520.0f, 2300.0f);
+            addBubble(out, seconds * random.unit(), hertz, loud);
+        }
     });
 }
 
@@ -409,9 +325,10 @@ Clip makeRoofRainLoop(std::uint32_t seed)
         const int drops = static_cast<int>(210.0f * seconds);
         for (int i = 0; i < drops; ++i) {
             const float pick = random.unit();
-            addMode(out, seconds * random.unit(),
-                    { random.pitchBetween(170.0f, 1150.0f), random.between(0.006f, 0.022f), 0.03f + 0.22f * pick * pick * pick },
-                    kTau * random.unit());
+            const float phase = kTau * random.unit();
+            const float hertz = random.pitchBetween(170.0f, 1150.0f);
+            const float decay = random.between(0.006f, 0.022f);
+            addMode(out, seconds * random.unit(), { hertz, decay, 0.03f + 0.22f * pick * pick * pick }, phase);
         }
     });
 }
@@ -456,8 +373,10 @@ Clip makeUnderwaterLoop(std::uint32_t seed)
             sample = (0.55f + 0.75f * surge.next()) * 1.6f * deeper.low(deep.low(random.noise()));
         const float seconds = static_cast<float>(out.size()) / kSampleRateF;
         const int groups = static_cast<int>(1.4f * seconds);
-        for (int i = 0; i < groups; ++i)
-            addBubbles(out, 2 + static_cast<int>(5.0f * random.unit()), seconds * random.unit(), 0.30f, 260.0f, 820.0f, 0.045f, random);
+        for (int i = 0; i < groups; ++i) {
+            const float at = seconds * random.unit();
+            addBubbles(out, 2 + static_cast<int>(5.0f * random.unit()), at, 0.30f, 260.0f, 820.0f, 0.045f, random);
+        }
     });
 }
 }

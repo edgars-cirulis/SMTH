@@ -85,9 +85,25 @@ struct AvatarInstance {
     std::uint32_t tilesLow = 0;
     std::uint32_t tilesHigh = 0;
     std::uint32_t tint = 0;
-    std::uint32_t spare = 0;
+    std::uint32_t form = 0;
 };
 static_assert(sizeof(AvatarInstance) == 80);
+
+constexpr std::uint32_t packForm(float roundness, float detail = 1.0f) noexcept
+{
+    const auto byte = [](float value) {
+        return static_cast<std::uint32_t>(value < 0.0f ? 0.0f : (value > 255.0f ? 255.0f : value + 0.5f));
+    };
+    return byte(roundness * 16.0f) | byte(detail * 16.0f) << 8u;
+}
+
+inline constexpr std::uint32_t kInFrontForm = 1u << 16u;
+
+inline std::uint32_t softForm(const glm::vec3& size, float share = 0.20f, float most = 1.1f) noexcept
+{
+    const float smallest = size.x < size.y ? (size.x < size.z ? size.x : size.z) : (size.y < size.z ? size.y : size.z);
+    return packForm(share * smallest < most ? share * smallest : most);
+}
 
 struct VoxelPush {
     glm::mat4 shadowViewProj{ 1.0f };

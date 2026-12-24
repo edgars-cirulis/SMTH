@@ -1,5 +1,7 @@
 #include "SoundBank.hpp"
 
+#include "Thunder.hpp"
+
 namespace Engine::Audio {
 namespace {
 Clip makeCue(Cue cue, std::uint32_t seed)
@@ -15,12 +17,12 @@ Clip makeCue(Cue cue, std::uint32_t seed)
             return makeSplash(1.0f, seed);
         case Cue::SwimStroke:
             return makeSwimStroke(seed);
-        case Cue::ThunderNear:
-            return makeThunder(120.0f, seed);
-        case Cue::ThunderMiddle:
-            return makeThunder(340.0f, seed);
-        case Cue::ThunderFar:
-            return makeThunder(850.0f, seed);
+        case Cue::ThunderCrack:
+            return makeThunderCrack(seed);
+        case Cue::ThunderRoll:
+            return makeThunderRoll(seed);
+        case Cue::ThunderRumble:
+            return makeThunderRumble(seed);
         case Cue::Bite:
             return makeBite(seed);
         case Cue::Pickup:
@@ -45,6 +47,18 @@ Clip makeCue(Cue cue, std::uint32_t seed)
             return makeTick(seed);
         case Cue::Punch:
             return makePunch(seed);
+        case Cue::Swish:
+            return makeSwish(seed);
+        case Cue::Clang:
+            return makeClang(seed);
+        case Cue::Parry:
+            return makeParry(seed);
+        case Cue::Bolt:
+            return makeBolt(seed);
+        case Cue::RiftHum:
+            return makeRiftHum(seed);
+        case Cue::Chime:
+            return makeChime(seed);
     }
     return {};
 }

@@ -23,7 +23,6 @@ class Chat {
     std::string recall(int direction, std::string_view current);
     void update(float seconds);
     const std::deque<ChatLine>& lines() const noexcept { return shown; }
-    void clear();
 
    private:
     static constexpr std::size_t kMostLines = 120;

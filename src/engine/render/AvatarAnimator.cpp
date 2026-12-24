@@ -38,10 +38,12 @@ void AvatarAnimator::reset(float yaw)
     current.heading = yaw;
 }
 
-void AvatarAnimator::swing()
+void AvatarAnimator::swing(float seconds)
 {
-    if (swingTime < 0.0f || swingTime > 0.55f * kSwingSeconds)
-        swingTime = 0.0f;
+    if (swingTime >= 0.0f && swingTime <= 0.55f * swingLength)
+        return;
+    swingTime = 0.0f;
+    swingLength = seconds;
 }
 
 AvatarAnimator::Angles AvatarAnimator::groundAngles(float stride, float run, float walkDirection, float idle) const
@@ -255,16 +257,25 @@ void AvatarAnimator::update(float seconds, const AvatarMotion& motion)
     pose[AvatarPart::Head] = { std::clamp(-motion.viewPitch - 0.75f * lean, -1.4f, 1.4f), -lookYaw * 0.70f,
                                0.03f * idle * std::sin(time * 0.8f) };
 
+    guard += (motion.guard - guard) * (1.0f - std::exp(-16.0f * dt));
+    if (guard > 0.01f) {
+        const auto raise = [&](AvatarPart part, const glm::vec3& wanted) { pose[part] = glm::mix(pose[part], wanted, guard); };
+        raise(AvatarPart::LeftUpperArm, { -0.95f, 0.35f, 0.10f });
+        raise(AvatarPart::LeftForearm, { -1.25f, 0.0f, 0.0f });
+        raise(AvatarPart::RightUpperArm, { -0.55f, -0.10f, -0.12f });
+        raise(AvatarPart::RightForearm, { -1.10f, 0.0f, 0.0f });
+    }
+
     if (swingTime >= 0.0f) {
         swingTime += dt;
-        const float t = std::min(swingTime / kSwingSeconds, 1.0f);
+        const float t = std::min(swingTime / swingLength, 1.0f);
         const float stroke = std::sin(kPi * std::pow(t, 0.8f));
         pose[AvatarPart::RightUpperArm].x += -1.45f * stroke;
         pose[AvatarPart::RightUpperArm].z += -0.12f * stroke;
         pose[AvatarPart::RightForearm].x += -0.40f * stroke;
         pose[AvatarPart::Torso].y += 0.30f * stroke;
         pose[AvatarPart::Head].y -= 0.12f * stroke;
-        if (swingTime >= kSwingSeconds)
+        if (swingTime >= swingLength)
             swingTime = -1.0f;
     }
 

@@ -31,9 +31,11 @@ int main()
     for (std::uint32_t tile = 0; tile < Voxel::kBlockTileCount; ++tile) {
         const Voxel::MaterialDef& def = Voxel::kMaterials[tile];
         const Render::MaterialRecord& record = block.records[tile];
+        const std::uint32_t flags = def.flags | static_cast<std::uint32_t>(Voxel::surfaceDetail(static_cast<Voxel::BlockTile>(tile)))
+                                                    << Voxel::kSurfaceDetailShift;
         assert(record.shape.x == static_cast<float>(def.cells));
         assert(record.shape.z == static_cast<float>(def.pattern));
-        assert(record.extra.x == def.emissive && record.extra.y == static_cast<float>(def.flags) && record.extra.z == def.bevel &&
+        assert(record.extra.x == def.emissive && record.extra.y == static_cast<float>(flags) && record.extra.z == def.bevel &&
                record.extra.w == def.relief);
         assert(record.base0.a == def.roughness && record.base1.a == def.metallic);
         assert(record.base0.r <= Render::srgbToLinear(def.base0.r) + 1e-6f);

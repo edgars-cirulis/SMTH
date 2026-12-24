@@ -15,6 +15,7 @@ struct AvatarMotion {
     bool flying = false;
     bool swimming = false;
     bool swimSprinting = false;
+    float guard = 0.0f;
 };
 
 class AvatarAnimator {
@@ -23,7 +24,7 @@ class AvatarAnimator {
     static constexpr float kHeadLimit = 0.95f;
 
     void reset(float yaw);
-    void swing();
+    void swing(float seconds = kSwingSeconds);
     void update(float seconds, const AvatarMotion& motion);
 
     const AvatarPose& pose() const noexcept { return current; }
@@ -33,7 +34,7 @@ class AvatarAnimator {
     float airAmount() const noexcept { return air; }
     float flyAmount() const noexcept { return fly; }
     float swimAmount() const noexcept { return swim; }
-    float swingProgress() const noexcept { return swingTime < 0.0f ? 0.0f : swingTime / kSwingSeconds; }
+    float swingProgress() const noexcept { return swingTime < 0.0f ? 0.0f : swingTime / swingLength; }
 
    private:
     using Angles = std::array<glm::vec3, kAvatarPartCount>;
@@ -61,5 +62,7 @@ class AvatarAnimator {
     float crawl = 0.0f;
     float ground = 1.0f;
     float swingTime = -1.0f;
+    float swingLength = kSwingSeconds;
+    float guard = 0.0f;
 };
 }

@@ -107,9 +107,9 @@ void testRecipes()
             assert(pack.add({ need.what.example(), static_cast<std::uint8_t>(need.amount), 0 }) == need.amount);
         }
         assert(canCraft(recipe, pack));
-        assert(craftFromPack(recipe, pack));
+        assert(craftFromPack(recipe, pack, recipe.result));
         assert(pack.count([&](ItemId id) { return id == recipe.result.id; }) >= recipe.result.count);
-        assert(!craftFromPack(recipe, pack));
+        assert(!craftFromPack(recipe, pack, recipe.result));
     }
 
     std::array<ItemStack, 9> axe{};

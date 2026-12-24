@@ -20,6 +20,7 @@ constexpr float kHandView = 70.0f;
 
 using Engine::Render::AvatarInstance;
 using Engine::Render::AvatarPart;
+using Engine::Render::softForm;
 
 struct ArmorPiece {
     AvatarPart part;
@@ -61,6 +62,7 @@ void appendArmor(std::vector<AvatarInstance>& out, const Engine::Render::AvatarB
             plate.tilesLow = packTiles(tiles, 0);
             plate.tilesHigh = packTiles(tiles, 4);
             plate.tint = 0;
+            plate.form = softForm(plate.size, 0.20f, 1.4f);
             out.push_back(plate);
         }
     }
@@ -72,6 +74,7 @@ Pose Session::cameraPose(const Pose& eye, const Comfort& comfort) const
     if (cameraMode == CameraMode::FirstPerson) {
         const glm::vec2 offset = comfort.viewBobbing * stride.viewOffset();
         view.position += glm::dvec3(eye.right() * offset.x + glm::vec3(0.0f, offset.y, 0.0f));
+        view.position.y -= 0.11 * comfort.viewBobbing * 2.0 * landingDip * landingDip;
         const float jolt = shake * shake;
         view.pitch += 0.030f * jolt * std::sin(shake * 23.0f);
         view.yaw += 0.018f * jolt * std::sin(shake * 31.0f);
@@ -162,8 +165,17 @@ Engine::Render::RenderScene Session::scene(float aspect, float timeSeconds, cons
     drops.append(scene.props, origin, pose.position, blend, light);
     debris.append(scene.props, origin);
 
-    const HandMotion motion{ .swing = avatar.swingProgress(),
-                             .sway = kHeldSway * comfort.viewBobbing * stride.viewOffset(),
+    lastView = scene.camera.proj * scene.camera.view;
+    lastOrigin = origin;
+    rift.append(scene.props, origin, timeSeconds);
+    const HandMotion motion{ .style = swingStyle,
+                             .swing = avatar.swingProgress(),
+                             .charge = fighter.chargeShare(),
+                             .guard = guardAmount,
+                             .sprint = sprintAmount,
+                             .landing = landingDip,
+                             .stride = kHeldSway * comfort.viewBobbing * stride.viewOffset(),
+                             .lag = handLag,
                              .eating = usingItem == Items::RecallCrystal ? 0.0f : usingShare(),
                              .drawing = drawing,
                              .seconds = timeSeconds,
@@ -175,6 +187,7 @@ Engine::Render::RenderScene Session::scene(float aspect, float timeSeconds, cons
         heldItem.append(scene.props, pose, origin, motion, avatarLight);
     } else {
         appendArmor(scene.figures, body, inventory);
+        heldItem.appendShield(scene.figures, body.parts[static_cast<std::size_t>(AvatarPart::LeftForearm)], avatarLight);
         heldItem.appendInHand(scene.figures, body.parts[static_cast<std::size_t>(AvatarPart::RightHand)], avatarLight);
         if (scene.heldLamp)
             scene.heldLamp->carriedScale = 0.0f;

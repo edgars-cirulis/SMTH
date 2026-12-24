@@ -31,5 +31,4 @@ void appendMob(std::vector<Engine::Render::AvatarInstance>& out,
                const glm::vec3& feet,
                BlockLight light,
                std::uint32_t tint);
-std::size_t mobPartCount(MobKind kind);
 }

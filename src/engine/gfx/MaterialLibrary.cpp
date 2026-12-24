@@ -23,41 +23,57 @@ constexpr std::uint32_t kFacesPerMaterial = 2;
 constexpr std::uint32_t kLayers = Voxel::kBlockTileCount * kFacesPerMaterial;
 constexpr std::uint32_t kSheetColumns = 16;
 constexpr VkExtent2D kSheetSize{ kSheetColumns * kFaceSize, (kLayers + kSheetColumns - 1) / kSheetColumns * kFaceSize };
+constexpr std::uint32_t kDetailSize = 512;
+constexpr std::uint32_t kDetailColumns = 4;
+constexpr std::uint32_t kDetailLayers = 13;
+constexpr VkExtent2D kDetailSheet{ kDetailColumns * kDetailSize, (kDetailLayers + kDetailColumns - 1) / kDetailColumns * kDetailSize };
 constexpr float kColorAnisotropy = 8.0f;
 constexpr float kFinishAnisotropy = 2.0f;
 
-void copySheetToLayers(VkCommandBuffer cmd, VkImage sheet, VkImage layers)
+struct Sheet {
+    std::uint32_t face;
+    std::uint32_t columns;
+    std::uint32_t layers;
+
+    std::uint32_t mips() const { return static_cast<std::uint32_t>(std::bit_width(face)); }
+};
+constexpr Sheet kSurfaceSheet{ kFaceSize, kSheetColumns, kLayers };
+constexpr Sheet kDetailSheetLayout{ kDetailSize, kDetailColumns, kDetailLayers };
+
+void copySheetToLayers(VkCommandBuffer cmd, VkImage sheet, VkImage layers, const Sheet& layout)
 {
     std::vector<VkImageCopy> regions;
-    regions.reserve(kLayers);
-    for (std::uint32_t layer = 0; layer < kLayers; ++layer)
+    regions.reserve(layout.layers);
+    for (std::uint32_t layer = 0; layer < layout.layers; ++layer)
         regions.push_back({ .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-                            .srcOffset = { static_cast<std::int32_t>(layer % kSheetColumns * kFaceSize),
-                                           static_cast<std::int32_t>(layer / kSheetColumns * kFaceSize), 0 },
+                            .srcOffset = { static_cast<std::int32_t>(layer % layout.columns * layout.face),
+                                           static_cast<std::int32_t>(layer / layout.columns * layout.face), 0 },
                             .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1 },
-                            .extent = { kFaceSize, kFaceSize, 1 } });
+                            .extent = { layout.face, layout.face, 1 } });
     vkCmdCopyImage(cmd, sheet, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layers, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                    static_cast<std::uint32_t>(regions.size()), regions.data());
 }
 
-void buildMips(const VulkanContext& context, VkCommandBuffer cmd, VkImage image)
+void buildMips(const VulkanContext& context, VkCommandBuffer cmd, VkImage image, const Sheet& layout)
 {
-    const auto level = [](std::uint32_t mip) { return VkImageSubresourceRange{ VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, 0, kLayers }; };
-    for (std::uint32_t mip = 1; mip < kFaceMips; ++mip) {
+    const auto level = [&layout](std::uint32_t mip) {
+        return VkImageSubresourceRange{ VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, 0, layout.layers };
+    };
+    for (std::uint32_t mip = 1; mip < layout.mips(); ++mip) {
         const VkImageMemoryBarrier2 ready = transition(image, kAsCopyTarget, kAsCopySource, level(mip - 1));
         context.barrier(cmd, { &ready, 1 });
-        const auto from = static_cast<std::int32_t>(kFaceSize >> (mip - 1));
-        const auto to = static_cast<std::int32_t>(kFaceSize >> mip);
-        const VkImageBlit blit{ .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip - 1, 0, kLayers },
+        const auto from = static_cast<std::int32_t>(layout.face >> (mip - 1));
+        const auto to = static_cast<std::int32_t>(layout.face >> mip);
+        const VkImageBlit blit{ .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip - 1, 0, layout.layers },
                                 .srcOffsets = { { 0, 0, 0 }, { from, from, 1 } },
-                                .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, kLayers },
+                                .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, layout.layers },
                                 .dstOffsets = { { 0, 0, 0 }, { to, to, 1 } } };
         vkCmdBlitImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
                        VK_FILTER_LINEAR);
     }
     const std::array<VkImageMemoryBarrier2, 2> finished{
-        transition(image, kAsCopySource, kAsTexture, { VK_IMAGE_ASPECT_COLOR_BIT, 0, kFaceMips - 1, 0, kLayers }),
-        transition(image, kAsCopyTarget, kAsTexture, level(kFaceMips - 1)),
+        transition(image, kAsCopySource, kAsTexture, { VK_IMAGE_ASPECT_COLOR_BIT, 0, layout.mips() - 1, 0, layout.layers }),
+        transition(image, kAsCopyTarget, kAsTexture, level(layout.mips() - 1)),
     };
     context.barrier(cmd, finished);
 }
@@ -71,20 +87,22 @@ MaterialLibrary::MaterialLibrary(VulkanContext& context, Uploader& uploader) : c
     createLayout();
     uploadTable(uploader);
     bakeSurfaces(uploader);
+    bakeDetails(uploader);
     writeTextures();
 }
 
 void MaterialLibrary::createLayout()
 {
-    const std::array<VkDescriptorSetLayoutBinding, 3> bindings{ {
+    const std::array<VkDescriptorSetLayoutBinding, 4> bindings{ {
         { 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
         { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
         { 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
+        { 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr },
     } };
     layout = createDescriptorSetLayout(context.device(), bindings);
     const std::array<VkDescriptorPoolSize, 2> sizes{ {
         { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1 },
-        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 },
+        { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3 },
     } };
     pool = createDescriptorPool(context.device(), 1, sizes);
     descriptor = allocateDescriptorSet(context.device(), pool.get(), layout.get());
@@ -163,10 +181,51 @@ void MaterialLibrary::bakeSurfaces(Uploader& uploader)
         transition(finishes.handle(), {}, kAsCopyTarget),
     };
     context.barrier(cmd, toCopy);
-    copySheetToLayers(cmd, colorSheet.handle(), colors.handle());
-    copySheetToLayers(cmd, finishSheet.handle(), finishes.handle());
-    buildMips(context, cmd, colors.handle());
-    buildMips(context, cmd, finishes.handle());
+    copySheetToLayers(cmd, colorSheet.handle(), colors.handle(), kSurfaceSheet);
+    copySheetToLayers(cmd, finishSheet.handle(), finishes.handle(), kSurfaceSheet);
+    buildMips(context, cmd, colors.handle(), kSurfaceSheet);
+    buildMips(context, cmd, finishes.handle(), kSurfaceSheet);
+    uploader.submit();
+    context.waitIdle();
+}
+
+void MaterialLibrary::bakeDetails(Uploader& uploader)
+{
+    const Image sheet(context.deviceRef(),
+                      imageInfo(kDetailSheet, kFinishFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
+                      VK_IMAGE_ASPECT_COLOR_BIT);
+    details = Image(context.deviceRef(),
+                    imageInfo({ kDetailSize, kDetailSize }, kFinishFormat,
+                              VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                              VK_SAMPLE_COUNT_1_BIT, kDetailSheetLayout.mips(), kDetailLayers),
+                    VK_IMAGE_ASPECT_COLOR_BIT);
+    context.name(details.handle(), "block surface details");
+    const UniquePipelineLayout pipelineLayout =
+        Gfx::createLayout(context.device(), {}, { VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(std::uint32_t) });
+    const UniquePipeline pipeline = createPipeline(context, { .vertexShader = "fullscreen.vert",
+                                                              .fragmentShader = "detail_bake.frag",
+                                                              .layout = pipelineLayout.get(),
+                                                              .colorFormat = kFinishFormat });
+    const VkCommandBuffer cmd = uploader.commands();
+    const VkImageMemoryBarrier2 begin = transition(sheet.handle(), {}, kAsColorTarget);
+    context.barrier(cmd, { &begin, 1 });
+    const VkRenderingAttachmentInfo attachment = colorAttachment(sheet.view(), VK_ATTACHMENT_LOAD_OP_CLEAR);
+    const VkRenderingInfo rendering{ .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                                     .renderArea = { { 0, 0 }, kDetailSheet },
+                                     .layerCount = 1,
+                                     .colorAttachmentCount = 1,
+                                     .pColorAttachments = &attachment };
+    context.beginRendering(cmd, rendering);
+    setViewport(cmd, kDetailSheet);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.get());
+    vkCmdPushConstants(cmd, pipelineLayout.get(), VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(kDetailColumns), &kDetailColumns);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    context.endRendering(cmd);
+    const std::array<VkImageMemoryBarrier2, 2> toCopy{ transition(sheet.handle(), kAsColorTarget, kAsCopySource),
+                                                       transition(details.handle(), {}, kAsCopyTarget) };
+    context.barrier(cmd, toCopy);
+    copySheetToLayers(cmd, sheet.handle(), details.handle(), kDetailSheetLayout);
+    buildMips(context, cmd, details.handle(), kDetailSheetLayout);
     uploader.submit();
     context.waitIdle();
 }
@@ -193,20 +252,20 @@ void MaterialLibrary::writeTextures()
 {
     colorSampler = createSampler(kColorAnisotropy);
     finishSampler = createSampler(kFinishAnisotropy);
-    const std::array<VkDescriptorImageInfo, 2> images{ {
+    detailSampler = createSampler(1.0f);
+    const std::array<VkDescriptorImageInfo, 3> images{ {
         { colorSampler.get(), colors.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
         { finishSampler.get(), finishes.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
+        { detailSampler.get(), details.view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL },
     } };
-    const VkWriteDescriptorSet write{ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                      .dstSet = descriptor,
-                                      .dstBinding = 1,
-                                      .descriptorCount = 1,
-                                      .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                      .pImageInfo = &images[0] };
-    VkWriteDescriptorSet second = write;
-    second.dstBinding = 2;
-    second.pImageInfo = &images[1];
-    const std::array<VkWriteDescriptorSet, 2> writes{ write, second };
+    std::array<VkWriteDescriptorSet, images.size()> writes{};
+    for (std::uint32_t i = 0; i < images.size(); ++i)
+        writes[i] = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                      .dstSet = descriptor,
+                      .dstBinding = i + 1,
+                      .descriptorCount = 1,
+                      .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                      .pImageInfo = &images[i] };
     vkUpdateDescriptorSets(context.device(), static_cast<std::uint32_t>(writes.size()), writes.data(), 0, nullptr);
 }
 }

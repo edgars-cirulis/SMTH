@@ -45,7 +45,7 @@ const std::vector<Recipe>& recipes();
 std::vector<Need> needsOf(const Recipe& recipe);
 const Recipe* matchRecipe(std::span<const ItemStack> grid, std::size_t gridWidth);
 bool canCraft(const Recipe& recipe, const Inventory& inventory);
-bool craftFromPack(const Recipe& recipe, Inventory& inventory);
+bool craftFromPack(const Recipe& recipe, Inventory& inventory, const ItemStack& made);
 void consumeGrid(std::span<ItemStack> grid) noexcept;
 
 struct Smelting {

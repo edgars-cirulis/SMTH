@@ -33,12 +33,7 @@ constexpr float kSpawnPitch = -0.08f;
 constexpr int kReturnLoadRadius = 2;
 constexpr auto kAutosaveInterval = std::chrono::seconds(5);
 constexpr float kNoticeSeconds = 6.0f;
-constexpr double kDeepBelow = -20.0;
-constexpr double kHighAbove = 130.0;
 constexpr int kStartingHerds = 6;
-constexpr std::string_view kCreatureMark = "\n#creatures\n";
-constexpr std::string_view kContentMark = "\n#contents\n";
-constexpr std::string_view kDropMark = "\n#drops\n";
 
 int cellOf(double value)
 {
@@ -50,28 +45,25 @@ Int3 chunkOf(const glm::dvec3& position)
     return { floorDiv(cellOf(position.x), Engine::Voxel::ChunkSize), 0, floorDiv(cellOf(position.z), Engine::Voxel::ChunkSize) };
 }
 
-struct Sections {
-    std::string game;
-    std::string creatures;
-    std::string contents;
-    std::string drops;
-};
+enum Part : std::size_t { kGamePart, kCreaturePart, kContentPart, kDropPart, kSkillPart, kChroniclePart, kParts };
+constexpr std::array<std::string_view, kParts> kPartMarks{ "",           "\n#creatures\n", "\n#contents\n",
+                                                           "\n#drops\n", "\n#skills\n",    "\n#chronicle\n" };
 
-Sections splitSections(const std::string& text)
+std::array<std::string, kParts> splitParts(const std::string& text)
 {
-    Sections sections;
-    const std::size_t creatures = text.find(kCreatureMark);
-    const std::size_t contents = text.find(kContentMark);
-    const std::size_t drops = text.find(kDropMark);
-    sections.game = text.substr(0, creatures);
-    const auto between = [&text](std::size_t mark, std::size_t length, std::size_t next) {
-        return mark == std::string::npos ? std::string()
-                                         : text.substr(mark + length, next == std::string::npos ? next : next - mark - length);
-    };
-    sections.creatures = between(creatures, kCreatureMark.size(), contents);
-    sections.contents = between(contents, kContentMark.size(), drops);
-    sections.drops = between(drops, kDropMark.size(), std::string::npos);
-    return sections;
+    std::array<std::string, kParts> parts;
+    std::size_t current = 0;
+    std::size_t from = 0;
+    for (std::size_t part = 1; part < kParts; ++part) {
+        const std::size_t mark = text.find(kPartMarks[part], from);
+        if (mark == std::string::npos)
+            continue;
+        parts[current] = text.substr(from, mark - from);
+        current = part;
+        from = mark + kPartMarks[part].size();
+    }
+    parts[current] = text.substr(from);
+    return parts;
 }
 }
 
@@ -91,15 +83,15 @@ std::string harmMessage(Harm harm)
         case Harm::Void:
             return "fell out of the world";
         case Harm::Zombie:
-            return "was slain by a zombie";
+            return "were slain by a zombie";
         case Harm::Skeleton:
-            return "was shot by a skeleton";
+            return "were shot by a skeleton";
         case Harm::Spider:
-            return "was bitten by a spider";
+            return "were bitten by a spider";
         case Harm::Wolf:
-            return "was hunted down by wolves";
+            return "were hunted down by wolves";
         case Harm::Warden:
-            return "was crushed by the Crypt Warden";
+            return "were crushed by the Crypt Warden";
         case Harm::Command:
             break;
     }
@@ -132,8 +124,8 @@ void Session::openWorld(const Engine::GraphicsSettings& settings)
     worldSeed = level->seed;
 
     const bool plain = level->game.empty();
-    const Sections sections = splitSections(level->game);
-    const SavedGame game = decodeGame(sections.game);
+    const std::array<std::string, kParts> parts = splitParts(level->game);
+    const SavedGame game = decodeGame(parts[kGamePart]);
     rules = game.rules;
     vitals.state = game.vitals;
     inventory = game.inventory;
@@ -158,6 +150,7 @@ void Session::openWorld(const Engine::GraphicsSettings& settings)
     config.generateVillages = rules.villages;
     config.grandCrypt = !plain;
     config.woodedSpawn = !plain;
+    config.waystones = !plain && rules.waystones;
     world.closeWorld();
     world.setStorage(&storage);
     start = world.initializeStarterWorld(config);
@@ -192,9 +185,13 @@ void Session::openWorld(const Engine::GraphicsSettings& settings)
     player.unstick(Player::BoxQuery([this](int x, int y, int z) { return world.blockBoxes(x, y, z, Engine::Voxel::BoxKind::Collision); }));
 
     weather = Engine::Render::Weather(worldSeed, rules.weather ? settings.weather : Engine::WeatherMode::Clear, settings.windStrength);
-    creatures.load(sections.creatures);
-    containers.load(sections.contents);
-    drops.load(sections.drops);
+    creatures.load(parts[kCreaturePart]);
+    containers.load(parts[kContentPart]);
+    drops.load(parts[kDropPart]);
+    skills.load(parts[kSkillPart]);
+    chronicle.load(parts[kChroniclePart]);
+    journal.expectWaystones(rules.waystones);
+    craftRoll = dice.unit();
     if (config.grandCrypt && !wardenDefeated && !creatures.warden())
         creatures.spawn(MobKind::Warden, { start.throne.x + 0.5, start.throne.y, start.throne.z + 0.5 }, 0.5f * std::numbers::pi_v<float>);
     around = surroundings();
@@ -248,28 +245,6 @@ int Session::surfaceAt(int x, int z) const
     return Engine::Voxel::sampleSurface(world.overworldConfig(), x, z).height;
 }
 
-std::optional<std::string> Session::locate(std::string_view place) const
-{
-    const auto spell = [](int x, int z) { return "x " + std::to_string(x) + ", z " + std::to_string(z); };
-    if (place == "spawn")
-        return spell(start.spawnX, start.spawnZ);
-    if (place == "crypt")
-        return spell(start.cryptX + start.cryptWidth / 2, start.cryptZ + start.cryptDepth / 2);
-    if (place == "home")
-        return home ? std::optional(spell(cellOf(home->x), cellOf(home->z))) : std::nullopt;
-    if (place != "village" || !rules.villages)
-        return std::nullopt;
-    const Engine::Voxel::TerrainModel& terrain = Engine::Voxel::terrainModel(world.overworldConfig());
-    const Int3 here{ cellOf(player.pose().position.x), 0, cellOf(player.pose().position.z) };
-    for (int ring = 0; ring < 70; ++ring)
-        for (int j = -ring; j <= ring; ++j)
-            for (int i = -ring; i <= ring; ++i)
-                if (std::max(std::abs(i), std::abs(j)) == ring &&
-                    Engine::Voxel::insideVillage(terrain, here.x + i * 24, here.z + j * 24, 0))
-                    return spell(here.x + i * 24, here.z + j * 24);
-    return std::nullopt;
-}
-
 Habitat Session::habitat() const
 {
     return { .daylight = daylight(),
@@ -277,6 +252,7 @@ Habitat Session::habitat() const
              .difficulty = rules.difficulty,
              .monsters = rules.monsters,
              .animals = rules.animals,
+             .twins = skills.has(Boon::Shepherd),
              .biome = [this](int x, int z) { return biomeAt(x, z); } };
 }
 
@@ -314,7 +290,7 @@ void Session::gainExperience(int amount)
         if (sound)
             sound->beside(Engine::Audio::Cue::LevelUp, 0.8f);
         if (after / 5 > before / 5) {
-            notice("Level " + std::to_string(after), "You gained an extra heart.", Items::WardenHeart, false);
+            notice("Level " + std::to_string(after), "+10 health", Items::WardenHeart, false);
             vitals.heal(2.0f);
         }
     }
@@ -327,6 +303,7 @@ void Session::feat(Feat kind, int subject)
     for (const Goal* goal : journal.note(kind, subject)) {
         notice("Goal reached: " + std::string(goal->title), "+" + std::to_string(goal->experience) + " experience", goal->icon, true);
         chat.say("Goal reached: " + std::string(goal->title), Tone::Good);
+        chronicle.record(day, std::string(goal->title));
         gainExperience(goal->experience);
     }
 }
@@ -341,10 +318,30 @@ void Session::give(const ItemStack& stack)
     feat(Feat::Got, stack.id);
 }
 
-void Session::craft(const ItemStack& result)
+ItemStack Session::finished(const ItemStack& plain) const
 {
-    statistics.itemsCrafted += result.count;
-    feat(Feat::Got, result.id);
+    ItemStack made = plain;
+    if (hasQuality(plain.id) && !creative())
+        made.quality = rollQuality(skills, craftRoll);
+    return made;
+}
+
+void Session::craft(const Recipe& recipe, const ItemStack& made)
+{
+    statistics.itemsCrafted += made.count;
+    feat(Feat::Got, made.id);
+    if (!hasQuality(made.id)) {
+        practise(Skill::Crafting, 0.6f);
+        return;
+    }
+    craftRoll = dice.unit();
+    practise(Skill::Crafting, 7.0f + 3.0f * static_cast<float>(itemDefinition(made.id).tier));
+    if (made.quality == Quality::Masterwork) {
+        feat(Feat::Masterwork);
+        chronicle.record(day, "Made a masterwork: " + itemName(made.id));
+    }
+    if (skills.has(Boon::Thrifty) && dice.chance(0.2f))
+        give({ needsOf(recipe).front().what.example(), 1, 0 });
 }
 
 void Session::throwOut(ItemStack stack)
@@ -400,6 +397,7 @@ void Session::collectSmelting(Furnace& furnace)
     const float rest = furnace.experience;
     furnace.experience = 0.0f;
     gainExperience(whole + (dice.chance(rest) ? 1 : 0));
+    practise(Skill::Crafting, 0.5f * static_cast<float>(whole));
 }
 
 void Session::setMode(GameMode mode)
@@ -448,6 +446,8 @@ void Session::die()
     ++statistics.deaths;
     deathReason = "You " + harmMessage(vitals.lastHarm()) + ".";
     chat.say(deathReason, Tone::Bad);
+    chronicle.record(day, deathReason);
+    fighter = {};
     station = {};
     if (!rules.keepInventory) {
         std::vector<ItemStack> dropped;
@@ -599,6 +599,8 @@ void Session::tickBody()
     };
     const float metres = player.horizontalSpeed() * kTickSeconds;
     statistics.distance += static_cast<double>(metres);
+    if (player.landedFrom() > 0.7)
+        landingDip = std::max(landingDip, std::min(1.0f, 0.22f * static_cast<float>(player.landedFrom())));
     if (creative())
         return;
     if (!player.flying())
@@ -608,74 +610,18 @@ void Session::tickBody()
                        .jumps = player.jumped() ? 1 : 0,
                        .sprintJump = player.sprinting() });
     if (const float impact = fallDamage(static_cast<float>(player.landedFrom())); impact > 0.0f)
-        hurtPlayer(impact, Harm::Fall);
+        hurtPlayer(impact * (skills.has(Boon::SoftLanding) ? 0.6f : 1.0f), Harm::Fall);
+    if (player.sprinting() && !player.inWater())
+        fighter.runs(kTickSeconds, skills, false);
     const Vitals::Upkeep upkeep = vitals.tick(kTickSeconds, { .breathing = !player.eyesInWater(),
                                                               .touchingLava = touches(Blocks::Lava, 0.28),
                                                               .touchingCactus = touches(Blocks::Cactus, 0.34),
-                                                              .difficulty = rules.difficulty });
+                                                              .difficulty = rules.difficulty,
+                                                              .breath = skills.has(Boon::DeepBreath) ? 2.0f : 1.0f });
     hurtPlayer(upkeep.damage, upkeep.cause);
     if (feet.y < Engine::Voxel::WorldMinY + 0.5 &&
         world.getBlock(cellOf(feet.x), Engine::Voxel::WorldMinY, cellOf(feet.z)) == Engine::Voxel::Air)
         hurtPlayer(4.0f, Harm::Void);
-}
-
-void Session::tickCreatures()
-{
-    CreatureEvents events = creatures.tick(kTickSeconds, world, quarry(), habitat());
-    for (const CreatureEvents::Strike& strike : events.strikes) {
-        hurtPlayer(strike.damage, strike.harm, strike.push);
-        if (strike.attacker != 0)
-            for (const Mob& mob : creatures.all())
-                if (mob.tame)
-                    if (Mob* friendly = creatures.find(mob.id))
-                        friendly->prey = strike.attacker;
-    }
-    for (CreatureEvents::Fallen& fallen : events.fallen) {
-        const glm::dvec3 middle = fallen.position + glm::dvec3(0.0, 0.5, 0.0);
-        drops.scatter(fallen.loot, middle);
-        drops.spill(fallen.experience, middle);
-        if (fallen.byPlayer) {
-            if (traitsOf(fallen.kind).hostile)
-                ++statistics.monstersSlain;
-            feat(Feat::Slew, static_cast<int>(fallen.kind));
-        }
-        if (fallen.kind == MobKind::Warden) {
-            wardenDefeated = true;
-            chat.say("The Crypt Warden has fallen. The crypt grows quiet.", Tone::Good);
-        }
-    }
-    if (events.births > 0) {
-        drops.spill(3, player.feetPosition() + glm::dvec3(0.0, 0.5, 0.0));
-        feat(Feat::Bred);
-    }
-    if (events.arrowsPicked > 0 && !creative()) {
-        give({ Items::Arrow, static_cast<std::uint8_t>(events.arrowsPicked), 0 });
-        if (sound)
-            sound->beside(Engine::Audio::Cue::Pickup, 0.5f);
-    }
-    if (!sound)
-        return;
-    for (const CreatureEvents::Call& call : events.calls)
-        sound->voice(static_cast<Engine::Audio::Speaker>(call.kind), static_cast<Engine::Audio::Mood>(call.voice), call.position,
-                     call.voice == Voice::Idle ? 0.55f : 0.85f, call.child ? 1.45f : 1.0f);
-    for (const CreatureEvents::Bang& bang : events.bangs) {
-        switch (bang.noise) {
-            case CreatureEvents::Noise::Bow:
-                sound->cue(Engine::Audio::Cue::BowShot, bang.position, 0.8f);
-                break;
-            case CreatureEvents::Noise::ArrowLands:
-                sound->cue(Engine::Audio::Cue::ArrowHit, bang.position, 0.7f);
-                break;
-            case CreatureEvents::Noise::Slam:
-                sound->cue(Engine::Audio::Cue::Slam, bang.position, 1.0f);
-                if (glm::distance(bang.position, player.feetPosition()) < 12.0)
-                    shake = std::max(shake, 0.7f);
-                break;
-            case CreatureEvents::Noise::Birth:
-                sound->cue(Engine::Audio::Cue::Pickup, bang.position, 0.7f, 0.7f);
-                break;
-        }
-    }
 }
 
 void Session::tickContainers()
@@ -698,7 +644,7 @@ void Session::tickContainers()
         if (Engine::Voxel::isWheat(id) && id != Blocks::RipeWheat) {
             world.setBlock(cell.x, cell.y, cell.z, static_cast<BlockId>(id + 1));
             if (id + 1 != Blocks::RipeWheat)
-                containers.plant(cell, dice.range(60.0f, 130.0f));
+                containers.plant(cell, cropSeconds(60.0f, 130.0f));
         } else if (id == Blocks::Sapling) {
             const std::vector<Engine::Voxel::PlacedBlock> tree =
                 world.read([&](Engine::Voxel::BlockView& blocks) { return growTree(cell, dice.next(), blocks); });
@@ -712,33 +658,13 @@ void Session::tickContainers()
     }
 }
 
-void Session::tickDiscoveries()
-{
-    if (timeOfDayHours > 6.0f)
-        feat(Feat::Day, day);
-    const glm::dvec3 feet = player.feetPosition();
-    if (feet.y < kDeepBelow)
-        feat(Feat::Deep);
-    if (feet.y > kHighAbove && player.grounded())
-        feat(Feat::High);
-    const int x = cellOf(feet.x);
-    const int z = cellOf(feet.z);
-    if (rules.villages && Engine::Voxel::insideVillage(Engine::Voxel::terrainModel(world.overworldConfig()), x, z, 0))
-        feat(Feat::Village);
-    if (x > start.cryptX && x < start.cryptX + start.cryptWidth - 1 && z > start.cryptZ && z < start.cryptZ + 10 &&
-        std::abs(feet.y - start.cryptFloorY - 1.0) < 6.0)
-        feat(Feat::Crypt);
-    if (std::none_of(inventory.armor.begin(), inventory.armor.end(), [](const ItemStack& stack) { return stack.empty(); }))
-        feat(Feat::Armored);
-}
-
 void Session::tick(const Controls& controls)
 {
-    player.allow(creative(), creative() || vitals.canSprint());
+    player.allow(creative(), creative() || (vitals.canSprint() && !fighter.winded()));
     const bool still = dead() || sleeping > 0.0f;
     if (playerHasGround()) {
         MoveInput move = still ? MoveInput{} : controls.move;
-        if (usingSeconds >= 0.0f)
+        if (usingSeconds >= 0.0f || fighter.guarding() || fighter.chargeShare() > 0.0f)
             move.sprint = false;
         player.tick(move, around);
         if (!dead())
@@ -754,6 +680,7 @@ void Session::tick(const Controls& controls)
         sound->blocksLanded(gravity.landed());
     fluids.step(world);
     tickCreatures();
+    tickRift();
     tickContainers();
 
     Inventory* pack = dead() || creative() ? nullptr : &inventory;
@@ -786,7 +713,8 @@ void Session::updateAvatar(const Pose& eye, const glm::dvec3& feet, float second
                              .sneaking = player.sneaking(),
                              .flying = player.flying(),
                              .swimming = player.inWater(),
-                             .swimSprinting = player.swimSprinting() });
+                             .swimSprinting = player.swimSprinting(),
+                             .guard = guardAmount });
 }
 
 void Session::update(float frameSeconds, const Controls& controls, Soundscape* soundscape)
@@ -800,6 +728,7 @@ void Session::update(float frameSeconds, const Controls& controls, Soundscape* s
     if (!dead() && sleeping <= 0.0f) {
         const double lookScale = std::clamp(fovScale, 0.22f, 1.0f);
         player.look(controls.lookX * lookScale, controls.lookY * lookScale);
+        handLag += 0.0022f * glm::vec2(static_cast<float>(controls.lookX), static_cast<float>(controls.lookY));
     }
     loading = !playerHasGround();
     accumulator = std::min(accumulator + step, kTickSeconds * static_cast<float>(kMaxTicksPerFrame));
@@ -823,7 +752,8 @@ void Session::update(float frameSeconds, const Controls& controls, Soundscape* s
             debris.update(step, [&blocks](int x, int y, int z) { return Engine::Voxel::blockDefinition(blocks.get(x, y, z)).solid; });
         });
     updateWeather(pose.position, step);
-    heldItem.update(step, heldId());
+    heldItem.update(step, heldId(), shielded() ? inventory.offhand.id : kNoItem);
+    tickFeel(step);
     labelSeconds = heldId() == labelled ? labelSeconds + step : 0.0f;
     labelled = heldId();
     const float wanted = (player.sprinting() ? 1.10f : 1.0f) * (controls.zoom ? 0.22f : 1.0f) * (1.0f - 0.16f * std::min(drawing, 1.0f));
@@ -907,9 +837,11 @@ void Session::writeLevel()
     level.lastPlayed = static_cast<std::int64_t>(std::time(nullptr));
     level.player = playerState();
     level.game = encodeGame(savedGame());
-    level.game += std::string(kCreatureMark) + creatures.save();
-    level.game += std::string(kContentMark) + containers.save();
-    level.game += std::string(kDropMark) + drops.save();
+    level.game += std::string(kPartMarks[kCreaturePart]) + creatures.save();
+    level.game += std::string(kPartMarks[kContentPart]) + containers.save();
+    level.game += std::string(kPartMarks[kDropPart]) + drops.save();
+    level.game += std::string(kPartMarks[kSkillPart]) + skills.save();
+    level.game += std::string(kPartMarks[kChroniclePart]) + chronicle.save();
     storage.writeLevel(level);
 }
 

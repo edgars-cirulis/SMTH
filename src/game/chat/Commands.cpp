@@ -28,7 +28,7 @@ constexpr std::array<std::pair<std::string_view, float>, 6> kTimes{
     { { "sunrise", 6.0f }, { "day", 8.0f }, { "noon", 12.0f }, { "sunset", 18.6f }, { "night", 21.0f }, { "midnight", 0.0f } }
 };
 constexpr std::array<std::string_view, 4> kWeathers{ "auto", "clear", "rain", "thunder" };
-constexpr std::array<std::string_view, 4> kPlaces{ "spawn", "home", "crypt", "village" };
+constexpr std::array<std::string_view, 5> kPlaces{ "spawn", "home", "crypt", "village", "waystone" };
 constexpr std::array<std::string_view, 6> kRules{ "keep_inventory", "monsters", "animals", "daylight_cycle", "weather", "commands" };
 
 std::string lower(std::string_view text)
@@ -281,6 +281,26 @@ bool experience(Session& session, const Words& words)
     return true;
 }
 
+bool trainSkill(Session& session, const Words& words)
+{
+    if (words.size() < 3)
+        return false;
+    for (std::size_t i = 0; i < kSkills; ++i) {
+        const auto skill = static_cast<Skill>(i);
+        if (skillInfo(skill).key != words[1])
+            continue;
+        session.practise(skill, static_cast<float>(std::clamp(numberOr(words, 2, 0), 0, 100000)));
+        session.chat.say(std::string(skillInfo(skill).name) + " is level " + std::to_string(session.skills.level(skill)) + ".");
+        return true;
+    }
+    return bad(session, "There is no skill called " + words[1] + ".");
+}
+
+bool tearRift(Session& session, const Words&)
+{
+    return session.openRift(true) || bad(session, "There is no room for a rift here.");
+}
+
 bool clearPack(Session& session, const Words&)
 {
     session.inventory.clear();
@@ -360,6 +380,14 @@ std::vector<std::string> suggestKill(const Session& session, std::size_t index)
         names.insert(names.begin(), { "me", "monsters", "animals", "all" });
     return names;
 }
+std::vector<std::string> suggestSkills(const Session&, std::size_t index)
+{
+    std::vector<std::string> names;
+    if (index == 1)
+        for (std::size_t i = 0; i < kSkills; ++i)
+            names.emplace_back(skillInfo(static_cast<Skill>(i)).key);
+    return names;
+}
 std::vector<std::string> suggestDifficulty(const Session&, std::size_t index)
 {
     return index == 1 ? listOf(kDifficultyNames) : std::vector<std::string>{};
@@ -377,9 +405,9 @@ std::vector<std::string> suggestRules(const Session&, std::size_t index)
     return index == 1 ? listOf(kRules) : (index == 2 ? std::vector<std::string>{ "on", "off" } : std::vector<std::string>{});
 }
 
-const std::array<Command, 19>& commands()
+const std::array<Command, 21>& commands()
 {
-    static const std::array<Command, 19> table{ {
+    static const std::array<Command, 21> table{ {
         { "help", "/help [command]", "Lists the commands", true, help },
         { "gamemode", "/gamemode survival|creative", "Changes how you play", false, gamemode, suggestModes },
         { "give", "/give item [amount]", "Puts items in your pack", false, give, suggestItems },
@@ -396,7 +424,9 @@ const std::array<Command, 19>& commands()
         { "difficulty", "/difficulty peaceful|easy|normal|hard", "Changes the difficulty", false, difficulty, suggestDifficulty },
         { "xp", "/xp amount", "Adds experience", false, experience },
         { "clear", "/clear", "Empties your pack", false, clearPack },
-        { "locate", "/locate spawn|home|crypt|village", "Finds a place", false, locate, suggestPlaces },
+        { "skill", "/skill name amount", "Trains a skill", false, trainSkill, suggestSkills },
+        { "rift", "/rift", "Tears the sky open near you", false, tearRift },
+        { "locate", "/locate spawn|home|crypt|village|waystone", "Finds a place", false, locate, suggestPlaces },
         { "rule", "/rule name [on|off]", "Shows or changes a world rule", false, rule, suggestRules },
         { "goals", "/goals", "Shows how many goals you reached", true,
           [](Session& session, const Words&) {

@@ -25,22 +25,29 @@ using namespace Engine::Voxel;
 namespace {
 void testRaycast()
 {
-    const auto only = [](Int3 block) { return [block](int x, int y, int z) { return Int3{ x, y, z } == block; }; };
+    const auto cast = [](std::array<double, 3> from, std::array<double, 3> way, double reach, Int3 block) {
+        return raycastBoxes(from, way, reach, [block](int x, int y, int z) {
+            BoxList boxes;
+            if (Int3{ x, y, z } == block)
+                boxes.add(0, 0, 0, 16, 16, 16);
+            return boxes;
+        });
+    };
 
-    const auto ahead = raycast({ 0.5, 0.5, 0.5 }, { 1.0, 0.0, 0.0 }, 6.0, only({ 4, 0, 0 }));
+    const auto ahead = cast({ 0.5, 0.5, 0.5 }, { 1.0, 0.0, 0.0 }, 6.0, { 4, 0, 0 });
     assert(ahead && ahead->block == (Int3{ 4, 0, 0 }) && ahead->normal == (Int3{ -1, 0, 0 }));
 
-    const auto down = raycast({ -0.5, 2.5, -0.5 }, { 0.0, -1.0, 0.0 }, 6.0, only({ -1, -1, -1 }));
+    const auto down = cast({ -0.5, 2.5, -0.5 }, { 0.0, -1.0, 0.0 }, 6.0, { -1, -1, -1 });
     assert(down && down->block == (Int3{ -1, -1, -1 }) && down->normal == (Int3{ 0, 1, 0 }));
 
-    assert(!raycast({ 0.5, 0.5, 0.5 }, { 1.0, 0.0, 0.0 }, 3.0, only({ 4, 0, 0 })));
-    assert(!raycast({ 0.5, 0.5, 0.5 }, { -1.0, 0.0, 0.0 }, 60.0, only({ 4, 0, 0 })));
+    assert(!cast({ 0.5, 0.5, 0.5 }, { 1.0, 0.0, 0.0 }, 3.0, { 4, 0, 0 }));
+    assert(!cast({ 0.5, 0.5, 0.5 }, { -1.0, 0.0, 0.0 }, 60.0, { 4, 0, 0 }));
 
     const double d = 1.0 / std::sqrt(2.0);
-    const auto diagonal = raycast({ 0.5, 0.2, 0.5 }, { d, d, 0.0 }, 6.0, only({ 2, 1, 0 }));
+    const auto diagonal = cast({ 0.5, 0.2, 0.5 }, { d, d, 0.0 }, 6.0, { 2, 1, 0 });
     assert(diagonal && std::abs(diagonal->normal.x) + std::abs(diagonal->normal.y) + std::abs(diagonal->normal.z) == 1);
 
-    const auto inside = raycast({ 0.5, 0.5, 0.5 }, { 0.0, 0.0, 1.0 }, 6.0, only({ 0, 0, 0 }));
+    const auto inside = cast({ 0.5, 0.5, 0.5 }, { 0.0, 0.0, 1.0 }, 6.0, { 0, 0, 0 });
     assert(inside && inside->normal == Int3{});
 }
 

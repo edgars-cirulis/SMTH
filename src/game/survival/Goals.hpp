@@ -25,8 +25,14 @@ enum class Feat : std::uint8_t {
     Deep,
     High,
     Day,
-    Travelled,
     Armored,
+    Waystone,
+    RiftClosed,
+    Parried,
+    Skilled,
+    Wandered,
+    Champion,
+    Masterwork,
 };
 
 struct Goal {
@@ -49,8 +55,10 @@ class Journal {
     const Goal* next() const;
     const std::vector<std::string>& ids() const noexcept { return finished; }
     void restore(const std::vector<std::string>& ids);
+    void expectWaystones(bool there) noexcept { stones = there; }
 
    private:
     std::vector<std::string> finished;
+    bool stones = true;
 };
 }

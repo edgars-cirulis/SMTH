@@ -43,7 +43,7 @@ struct Trial {
         for (float t = 0.0f; t < seconds; t += kFrame) {
             Controls now = controls;
             if (t > 0.0f)
-                now.primaryClicked = now.secondaryClicked = now.dropOne = now.dropAll = false;
+                now.primaryClicked = now.secondaryClicked = now.dropOne = now.dropAll = now.dodge = false;
             session->update(kFrame, now, nullptr);
         }
     }
@@ -101,8 +101,8 @@ void testMiningAndCrafting()
     Inventory& pack = game->inventory;
     const auto craft = [&](ItemId wanted) {
         for (const Recipe& recipe : recipes()) {
-            if (recipe.result.id == wanted && craftFromPack(recipe, pack)) {
-                game->craft(recipe.result);
+            if (recipe.result.id == wanted && craftFromPack(recipe, pack, recipe.result)) {
+                game->craft(recipe, recipe.result);
                 return true;
             }
         }

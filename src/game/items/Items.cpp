@@ -53,8 +53,8 @@ struct Tier {
 constexpr std::array<Tier, 4> kTiers{ {
     { kOak, BlockTile::OakPlanks, 64, 2.0f, 0.0f },
     { kRock, BlockTile::Cobblestone, 140, 3.8f, 1.0f },
-    { kIron, BlockTile::IronBlock, 320, 6.0f, 2.0f },
-    { kGem, BlockTile::DiamondBlock, 1300, 8.5f, 3.0f },
+    { kIron, BlockTile::ForgedSteel, 320, 6.0f, 2.0f },
+    { kGem, BlockTile::ForgedGem, 1300, 8.5f, 3.0f },
 } };
 
 constexpr ItemDefinition tool(std::string_view key, std::string_view name, ToolKind kind, ItemLook look, std::uint8_t tier, float damage)
@@ -89,16 +89,38 @@ constexpr ItemDefinition armor(std::string_view key,
     return item;
 }
 
+constexpr ItemDefinition shield(std::string_view key,
+                                std::string_view name,
+                                ItemColors colors,
+                                BlockTile surface,
+                                std::uint8_t tier,
+                                std::uint16_t durability)
+{
+    ItemDefinition item = material(key, name, ItemLook::Shield, colors, surface);
+    item.maxStack = 1;
+    item.tool = ToolKind::Shield;
+    item.tier = tier;
+    item.durability = durability;
+    return item;
+}
+
 const std::array<ItemDefinition, kItemCount>& table()
 {
     static const std::array<ItemDefinition, kItemCount> items = [] {
         const BlockTile leather = BlockTile::Leather;
-        const BlockTile iron = BlockTile::IronBlock;
-        const BlockTile gem = BlockTile::DiamondBlock;
+        const BlockTile iron = BlockTile::ForgedSteel;
+        const BlockTile gem = BlockTile::ForgedGem;
         ItemDefinition bow = material("bow", "Bow", ItemLook::Bow, kOak, BlockTile::DarkOakPlanks);
         bow.maxStack = 1;
         bow.tool = ToolKind::Bow;
         bow.durability = 260;
+        ItemDefinition staff =
+            material("aether_staff", "Aether Staff", ItemLook::Staff, { 0x1a6fa8, 0x3fc0f0, 0xd0f8ff }, BlockTile::EyeCold);
+        staff.maxStack = 1;
+        staff.tool = ToolKind::Staff;
+        staff.tier = 2;
+        staff.durability = 240;
+        staff.damage = 6.0f;
         ItemDefinition recall =
             material("recall_crystal", "Recall Crystal", ItemLook::Crystal, { 0x1a6fa8, 0x3fc0f0, 0xd0f8ff }, BlockTile::EyeCold);
         recall.maxStack = 16;
@@ -177,6 +199,15 @@ const std::array<ItemDefinition, kItemCount>& table()
             armor("diamond_chestplate", "Diamond Chestplate", ArmorSlot::Chest, kGem, gem, 8, 640),
             armor("diamond_leggings", "Diamond Leggings", ArmorSlot::Legs, kGem, gem, 6, 600),
             armor("diamond_boots", "Diamond Boots", ArmorSlot::Feet, kGem, gem, 3, 520),
+            tool("stone_dagger", "Stone Dagger", ToolKind::Dagger, ItemLook::Dagger, 1, 2.0f),
+            tool("iron_dagger", "Iron Dagger", ToolKind::Dagger, ItemLook::Dagger, 2, 2.0f),
+            tool("diamond_dagger", "Diamond Dagger", ToolKind::Dagger, ItemLook::Dagger, 3, 2.0f),
+            tool("stone_greatsword", "Stone Greatsword", ToolKind::Greatsword, ItemLook::Greatsword, 1, 7.0f),
+            tool("iron_greatsword", "Iron Greatsword", ToolKind::Greatsword, ItemLook::Greatsword, 2, 7.0f),
+            tool("diamond_greatsword", "Diamond Greatsword", ToolKind::Greatsword, ItemLook::Greatsword, 3, 7.0f),
+            shield("wooden_shield", "Wooden Shield", kOak, BlockTile::SprucePlanks, 0, 180),
+            shield("iron_shield", "Iron Shield", kIron, iron, 2, 420),
+            staff,
         };
     }();
     return items;
@@ -283,6 +314,47 @@ float fuelSecondsOf(ItemId id)
 
 bool sameKind(const ItemStack& a, const ItemStack& b) noexcept
 {
-    return a.id == b.id && a.wear == b.wear;
+    return a.id == b.id && a.wear == b.wear && a.quality == b.quality;
+}
+
+bool hasQuality(ItemId id)
+{
+    return itemDefinition(id).durability > 0;
+}
+
+std::string_view qualityName(Quality quality) noexcept
+{
+    constexpr std::array<std::string_view, kQualities> names{ "Common", "Fine", "Superior", "Masterwork" };
+    return names[static_cast<std::size_t>(quality)];
+}
+
+std::uint32_t qualityColor(Quality quality) noexcept
+{
+    constexpr std::array<std::uint32_t, kQualities> colors{ 0xa4b0bc, 0x7fd06a, 0x5aa9ff, 0xffb23e };
+    return colors[static_cast<std::size_t>(quality)];
+}
+
+std::string stackName(const ItemStack& stack)
+{
+    const std::string name = itemName(stack.id);
+    return stack.quality == Quality::Common ? name : std::string(qualityName(stack.quality)) + " " + name;
+}
+
+int durabilityOf(const ItemStack& stack)
+{
+    constexpr std::array<int, kQualities> hundredths{ 100, 125, 160, 220 };
+    return itemDefinition(stack.id).durability * hundredths[static_cast<std::size_t>(stack.quality)] / 100;
+}
+
+float damageOf(const ItemStack& stack)
+{
+    constexpr std::array<float, kQualities> scale{ 1.0f, 1.10f, 1.20f, 1.35f };
+    return itemDefinition(stack.id).damage * scale[static_cast<std::size_t>(stack.quality)];
+}
+
+int protectionOf(const ItemStack& stack)
+{
+    const int plain = itemDefinition(stack.id).protection;
+    return plain == 0 ? 0 : plain + static_cast<int>(stack.quality) / 2 + (stack.quality == Quality::Masterwork ? 1 : 0);
 }
 }

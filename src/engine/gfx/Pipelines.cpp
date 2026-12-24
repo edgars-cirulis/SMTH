@@ -192,7 +192,12 @@ Pipelines createPipelines(const VulkanContext& context, const PipelineLayouts& l
         { 3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Render::AvatarInstance, base) },
         { 4, 0, VK_FORMAT_R32G32B32A32_UINT, offsetof(Render::AvatarInstance, tilesLow) },
     } };
-    const std::span<const VkVertexInputAttributeDescription> avatarShadowAttributes(avatarAttributes.data(), 3);
+    const std::array<VkVertexInputAttributeDescription, 4> avatarShadowAttributes{ {
+        avatarAttributes[0],
+        avatarAttributes[1],
+        avatarAttributes[2],
+        { 3, 0, VK_FORMAT_R32G32B32A32_UINT, offsetof(Render::AvatarInstance, tilesLow) },
+    } };
     const std::array<VkVertexInputBindingDescription, 1> overlayBindings{ { { 0, sizeof(Render::OverlayVertex),
                                                                               VK_VERTEX_INPUT_RATE_VERTEX } } };
     const std::array<VkVertexInputAttributeDescription, 3> overlayAttributes{ {

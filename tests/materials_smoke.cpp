@@ -29,7 +29,7 @@ bool colorInRange(Rgb color)
 
 void everyTileHasAValidMaterial()
 {
-    static_assert(kMaterials.size() == kBlockTileCount && kBlockTileCount == 243);
+    static_assert(kMaterials.size() == kBlockTileCount && kBlockTileCount == 245);
     for (std::uint32_t tile = 0; tile < kBlockTileCount; ++tile) {
         const MaterialDef& def = kMaterials[tile];
         assert(colorInRange(def.base0) && colorInRange(def.base1) && colorInRange(def.accent) && colorInRange(def.detail));
@@ -73,7 +73,7 @@ void blocksOnlyUseExistingMaterials()
         assert(!used[index] && kMaterials[index].pattern == MaterialPattern::Avatar);
     constexpr auto kFirstCreatureTile = static_cast<std::size_t>(BlockTile::RottenSkin);
     for (std::size_t index = kFirstCreatureTile; index < used.size(); ++index)
-        assert(!used[index] && !plantSpriteIndex(index));
+        assert(used[index] == (index == static_cast<std::size_t>(BlockTile::RuneStone)) && !plantSpriteIndex(index));
     for (std::size_t index = kLastAvatarTile + 1; index < kFirstCreatureTile; ++index)
         assert(used[index] && kMaterials[index].pattern != MaterialPattern::Avatar);
 }
@@ -169,6 +169,14 @@ void shaderConstantsMatchTheTables()
     assert(shaderConstant(materials, "MATERIAL_BIOME_TINT") == kMaterialBiomeTint);
     assert(shaderConstant(materials, "MATERIAL_GLOWS") == kMaterialGlowsEverywhere);
     assert(shaderConstant(materials, "MATERIAL_PATCHY") == kMaterialPatchy);
+
+    const std::string details = shaderSource("detail_kinds.glsl");
+    const std::array<const char*, 14> kinds{ "DETAIL_NONE", "DETAIL_ROCK", "DETAIL_SOIL",     "DETAIL_SAND",        "DETAIL_WOOD",
+                                             "DETAIL_BARK", "DETAIL_CLAY", "DETAIL_METAL",    "DETAIL_CLOTH",       "DETAIL_GRASS",
+                                             "DETAIL_SNOW", "DETAIL_HIDE", "DETAIL_POLISHED", "DETAIL_UPRIGHT_WOOD" };
+    for (std::uint32_t i = 0; i < kinds.size(); ++i)
+        assert(shaderConstant(details, kinds[i]) == i);
+    assert(static_cast<std::size_t>(SurfaceDetail::UprightWood) + 1 == kinds.size());
 
     const std::string plants = shaderSource("plant_tile.glsl");
     assert(shaderConstant(plants, "FIRST_PLANT_TILE") == kFirstPlantTile);

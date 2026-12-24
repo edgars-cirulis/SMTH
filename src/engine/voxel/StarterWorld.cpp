@@ -2,6 +2,7 @@
 
 #include "DungeonBuilder.hpp"
 #include "Village.hpp"
+#include "Waystones.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -162,6 +163,10 @@ StarterPlan planStarterWorld(const OverworldConfig& base)
     plan.config.treeClearings.push_back({ plan.cryptX - 1, plan.cryptZ - 1, plan.cryptX + crypt.width(), plan.cryptZ + crypt.depth() });
     plan.config.treeClearings.push_back(
         { site.x - kSpawnClearRadius, site.z - kSpawnClearRadius, site.x + kSpawnClearRadius, site.z + kSpawnClearRadius });
+    plan.config.firstWaystone.reset();
+    if (plan.config.waystones)
+        if (const std::optional<WaystoneSite> stone = waystoneNear(plan.config, terrain, site.x, site.z))
+            plan.config.firstWaystone = SitePoint{ stone->x, stone->z, stone->groundY };
     return plan;
 }
 

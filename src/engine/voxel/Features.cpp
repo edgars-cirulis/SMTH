@@ -4,6 +4,7 @@
 #include "Ponds.hpp"
 #include "Random.hpp"
 #include "Village.hpp"
+#include "Waystones.hpp"
 #include "WorldGenerator.hpp"
 
 #include <algorithm>
@@ -444,6 +445,8 @@ bool inClearing(const OverworldConfig& config, const TerrainModel& terrain, int 
         if (x >= area.minX - kTreeReach && x <= area.maxX + kTreeReach && z >= area.minZ - kTreeReach && z <= area.maxZ + kTreeReach)
             return true;
     if (config.generatePonds && nearPond(terrain, x, z, kPondClearMargin))
+        return true;
+    if (nearWaystone(config, terrain, x, z, kWaystoneReach + kTreeReach))
         return true;
     return config.generateVillages && insideVillage(terrain, x, z, kVillageClearMargin);
 }

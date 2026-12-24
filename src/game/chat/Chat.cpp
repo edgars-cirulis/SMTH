@@ -35,8 +35,4 @@ void Chat::update(float seconds)
         line.age += seconds;
 }
 
-void Chat::clear()
-{
-    shown.clear();
-}
 }

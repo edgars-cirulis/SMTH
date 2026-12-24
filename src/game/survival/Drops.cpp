@@ -168,12 +168,6 @@ void Drops::append(std::vector<Engine::Render::AvatarInstance>& out,
     }
 }
 
-void Drops::clear()
-{
-    drops.clear();
-    sparks.clear();
-}
-
 std::string Drops::save() const
 {
     std::string text;

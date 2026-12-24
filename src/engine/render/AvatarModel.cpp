@@ -70,12 +70,6 @@ std::uint32_t packTiles(const std::array<BlockTile, 6>& faces, std::size_t first
 }
 }
 
-AvatarPartBox avatarPartBox(AvatarPart part)
-{
-    const PartSpec& spec = specs()[static_cast<std::size_t>(part)];
-    return { spec.pivot, spec.min, spec.size };
-}
-
 AvatarPart avatarParent(AvatarPart part)
 {
     const int parent = specs()[static_cast<std::size_t>(part)].parent;
@@ -116,6 +110,7 @@ AvatarBuild buildAvatar(const AvatarPose& pose, const glm::vec3& feet, float sky
         instance.blockLight = blockLight;
         instance.tilesLow = packTiles(spec.faces, 0);
         instance.tilesHigh = packTiles(spec.faces, 4);
+        instance.form = softForm(spec.size, 0.24f, 1.6f);
     }
     return build;
 }

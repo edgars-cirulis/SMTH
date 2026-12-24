@@ -205,15 +205,21 @@ void testSoundscape(ChunkManager& world)
     assert(movement(Movement::Swim, 1.0f) == 1 && movement(Movement::EnterWater, 1.0f) == 1);
 
     weather.strikes[0] = { .active = true, .x = 700.0, .z = 0.0, .groundY = 80.0f, .distance = 686.0f, .seed = 77u };
-    assert(voicesAfter([] {}) == 1);
+    assert(voicesAfter([] {}) >= 1);
     weather.strikes[0].active = false;
-    listen(14.0f);
+    listen(18.0f);
     assert(mixer->activeVoices() == 0);
     weather.strikes[0] = { .active = true, .x = 700.0, .z = 0.0, .groundY = 80.0f, .distance = 686.0f, .seed = 78u };
     listen(1.8f);
     assert(mixer->activeVoices() == 0);
-    listen(0.4f);
-    assert(mixer->activeVoices() == 1);
+    listen(3.0f);
+    assert(mixer->activeVoices() == 3);
+    listen(16.0f);
+    weather.strikes[0] = { .active = true, .x = 90.0, .z = 0.0, .groundY = 80.0f, .distance = 90.0f, .seed = 79u };
+    listen(0.3f);
+    assert(mixer->activeVoices() >= 1);
+    listen(3.0f);
+    assert(mixer->activeVoices() == 4);
 
     scape.setMuted(true);
     listen(1.0f);

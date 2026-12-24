@@ -38,13 +38,6 @@ struct AvatarPose {
     const glm::vec3& operator[](AvatarPart part) const { return angles[static_cast<std::size_t>(part)]; }
 };
 
-struct AvatarPartBox {
-    glm::vec3 pivot{ 0.0f };
-    glm::vec3 min{ 0.0f };
-    glm::vec3 size{ 1.0f };
-};
-
-AvatarPartBox avatarPartBox(AvatarPart part);
 AvatarPart avatarParent(AvatarPart part);
 
 struct AvatarBuild {

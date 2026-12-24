@@ -86,13 +86,22 @@ enum : ItemId {
     DiamondChestplate,
     DiamondLeggings,
     DiamondBoots,
-    LastItem = DiamondBoots,
+    StoneDagger,
+    IronDagger,
+    DiamondDagger,
+    StoneGreatsword,
+    IronGreatsword,
+    DiamondGreatsword,
+    WoodShield,
+    IronShield,
+    AetherStaff,
+    LastItem = AetherStaff,
 };
 }
 
 inline constexpr std::size_t kItemCount = Items::LastItem - kFirstItem + 1;
 
-enum class ToolKind : std::uint8_t { None, Pickaxe, Axe, Shovel, Sword, Hoe, Bow };
+enum class ToolKind : std::uint8_t { None, Pickaxe, Axe, Shovel, Sword, Hoe, Bow, Dagger, Greatsword, Staff, Shield };
 enum class ArmorSlot : std::uint8_t { Head, Chest, Legs, Feet, None };
 inline constexpr std::size_t kArmorSlots = 4;
 
@@ -126,7 +135,14 @@ enum class ItemLook : std::uint8_t {
     Chestplate,
     Leggings,
     Boots,
+    Dagger,
+    Greatsword,
+    Shield,
+    Staff,
 };
+
+enum class Quality : std::uint8_t { Common, Fine, Superior, Masterwork };
+inline constexpr std::size_t kQualities = 4;
 
 struct ItemColors {
     std::uint32_t dark = 0;
@@ -157,6 +173,7 @@ struct ItemStack {
     ItemId id = kNoItem;
     std::uint8_t count = 0;
     std::uint16_t wear = 0;
+    Quality quality = Quality::Common;
 
     bool empty() const noexcept { return id == kNoItem || count == 0; }
     friend bool operator==(const ItemStack&, const ItemStack&) = default;
@@ -172,6 +189,21 @@ constexpr bool isRealItem(ItemId id) noexcept
 }
 
 const ItemDefinition& itemDefinition(ItemId id);
+constexpr bool isBlade(ToolKind kind) noexcept
+{
+    return kind == ToolKind::Sword || kind == ToolKind::Dagger || kind == ToolKind::Greatsword;
+}
+constexpr bool strikes(ToolKind kind) noexcept
+{
+    return kind != ToolKind::None && kind != ToolKind::Bow && kind != ToolKind::Shield && kind != ToolKind::Staff;
+}
+bool hasQuality(ItemId id);
+std::string_view qualityName(Quality quality) noexcept;
+std::uint32_t qualityColor(Quality quality) noexcept;
+std::string stackName(const ItemStack& stack);
+int durabilityOf(const ItemStack& stack);
+float damageOf(const ItemStack& stack);
+int protectionOf(const ItemStack& stack);
 std::uint8_t maxStackOf(ItemId id);
 std::string itemName(ItemId id);
 std::string_view itemKey(ItemId id);

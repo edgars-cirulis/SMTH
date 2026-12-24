@@ -209,10 +209,10 @@ void addStrike(std::vector<float>& out, const ImpactRecipe& recipe, const Strike
     for (const Mode& mode : recipe.modes) {
         if (mode.gain <= 0.0f)
             continue;
-        addMode(out, strike.start + 0.0006f * random.unit(),
-                { random.vary(mode.hertz, strike.detune) * strike.pitch, mode.seconds * strike.ring / std::sqrt(strike.pitch),
-                  random.vary(mode.gain, 0.35f) * weight },
-                kTau * random.unit());
+        const float phase = kTau * random.unit();
+        const Mode struck{ random.vary(mode.hertz, strike.detune) * strike.pitch, mode.seconds * strike.ring / std::sqrt(strike.pitch),
+                           random.vary(mode.gain, 0.35f) * weight };
+        addMode(out, strike.start + 0.0006f * random.unit(), struck, phase);
     }
     if (recipe.click > 0.0f)
         addClick(out, strike.start, recipe.clickHertz * strike.pitch, recipe.click * weight * 2.4f, random);
@@ -225,10 +225,10 @@ void addStrike(std::vector<float>& out, const ImpactRecipe& recipe, const Strike
         const float when = strike.start + grains.spread * strike.spread * position;
         const float hertz = random.pitchBetween(grains.lowHertz, grains.highHertz) * strike.pitch;
         const float fade = 1.0f - 0.75f * position;
-        addMode(out, when,
-                { hertz, random.pitchBetween(grains.shortest, grains.longest) * strike.ring,
-                  grains.gain * grainAmplitude(random) * fade * weight },
-                kTau * random.unit());
+        const float phase = kTau * random.unit();
+        const Mode grain{ hertz, random.pitchBetween(grains.shortest, grains.longest) * strike.ring,
+                          grains.gain * grainAmplitude(random) * fade * weight };
+        addMode(out, when, grain, phase);
     }
 }
 

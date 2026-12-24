@@ -18,6 +18,7 @@ class Inventory {
    public:
     std::array<ItemStack, kPackSize> slots{};
     std::array<ItemStack, kArmorSlots> armor{};
+    ItemStack offhand;
     std::size_t selected = 0;
 
     ItemStack& hand() noexcept { return slots[selected]; }

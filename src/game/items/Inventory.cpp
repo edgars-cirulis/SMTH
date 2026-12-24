@@ -14,7 +14,7 @@ std::uint8_t mergeInto(ItemStack& target, ItemStack& source, std::uint8_t most) 
     if (moved <= 0)
         return 0;
     if (target.empty())
-        target = { source.id, 0, source.wear };
+        target = { source.id, 0, source.wear, source.quality };
     target.count = static_cast<std::uint8_t>(target.count + moved);
     source.count = static_cast<std::uint8_t>(source.count - moved);
     if (source.count == 0)
@@ -32,7 +32,7 @@ void clickSlot(ItemStack& slot, ItemStack& held, bool secondary) noexcept
             return;
         }
         const auto half = static_cast<std::uint8_t>((slot.count + 1) / 2);
-        held = { slot.id, half, slot.wear };
+        held = { slot.id, half, slot.wear, slot.quality };
         slot.count = static_cast<std::uint8_t>(slot.count - half);
         if (slot.count == 0)
             slot = {};
@@ -102,7 +102,7 @@ bool Inventory::take(const std::function<bool(ItemId)>& wanted, int amount)
 
 bool wearItem(ItemStack& stack, int amount) noexcept
 {
-    const std::uint16_t limit = stack.empty() ? std::uint16_t{ 0 } : itemDefinition(stack.id).durability;
+    const int limit = stack.empty() ? 0 : durabilityOf(stack);
     if (limit == 0 || amount <= 0)
         return false;
     const int worn = stack.wear + amount;
@@ -124,7 +124,7 @@ int Inventory::protection() const noexcept
     int total = 0;
     for (const ItemStack& piece : armor)
         if (!piece.empty())
-            total += itemDefinition(piece.id).protection;
+            total += protectionOf(piece);
     return total;
 }
 
@@ -138,5 +138,6 @@ void Inventory::clear() noexcept
 {
     slots.fill({});
     armor.fill({});
+    offhand = {};
 }
 }

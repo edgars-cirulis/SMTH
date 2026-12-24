@@ -54,6 +54,7 @@ add_library(voxel_core STATIC
   src/engine/voxel/DungeonBuilder.cpp
   src/engine/voxel/StarterWorld.cpp
   src/engine/voxel/Village.cpp
+  src/engine/voxel/Waystones.cpp
   src/engine/voxel/Ponds.cpp
   src/engine/voxel/VillageBuilders.cpp
   src/engine/voxel/ChunkManager.cpp
@@ -75,6 +76,7 @@ arkvion_configure_target(engine_core)
 add_library(audio_core STATIC
   src/engine/audio/Impact.cpp
   src/engine/audio/SoundSynth.cpp
+  src/engine/audio/Thunder.cpp
   src/engine/audio/VoiceSynth.cpp
   src/engine/audio/SoundBank.cpp
   src/engine/audio/Echo.cpp
@@ -101,6 +103,7 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
     src/engine/render/DynamicResolution.cpp
     src/game/Player.cpp
     src/game/Debris.cpp
+    src/game/Hands.cpp
     src/game/HeldItem.cpp
     src/game/EditHistory.cpp
     src/game/Stride.cpp
@@ -121,6 +124,14 @@ if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/glm/glm/glm.hpp")
     src/game/survival/Containers.cpp
     src/game/survival/Drops.cpp
     src/game/survival/Goals.cpp
+    src/game/SessionCombat.cpp
+    src/game/SessionWorld.cpp
+    src/game/combat/Fighter.cpp
+    src/game/progress/Skills.cpp
+    src/game/progress/Chronicle.cpp
+    src/game/world/Regions.cpp
+    src/game/world/Rift.cpp
+    src/game/ui/JournalScreen.cpp
     src/game/mobs/Body.cpp
     src/game/mobs/Creatures.cpp
     src/game/mobs/MobKinds.cpp
@@ -327,6 +338,7 @@ if (BUILD_TESTING)
     arkvion_add_test(worlds_smoke game_core)
     arkvion_add_test(creatures_smoke game_core)
     arkvion_add_test(session_smoke game_core)
+    arkvion_add_test(progress_smoke game_core)
     arkvion_add_test(interface_smoke game_core)
     target_compile_definitions(interface_smoke PRIVATE ARKVION_INTERFACE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/interface")
   endif()

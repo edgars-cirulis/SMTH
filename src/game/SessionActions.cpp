@@ -11,9 +11,6 @@ namespace {
 namespace Blocks = Engine::Voxel::Blocks;
 using namespace Engine::Voxel;
 
-constexpr double kCreativeReach = 6.0;
-constexpr double kSurvivalReach = 4.6;
-constexpr double kHitReach = 3.4;
 constexpr float kRepeatDelaySeconds = 0.30f;
 constexpr float kRepeatIntervalSeconds = 0.18f;
 constexpr float kSurvivalPlaceSeconds = 0.22f;
@@ -21,8 +18,6 @@ constexpr float kChipSeconds = 0.22f;
 constexpr float kEatSeconds = 1.4f;
 constexpr float kRecallSeconds = 2.2f;
 constexpr float kDrawSeconds = 1.0f;
-constexpr float kSwingRest = 0.42f;
-constexpr double kArrowSpeed = 34.0;
 
 glm::dvec3 centreOf(Int3 cell)
 {
@@ -56,7 +51,7 @@ void Session::handleSlots(const Controls& controls)
                 hand = {};
         }
         throwOut(thrown);
-        avatar.swing();
+        swingAs(SwingStyle::Place);
     }
 }
 
@@ -64,115 +59,9 @@ std::optional<RayHit> Session::findTarget(const Pose& pose) const
 {
     const glm::dvec3 direction{ pose.forward() };
     return world.read([&](BlockView& blocks) {
-        return raycastBoxes({ pose.position.x, pose.position.y, pose.position.z }, { direction.x, direction.y, direction.z },
-                            creative() ? kCreativeReach : kSurvivalReach,
+        return raycastBoxes({ pose.position.x, pose.position.y, pose.position.z }, { direction.x, direction.y, direction.z }, reach(),
                             [&blocks](int x, int y, int z) { return blocks.boxes(x, y, z, BoxKind::Selection); });
     });
-}
-
-void Session::act(const Controls& controls, float seconds)
-{
-    attackCooldown = std::max(0.0f, attackCooldown - seconds);
-    breakCooldown -= seconds;
-    placeCooldown -= seconds;
-    target.reset();
-    aimedMob = 0;
-    if (loading || dead() || sleeping > 0.0f) {
-        breaking = 0.0f;
-        breakingCell.reset();
-        usingSeconds = -1.0f;
-        drawing = 0.0f;
-        return;
-    }
-    if (creative())
-        stepThroughHistory(controls);
-
-    const Pose& pose = player.pose();
-    target = findTarget(pose);
-    const double wall = target ? glm::distance(pose.position, glm::dvec3(target->point[0], target->point[1], target->point[2]))
-                               : (creative() ? kCreativeReach : kSurvivalReach);
-    Mob* mob = creatures.aimedAt(pose.position, pose.forward(), std::min(wall, creative() ? kCreativeReach : kHitReach));
-    aimedMob = mob ? mob->id : 0;
-
-    if (controls.middleClicked && target)
-        pickBlock(*target);
-
-    if (mob && controls.primaryClicked) {
-        attack(*mob);
-        breaking = 0.0f;
-        breakingCell.reset();
-    } else if (!mob) {
-        mine(controls, seconds);
-        if (controls.primaryClicked && !target)
-            avatar.swing();
-    }
-
-    if (controls.secondaryClicked && usingSeconds < 0.0f) {
-        if (mob && useMob(*mob)) {
-            avatar.swing();
-            placeCooldown = kRepeatDelaySeconds;
-            return;
-        }
-        if (target && !player.sneaking() && useBlock(*target)) {
-            avatar.swing();
-            placeCooldown = kRepeatDelaySeconds;
-            return;
-        }
-        if (target && useItemOnBlock(*target)) {
-            avatar.swing();
-            placeCooldown = kRepeatDelaySeconds;
-            return;
-        }
-    }
-    if (target && isBlockItem(heldId()) && (controls.secondaryClicked || (controls.secondaryHeld && placeCooldown <= 0.0f)) &&
-        placeBlock(*target, controls.secondaryClicked)) {
-        avatar.swing();
-        target = findTarget(pose);
-    }
-    useHeld(controls, seconds);
-}
-
-void Session::attack(Mob& mob)
-{
-    if (attackCooldown > 0.0f)
-        return;
-    avatar.swing();
-    const ItemDefinition& tool = itemDefinition(heldId());
-    const bool weapon = tool.tool != ToolKind::None && tool.tool != ToolKind::Bow;
-    float damage = weapon ? tool.damage : 1.0f;
-    const bool critical = player.verticalSpeed() < -0.5f && !player.grounded() && !player.inWater() && !player.climbing();
-    if (critical)
-        damage *= 1.5f;
-    if (creative())
-        damage = std::max(damage, 8.0f);
-    attackCooldown = kSwingRest;
-    const glm::dvec3 way(std::cos(player.pose().yaw), 0.0, std::sin(player.pose().yaw));
-    const double strength = player.sprinting() ? 8.5 : 5.0;
-    if (!creatures.hit(mob, damage, way * strength + glm::dvec3(0.0, 4.2, 0.0), true))
-        return;
-    if (sound)
-        sound->cue(Engine::Audio::Cue::Punch, mob.body.position + glm::dvec3(0.0, 0.6, 0.0), critical ? 1.0f : 0.7f,
-                   critical ? 1.25f : 1.0f);
-    if (critical || !mob.alive())
-        debris.burst(
-            { static_cast<int>(std::floor(mob.body.position.x)), static_cast<int>(std::floor(mob.body.position.y + 0.5)),
-              static_cast<int>(std::floor(mob.body.position.z)) },
-            mob.kind == MobKind::Skeleton || mob.kind == MobKind::Warden ? BlockId{ Blocks::Calcite } : BlockId{ Blocks::RedSand },
-            [] {
-                BoxList small;
-                small.add(5, 5, 5, 11, 11, 11);
-                return small;
-            }(),
-            lightAt(mob.body.position + glm::dvec3(0.0, 0.5, 0.0)));
-    if (!creative()) {
-        vitals.exert(0.1f);
-        if (weapon && inventory.wearHand(tool.tool == ToolKind::Sword ? 1 : 2) && sound)
-            sound->beside(Engine::Audio::Cue::ToolBreak, 0.8f);
-    }
-    for (const Mob& other : creatures.all())
-        if (other.tame && other.id != mob.id && !mob.tame)
-            if (Mob* friendly = creatures.find(other.id))
-                friendly->prey = mob.id;
 }
 
 void Session::useOneHeld()
@@ -196,6 +85,8 @@ bool Session::useMob(Mob& mob)
         case Creatures::Fed::Tamed:
             chat.say("The wolf trusts you now. It will follow and protect you.", Tone::Good);
             feat(Feat::Tamed);
+            practise(Skill::Farming, 15.0f);
+            chronicle.record(day, "A wolf chose to walk with you");
             break;
         case Creatures::Fed::InLove:
         case Creatures::Fed::Healed:
@@ -234,13 +125,17 @@ bool Session::useBlock(const RayHit& hit)
             sound->chip(id, centreOf(hit.block));
         return true;
     }
+    if (const std::optional<Int3> heart = waystoneAt(hit.block)) {
+        touchWaystone(*heart);
+        return true;
+    }
     if (id == Blocks::RipeWheat) {
         world.setBlock(hit.block.x, hit.block.y, hit.block.z, Blocks::Wheat);
-        containers.plant(hit.block, dice.range(60.0f, 130.0f));
+        containers.plant(hit.block, cropSeconds(60.0f, 130.0f));
         drops.scatter({ { Items::WheatGrain, static_cast<std::uint8_t>(dice.between(1, 2)), 0 },
                         { Items::Seeds, static_cast<std::uint8_t>(dice.between(0, 1)), 0 } },
                       centreOf(hit.block));
-        feat(Feat::Harvested);
+        harvested(hit.block);
         if (sound)
             sound->chip(id, centreOf(hit.block));
         return true;
@@ -331,12 +226,16 @@ bool Session::useItemOnBlock(const RayHit& hit)
         if (!change({ above, Blocks::Wheat }))
             return false;
         const bool wet = blockDefinition(id).state == 1;
-        containers.plant(above, dice.range(70.0f, 140.0f) * (wet ? 1.0f : 2.2f));
+        containers.plant(above, cropSeconds(70.0f, 140.0f) * (wet ? 1.0f : 2.2f));
         useOneHeld();
         return true;
     }
     if (item.armor != ArmorSlot::None) {
         std::swap(inventory.hand(), inventory.armor[static_cast<std::size_t>(item.armor)]);
+        return true;
+    }
+    if (item.tool == ToolKind::Shield) {
+        std::swap(inventory.hand(), inventory.offhand);
         return true;
     }
     return false;
@@ -363,7 +262,9 @@ bool Session::placeBlock(const RayHit& hit, bool clicked)
     if (plan->blocks[0].id == Blocks::Sapling)
         containers.plant(first, dice.range(120.0f, 260.0f));
     ++statistics.blocksPlaced;
-    useOneHeld();
+    const bool wooden = blockDefinition(plan->blocks[0].id).category == BlockCategory::Wood;
+    if (!wooden || !skills.has(Boon::Carpenter) || !dice.chance(0.2f))
+        useOneHeld();
     return true;
 }
 
@@ -385,7 +286,7 @@ void Session::mine(const Controls& controls, float seconds)
     if (creative()) {
         if (!controls.primaryClicked && breakCooldown > 0.0f)
             return;
-        avatar.swing();
+        swingAs(SwingStyle::Chop);
         breakCooldown = controls.primaryClicked ? kRepeatDelaySeconds : kRepeatIntervalSeconds;
         if (cell.y > WorldMinY)
             breakBlock(cell);
@@ -396,15 +297,18 @@ void Session::mine(const Controls& controls, float seconds)
         chipClock = 0.0f;
         breakingCell = cell;
     }
-    const float needed = secondsToBreak(
-        id,
-        { .held = heldId(), .underwater = player.eyesInWater(), .grounded = player.grounded() || player.climbing() || player.inWater() });
+    const ToolKind kind = itemDefinition(heldId()).tool;
+    const float haste = kind == ToolKind::Pickaxe ? skills.miningSpeed() : (kind == ToolKind::Axe ? skills.choppingSpeed() : 1.0f);
+    const float needed = secondsToBreak(id, { .held = heldId(),
+                                              .underwater = player.eyesInWater(),
+                                              .grounded = player.grounded() || player.climbing() || player.inWater() }) /
+                         haste;
     if (needed < 0.0f || (needed == 0.0f && breakCooldown > 0.0f))
         return;
     chipClock -= seconds;
     if (chipClock <= 0.0f) {
         chipClock = kChipSeconds;
-        avatar.swing();
+        swingAs(SwingStyle::Chop);
         if (sound && needed > 0.0f)
             sound->chip(id, centreOf(cell));
     }
@@ -423,6 +327,7 @@ void Session::breakBlock(Int3 cell)
     const Int3 front{ cell.x + target->normal.x, cell.y + target->normal.y, cell.z + target->normal.z };
     const PlacedBlock emptied{ cell, Air };
     const float needed = secondsToBreak(id, { .held = heldId() });
+    const ItemId used = heldId();
     if (!applyEdit({ &emptied, 1 }, lightAt(centreOf(front)), true))
         return;
     if (creative())
@@ -430,11 +335,11 @@ void Session::breakBlock(Int3 cell)
     ++statistics.blocksMined;
     vitals.exert(0.02f);
     const ItemDefinition& tool = itemDefinition(heldId());
-    if (needed > 0.0f && tool.tool != ToolKind::None && tool.tool != ToolKind::Bow &&
-        inventory.wearHand(tool.tool == ToolKind::Sword ? 2 : 1) && sound)
+    if (needed > 0.0f && strikes(tool.tool) && inventory.wearHand(isBlade(tool.tool) ? 2 : 1) && sound)
         sound->beside(Engine::Audio::Cue::ToolBreak, 0.8f);
     if (id == Blocks::RipeWheat)
-        feat(Feat::Harvested);
+        harvested(cell);
+    mined(cell, id, used, needed);
 }
 
 void Session::collectChanges(std::span<const BlockChange> changes, ItemId tool)
@@ -515,8 +420,8 @@ void Session::useHeld(const Controls& controls, float seconds)
     const ItemDefinition& item = itemDefinition(held);
     if (item.tool == ToolKind::Bow) {
         const bool armed = creative() || inventory.count([](ItemId id) { return id == Items::Arrow; }) > 0;
-        if (controls.secondaryHeld && armed && attackCooldown <= 0.0f)
-            drawing = std::min(1.3f, drawing + seconds / kDrawSeconds);
+        if (controls.secondaryHeld && armed && fighter.ready())
+            drawing = std::min(1.3f, drawing + seconds * (skills.has(Boon::QuickDraw) ? 1.25f : 1.0f) / kDrawSeconds);
         else if (drawing > 0.0f)
             shootBow();
         return;
@@ -550,9 +455,11 @@ void Session::useHeld(const Controls& controls, float seconds)
         vitals.state.bonusHealth += 4;
         vitals.heal(vitals.maxHealth());
         useOneHeld();
-        notice("The heart beats with yours", "Two extra hearts, for good.", Items::WardenHeart, true);
+        notice("The heart beats with yours", "+20 health, for good.", Items::WardenHeart, true);
     } else if (item.armor != ArmorSlot::None && controls.secondaryClicked) {
         std::swap(inventory.hand(), inventory.armor[static_cast<std::size_t>(item.armor)]);
+    } else if (item.tool == ToolKind::Shield && controls.secondaryClicked) {
+        std::swap(inventory.hand(), inventory.offhand);
     }
 }
 
@@ -568,6 +475,8 @@ void Session::finishUsing()
     }
     const ItemDefinition& food = itemDefinition(held);
     vitals.eat(food);
+    if (skills.has(Boon::HeartyMeals))
+        vitals.heal(2.0f);
     if (held == Items::GoldenApple)
         vitals.heal(8.0f);
     if (held == Items::RottenFlesh && dice.chance(0.5f)) {
@@ -578,29 +487,5 @@ void Session::finishUsing()
                       held == Items::CookedChicken || held == Items::CookedVenison;
     feat(Feat::Ate, warm ? 1 : 0);
     useOneHeld();
-}
-
-void Session::shootBow()
-{
-    const float pull = std::min(drawing, 1.0f);
-    drawing = 0.0f;
-    if (pull < 0.15f)
-        return;
-    if (!creative() && !inventory.take([](ItemId id) { return id == Items::Arrow; }, 1))
-        return;
-    attackCooldown = 0.25f;
-    const Pose& pose = player.pose();
-    const glm::dvec3 way(pose.forward());
-    const glm::dvec3 from = pose.position + way * 0.5 - glm::dvec3(0.0, 0.08, 0.0);
-    const float power = 0.25f + 0.75f * pull * pull;
-    creatures.shoot({ .position = from,
-                      .previous = from,
-                      .velocity = way * (kArrowSpeed * static_cast<double>(power)),
-                      .damage = 2.0f + 7.0f * power,
-                      .fromPlayer = true });
-    if (sound)
-        sound->beside(Engine::Audio::Cue::BowShot, 0.8f, 0.85f + 0.25f * pull);
-    if (!creative() && inventory.wearHand() && sound)
-        sound->beside(Engine::Audio::Cue::ToolBreak, 0.8f);
 }
 }

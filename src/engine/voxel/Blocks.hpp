@@ -575,7 +575,8 @@ inline constexpr BlockId kFirstBed = static_cast<BlockId>(kFirstFurnace + kFurna
 inline constexpr BlockId kFirstFarmland = static_cast<BlockId>(kFirstBed + kBedStates);
 inline constexpr BlockId kFirstWheat = static_cast<BlockId>(kFirstFarmland + kFarmlandStates);
 inline constexpr BlockId kSapling = static_cast<BlockId>(kFirstWheat + kWheatStates);
-inline constexpr std::size_t kBlockCount = kSapling + 1;
+inline constexpr BlockId kWaystone = static_cast<BlockId>(kSapling + 1);
+inline constexpr std::size_t kBlockCount = kWaystone + 1;
 
 constexpr BlockDefinition shapedBlock(std::string_view name,
                                       BlockShape shape,
@@ -809,6 +810,13 @@ constexpr std::array<BlockDefinition, kBlockCount> buildBlockTable()
         def.category = BlockCategory::Plants;
         table[kSapling] = def;
     }
+    {
+        BlockDefinition def = cube("waystone", BlockTile::RuneStone);
+        def.lightEmission = 11;
+        def.item = kWaystone;
+        def.category = BlockCategory::Hidden;
+        table[kWaystone] = def;
+    }
     return table;
 }
 
@@ -861,6 +869,7 @@ inline constexpr BlockId Farmland = detail::kFirstFarmland;
 inline constexpr BlockId Wheat = detail::kFirstWheat;
 inline constexpr BlockId RipeWheat = static_cast<BlockId>(detail::kFirstWheat + detail::kWheatStates - 1);
 inline constexpr BlockId Sapling = detail::kSapling;
+inline constexpr BlockId Waystone = detail::kWaystone;
 }
 
 constexpr bool isRegisteredBlock(BlockId id)

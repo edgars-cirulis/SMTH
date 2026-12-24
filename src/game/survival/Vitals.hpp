@@ -62,11 +62,11 @@ class Vitals {
         bool touchingLava = false;
         bool touchingCactus = false;
         Difficulty difficulty = Difficulty::Normal;
+        float breath = 1.0f;
     };
     struct Upkeep {
         float damage = 0.0f;
         Harm cause = Harm::Hunger;
-        bool gasped = false;
     };
     Upkeep tick(float seconds, const Surroundings& around) noexcept;
 

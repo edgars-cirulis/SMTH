@@ -155,13 +155,10 @@ Vitals::Upkeep Vitals::tick(float seconds, const Surroundings& around) noexcept
     }
 
     if (around.breathing) {
-        result.gasped = state.air < 0.35f;
         state.air = std::min(1.0f, state.air + seconds / 2.5f);
-        if (state.air < 1.0f)
-            result.gasped = false;
         drownClock = 0.0f;
     } else {
-        state.air = std::max(0.0f, state.air - seconds / kBreathSeconds);
+        state.air = std::max(0.0f, state.air - seconds / (kBreathSeconds * around.breath));
         if (state.air <= 0.0f) {
             drownClock += seconds;
             if (drownClock >= kDrownSeconds) {

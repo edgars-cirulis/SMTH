@@ -18,12 +18,18 @@ layout(location = 8) centroid out vec3 vLocalPosition;
 layout(location = 9) flat out vec3 vLocalNormal;
 layout(location = 10) flat out vec4 vRotation;
 layout(location = 11) flat out vec4 vTint;
+layout(location = 12) centroid out vec3 vBox;
+layout(location = 13) flat out vec4 vHalfSize;
+layout(location = 14) flat out vec3 vForm;
 
 void main() {
     AvatarCorner corner = avatarCorner(uint(gl_VertexIndex));
     vec3 box = corner.unit * inSize.xyz;
     vPosition = inPosition.xyz + rotateByQuaternion(inRotation, box * inPosition.w);
-    vLocalPosition = box * (1.0 / 16.0) + inBase.xyz;
+    vForm = vec3(inPosition.w, avatarDetail(inTiles), avatarDepthScale(inTiles));
+    vBox = box - 0.5 * inSize.xyz;
+    vHalfSize = vec4(0.5 * inSize.xyz, avatarRoundness(inTiles));
+    vLocalPosition = box * (vForm.y / 16.0) + inBase.xyz;
     vLocalNormal = corner.normal;
     vNormal = rotateByQuaternion(inRotation, corner.normal);
     vTextureTile = avatarTile(inTiles, corner.face);
@@ -31,4 +37,5 @@ void main() {
     vRotation = inRotation;
     vTint = unpackUnorm4x8(inTiles.z);
     gl_Position = uFrame.proj * (uFrame.view * vec4(vPosition, 1.0));
+    gl_Position.z *= vForm.z;
 }

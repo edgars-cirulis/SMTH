@@ -5,6 +5,7 @@
 #include "game/Dice.hpp"
 #include "game/Session.hpp"
 #include "game/ui/GameHud.hpp"
+#include "game/ui/JournalScreen.hpp"
 #include "game/ui/Menus.hpp"
 #include "game/ui/PackScreen.hpp"
 #include "game/world/WorldLibrary.hpp"
@@ -49,7 +50,7 @@ void testLetters(const Engine::Render::Font& font)
     const Lettering style{ .size = 20.0f };
     for (const char32_t code : std::u32string(U"AaZz09ĀāČčĒēĢģĪīĶķĻļŅņŠšŪūŽž–…“”"))
         assert(font.has(code) && font.glyph(Face::Text, code).advance > 0.0f);
-    for (char32_t icon = 0xE000; icon <= static_cast<char32_t>(Icon::Crosshair); ++icon)
+    for (char32_t icon = 0xE000; icon <= static_cast<char32_t>(Icon::Arrow); ++icon)
         assert(font.has(icon) && font.glyph(Face::Text, icon).width > 0);
     std::string text;
     Engine::Render::appendCharacter(text, U'ā');
@@ -253,6 +254,50 @@ void testPack(const Engine::Render::Font& font)
             assert(stack.empty() || (stack.count <= maxStackOf(stack.id) && isRealItem(stack.id)));
     }
     assert(session.statistics.itemsCrafted > 0);
+
+    JournalScreen journal;
+    for (const Boon boon : { Boon::Executioner, Boon::Prospector })
+        assert(!session.skills.has(boon));
+    for (std::size_t skill = 0; skill < kSkills; ++skill)
+        session.practise(static_cast<Skill>(skill), 40.0f * static_cast<float>(skill * skill));
+    for (int i = 0; i < 40; ++i)
+        session.chronicle.record(i / 4, "A long day of walking, digging, building and running away from things that glow in the dark");
+    session.chronicle.attune({ 40, 70, 40 }, "Vaelwatch");
+    session.chronicle.attune({ -9000, 70, 40 }, "Orenfall");
+    session.chronicle.readNext();
+    session.chronicle.readNext();
+    session.announce("The Whispering Wood", "Woodland discovered", 0xf3b53f);
+    session.update(0.03f, {}, nullptr);
+    session.landmarks.push_back({ Landmark::Kind::Rift, session.player.feetPosition() + glm::dvec3(5.0, 0.0, 1.0), "Rift" });
+    session.landmarks.push_back({ Landmark::Kind::Home, session.player.feetPosition(), "Home" });
+    session.creatures.summon(MobKind::Zombie, session.player.feetPosition() + glm::dvec3(3.0, 0.0, 0.0), true);
+    session.scene(1.6f, 1.0f, {});
+    const int choices = session.skills.choicesWaiting();
+    assert(choices > 0);
+    bool wantedPack = false;
+    for (const auto& [width, height] : kSizes) {
+        for (const BookPage page : { BookPage::Skills, BookPage::Goals, BookPage::Story, BookPage::Travel }) {
+            journal.open(page);
+            for (int frame = 0; frame < 500; ++frame) {
+                if (!journal.isOpen())
+                    journal.open(page);
+                session.popup(session.player.pose().position + glm::dvec3(dice.unit(), dice.unit(), dice.unit()), "42",
+                              static_cast<Popup::Kind>(frame % 4));
+                session.foe = session.creatures.all().empty() ? 0 : session.creatures.all().front().id;
+                session.foeSeconds = 2.0f;
+                session.hitMark = dice.unit();
+                UiInput input = pointer(dice.unit() * width, dice.unit() * height, dice.chance(0.5f));
+                input.scroll = static_cast<float>(dice.between(-2, 2));
+                ui.begin(input, width, height, 0.0f, 0.016f);
+                drawHud(ui, session, { .hint = frame % 2 == 0 });
+                journal.update(ui, session);
+                wantedPack |= journal.takePackWish();
+                ui.drawTooltip();
+                largest = std::max(largest, checkCanvas(ui));
+            }
+        }
+    }
+    assert(wantedPack && session.skills.choicesWaiting() < choices);
 
     session.setMode(GameMode::Creative);
     for (const auto& [width, height] : kSizes) {

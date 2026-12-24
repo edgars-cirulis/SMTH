@@ -32,14 +32,11 @@ enum class Icon : char32_t {
     Cross,
     Sword,
     Globe,
-    Lock,
-    Hammer,
-    Flame,
+    Flame = 0xE010,
     Arrow,
-    Crosshair,
 };
 
-enum class UiKey : std::uint8_t { Backspace, Delete, Left, Right, Up, Down, Home, End, Enter, Tab, Escape, Paste, Copy, PageUp, PageDown };
+enum class UiKey : std::uint8_t { Backspace, Delete, Left, Right, Up, Down, Home, End, Enter, Tab, Escape, Paste };
 
 struct UiInput {
     float x = 0.0f;
@@ -111,6 +108,7 @@ class Ui {
     void stackLabel(const Area& area, const ItemStack& stack);
     void icon(Icon which, const Area& area, Color color, float from = 0.0f, float to = 1.0f);
     void window(const Area& area, std::string_view title);
+    void brackets(const Area& area, float length, Color color);
     void dim(float amount);
     void tooltip(std::vector<std::string> lines) { tip = std::move(lines); }
     void drawTooltip();

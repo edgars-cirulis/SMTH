@@ -95,12 +95,6 @@ glm::mat4 Pose::viewMatrix(const glm::dvec3& renderOrigin) const
     return glm::lookAt(local, local + forward(), kUp);
 }
 
-Pose interpolate(const Pose& from, const Pose& to, float t)
-{
-    const auto angle = [t](float a, float b) { return a + std::remainder(b - a, 2.0f * std::numbers::pi_v<float>) * t; };
-    return { glm::mix(from.position, to.position, static_cast<double>(t)), angle(from.yaw, to.yaw), angle(from.pitch, to.pitch) };
-}
-
 glm::mat4 projectionMatrix(float aspect, float verticalFovDegrees)
 {
     glm::mat4 projection = glm::perspectiveRH_ZO(glm::radians(verticalFovDegrees), aspect, kNearPlane, kFarPlane);

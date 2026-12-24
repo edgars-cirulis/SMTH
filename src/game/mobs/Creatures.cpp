@@ -21,7 +21,12 @@ constexpr double kActiveRange = 72.0;
 constexpr double kForgetRange = 128.0;
 constexpr float kDeathSeconds = 0.9f;
 constexpr float kJumpSpeed = 8.3f;
-constexpr float kHitMoment = 0.45f;
+constexpr float kHitMoment = 0.62f;
+constexpr float kStrikeSeconds = 0.85f;
+constexpr float kImmuneSeconds = 0.16f;
+constexpr float kChampionHealth = 2.6f;
+constexpr float kChampionDamage = 1.35f;
+constexpr float kBoltSeconds = 2.2f;
 constexpr float kChildhood = 420.0f;
 constexpr int kAnimalTarget = 16;
 constexpr int kAnimalLimit = 90;
@@ -88,6 +93,64 @@ Mob* Creatures::spawn(MobKind kind, const glm::dvec3& feet, float heading)
         mob.home = feet;
     mobs.push_back(std::move(mob));
     return &mobs.back();
+}
+
+float Mob::fullHealth() const noexcept
+{
+    return traitsOf(kind).health * (champion ? kChampionHealth : 1.0f) + (tame ? 10.0f : 0.0f);
+}
+
+std::string Mob::title() const
+{
+    const std::string name(traitsOf(kind).name);
+    if (champion)
+        return (summoned ? "Rift " : "Hollow ") + name;
+    return childhood > 0.0f ? "Young " + name : name;
+}
+
+Mob* Creatures::summon(MobKind kind, const glm::dvec3& feet, bool champion)
+{
+    Mob* mob = spawn(kind, feet, dice.range(-kPi, kPi));
+    mob->champion = champion;
+    mob->summoned = true;
+    mob->angry = true;
+    mob->memory = 90.0f;
+    mob->health = mob->fullHealth();
+    return mob;
+}
+
+int Creatures::summonedLeft() const
+{
+    return static_cast<int>(std::count_if(mobs.begin(), mobs.end(), [](const Mob& mob) { return mob.summoned && mob.alive(); }));
+}
+
+void Creatures::daze(std::uint32_t id, float seconds)
+{
+    Mob* mob = find(id);
+    if (!mob || mob->kind == MobKind::Warden)
+        return;
+    mob->stagger = std::max(mob->stagger, seconds);
+    mob->exposed = std::max(mob->exposed, seconds);
+    mob->attackClock = -1.0f;
+    mob->attackRest = seconds + 0.4f;
+}
+
+std::vector<Mob*> Creatures::facing(const glm::dvec3& from, const glm::vec3& direction, double reach, double leastCosine)
+{
+    std::vector<Mob*> found;
+    const glm::dvec3 line(direction);
+    for (Mob& mob : mobs) {
+        if (!mob.alive())
+            continue;
+        const glm::dvec3 way = glm::clamp(from, mob.body.low(), mob.body.high()) - from;
+        const double distance = glm::length(way);
+        if (distance <= reach && (distance < 0.3 || glm::dot(way / distance, line) >= leastCosine))
+            found.push_back(&mob);
+    }
+    std::sort(found.begin(), found.end(), [&from](const Mob* a, const Mob* b) {
+        return glm::distance(from, a->body.position) < glm::distance(from, b->body.position);
+    });
+    return found;
 }
 
 Mob* Creatures::find(std::uint32_t id)
@@ -160,16 +223,19 @@ Mob* Creatures::aimedAt(const glm::dvec3& from, const glm::vec3& direction, doub
     return nearest;
 }
 
-bool Creatures::hit(Mob& mob, float damage, const glm::dvec3& push, bool byPlayer)
+bool Creatures::hit(Mob& mob, float damage, const glm::dvec3& push, bool byPlayer, float stagger)
 {
-    if (!mob.alive() || (mob.hurt > 0.0f && damage < 1000.0f))
+    if (!mob.alive() || (mob.immune > 0.0f && damage < 1000.0f))
         return false;
     mob.health -= damage;
-    mob.hurt = 0.4f;
-    mob.stagger = 0.22f;
+    mob.immune = kImmuneSeconds;
+    mob.hurt = 0.32f;
+    mob.stagger = std::max(mob.stagger, mob.kind == MobKind::Warden ? 0.0f : stagger * (mob.champion ? 0.5f : 1.0f));
+    if (mob.stagger >= 0.4f)
+        mob.attackClock = -1.0f;
     mob.crying = true;
     mob.grazing = false;
-    const double weight = mob.kind == MobKind::Warden ? 0.08 : 1.0;
+    const double weight = mob.kind == MobKind::Warden ? 0.08 : (mob.champion ? 0.45 : 1.0);
     mob.body.velocity.x = mob.body.velocity.x * 0.4 + push.x * weight;
     mob.body.velocity.z = mob.body.velocity.z * 0.4 + push.z * weight;
     if (mob.body.grounded)
@@ -219,10 +285,10 @@ Creatures::Fed Creatures::feed(Mob& mob, ItemId item)
         if (!dice.chance(0.4f))
             return Fed::Refused;
         mob.tame = true;
-        mob.health = traits.health + 10.0f;
+        mob.health = mob.fullHealth();
         return Fed::Tamed;
     }
-    const float full = mob.tame ? traits.health + 10.0f : traits.health;
+    const float full = mob.fullHealth();
     if (mob.childhood > 0.0f) {
         mob.childhood = std::max(0.0f, mob.childhood - 60.0f);
         return Fed::Healed;
@@ -474,8 +540,9 @@ void Creatures::strike(Mob& mob, Moment& now, const glm::dvec3& targetFeet, bool
         return;
     if (targetIsPlayer) {
         if (now.player.vulnerable)
-            now.events.strikes.push_back({ traits.damage * kDamageScale[static_cast<std::size_t>(now.habitat.difficulty)], traits.harm,
-                                           away * 6.5 + glm::dvec3(0.0, 3.8, 0.0), mob.id });
+            now.events.strikes.push_back(
+                { traits.damage * (mob.champion ? kChampionDamage : 1.0f) * kDamageScale[static_cast<std::size_t>(now.habitat.difficulty)],
+                  traits.harm, away * 6.5 + glm::dvec3(0.0, 3.8, 0.0), mob.id });
         return;
     }
     if (Mob* prey = find(mob.prey))
@@ -510,6 +577,19 @@ void Creatures::hunt(Mob& mob, Moment& now, const glm::dvec3& targetFeet, double
             mob.struck = false;
         }
         return;
+    }
+
+    if (mob.champion) {
+        mob.special -= now.seconds;
+        if (mob.special <= 0.0f && mob.body.grounded && sees && !striking && distance > 3.2 && distance < 7.5 && std::abs(rise) < 2.0) {
+            const glm::dvec3 way = glm::normalize(glm::dvec3(targetFeet.x - mob.body.position.x, 0.0, targetFeet.z - mob.body.position.z));
+            mob.body.velocity = way * (3.4 + 0.9 * distance) + glm::dvec3(0.0, 7.4, 0.0);
+            mob.body.grounded = false;
+            mob.heading = static_cast<float>(std::atan2(way.z, way.x));
+            mob.special = dice.range(5.0f, 8.0f);
+            now.events.calls.push_back({ mob.kind, Voice::Attack, headOf(mob), false });
+            return;
+        }
     }
 
     if (mob.kind == MobKind::Warden) {
@@ -588,9 +668,11 @@ void Creatures::think(Mob& mob, Moment& now)
     mob.flee = std::max(0.0f, mob.flee - now.seconds);
     mob.memory = std::max(0.0f, mob.memory - now.seconds);
     if (mob.attackClock >= 0.0f) {
-        const float length = mob.kind == MobKind::Warden ? 1.5f : (mob.kind == MobKind::Skeleton ? 1.1f : 0.55f);
+        const float length =
+            mob.kind == MobKind::Warden ? (mob.stage >= 2 ? 1.1f : 1.5f) : (mob.kind == MobKind::Skeleton ? 1.1f : kStrikeSeconds);
         mob.attackClock += now.seconds / length;
         const float moment = mob.kind == MobKind::Warden ? 0.55f : (mob.kind == MobKind::Skeleton ? 0.95f : kHitMoment);
+        mob.windup = mob.struck ? 0.0f : std::clamp(mob.attackClock / moment, 0.0f, 1.0f);
         if (!mob.struck && mob.attackClock >= moment) {
             mob.struck = true;
             const Mob* prey = mob.tame ? find(mob.prey) : nullptr;
@@ -606,8 +688,11 @@ void Creatures::think(Mob& mob, Moment& now)
             mob.attackRest = traits.attackSeconds * dice.range(0.8f, 1.2f);
         }
     }
+    if (mob.attackClock < 0.0f)
+        mob.windup = 0.0f;
     if (mob.stagger > 0.0f) {
         mob.stagger -= now.seconds;
+        brake(mob, 0.35f * now.seconds);
         return;
     }
 
@@ -654,6 +739,8 @@ void Creatures::live(Mob& mob, Moment& now)
     mob.previousHeading = mob.heading;
     mob.age += now.seconds;
     mob.hurt = std::max(0.0f, mob.hurt - now.seconds);
+    mob.immune = std::max(0.0f, mob.immune - now.seconds);
+    mob.exposed = std::max(0.0f, mob.exposed - now.seconds);
     if (mob.crying) {
         mob.crying = false;
         now.events.calls.push_back({ mob.kind, mob.alive() ? Voice::Hurt : Voice::Death, headOf(mob), mob.childhood > 0.0f });
@@ -739,7 +826,8 @@ void Creatures::breed(Moment& now)
             child.tame = a.tame && b.tame;
             child.childhood = kChildhood;
             child.body.position = 0.5 * (a.body.position + b.body.position);
-            newcomers.push_back(std::move(child));
+            for (int more = now.habitat.twins ? 2 : 1; more > 0; --more)
+                newcomers.push_back(child);
             now.events.bangs.push_back({ CreatureEvents::Noise::Birth, a.body.position });
             ++now.events.births;
         }
@@ -751,6 +839,8 @@ void Creatures::fly(Moment& now)
     for (FlyingArrow& arrow : arrows) {
         arrow.previous = arrow.position;
         arrow.age += now.seconds;
+        if (arrow.bolt && arrow.age > kBoltSeconds)
+            arrow.age = 1.0e6f;
         if (arrow.stuck) {
             const Int3 cell{ static_cast<int>(std::floor(arrow.position.x)), static_cast<int>(std::floor(arrow.position.y)),
                              static_cast<int>(std::floor(arrow.position.z)) };
@@ -768,7 +858,7 @@ void Creatures::fly(Moment& now)
                 arrow.stuck = false;
             continue;
         }
-        arrow.velocity.y -= kArrowGravity * now.seconds;
+        arrow.velocity.y -= (arrow.bolt ? 0.0 : kArrowGravity) * now.seconds;
         const bool wet = Engine::Voxel::isWater(now.blocks.get(static_cast<int>(std::floor(arrow.position.x)),
                                                                static_cast<int>(std::floor(arrow.position.y)),
                                                                static_cast<int>(std::floor(arrow.position.z))));
@@ -786,7 +876,7 @@ void Creatures::fly(Moment& now)
                     arrow.stuck = true;
             }
             if (arrow.stuck) {
-                arrow.age = 0.0f;
+                arrow.age = arrow.bolt ? 1.0e6f : 0.0f;
                 now.events.bangs.push_back({ CreatureEvents::Noise::ArrowLands, next });
                 break;
             }
@@ -796,8 +886,12 @@ void Creatures::fly(Moment& now)
                 for (Mob& mob : mobs) {
                     if (!mob.alive() || !mob.body.overlaps(next - 0.12, next + 0.12))
                         continue;
-                    if (hit(mob, arrow.damage, push, true))
+                    const bool precise = !arrow.bolt && mob.body.height > 0.8 && next.y > mob.body.position.y + 0.78 * mob.body.height;
+                    const float damage = arrow.damage * (precise ? 1.5f : 1.0f) * (mob.exposed > 0.0f ? 1.35f : 1.0f);
+                    if (hit(mob, damage, push, true, arrow.bolt ? 0.5f : 0.22f)) {
                         now.events.bangs.push_back({ CreatureEvents::Noise::ArrowLands, next });
+                        now.events.wounds.push_back({ mob.id, next, damage, precise, arrow.spare });
+                    }
                     arrow.age = 1.0e6f;
                     break;
                 }
@@ -828,7 +922,7 @@ void Creatures::sampleLight(const ChunkManager& world, const Habitat& habitat, f
         const float sky = static_cast<float>(Engine::Voxel::skyLightOf(light)) / static_cast<float>(Engine::Voxel::MaxLight);
         const float lamp = static_cast<float>(Engine::Voxel::blockLightOf(light)) / static_cast<float>(Engine::Voxel::MaxLight);
         mob.lit = std::max(sky * habitat.daylight, lamp) > 0.55f;
-        if (traitsOf(mob.kind).burns && sky > 0.95f && habitat.daylight > 0.75f && !habitat.raining && !mob.body.inWater)
+        if (traitsOf(mob.kind).burns && !mob.summoned && sky > 0.95f && habitat.daylight > 0.75f && !habitat.raining && !mob.body.inWater)
             mob.burn = std::max(mob.burn, 3.0f + seconds);
     }
 }
@@ -857,10 +951,13 @@ CreatureEvents Creatures::tick(float seconds, const ChunkManager& world, const Q
             continue;
         mob.stage = -1;
         const MobTraits& traits = traitsOf(mob.kind);
-        CreatureEvents::Fallen fallen{ mob.kind, mob.body.position, {}, 0, mob.slainByPlayer };
+        CreatureEvents::Fallen fallen{ mob.kind, mob.body.position, {}, 0, mob.slainByPlayer, mob.champion, mob.summoned };
         if (mob.childhood <= 0.0f) {
             fallen.loot = mobLoot(mob.kind, dice.next(), mob.burn > 0.0f);
-            fallen.experience = mob.slainByPlayer ? traits.experience : 0;
+            fallen.experience = mob.slainByPlayer ? traits.experience * (mob.champion ? 4 : 1) : 0;
+            if (mob.champion)
+                fallen.loot.push_back(
+                    { dice.chance(0.5f) ? Items::GoldIngot : Items::AetherShard, static_cast<std::uint8_t>(dice.between(1, 3)), 0 });
         }
         events.fallen.push_back(std::move(fallen));
     }
@@ -883,7 +980,7 @@ CreatureEvents Creatures::tick(float seconds, const ChunkManager& world, const Q
         if (!traits.hostile || mob.kind == MobKind::Warden)
             return false;
         const double distance = glm::distance(mob.body.position, player.feet);
-        return peaceful || distance > kForgetRange || (distance > 44.0 && mob.lit && mob.age > 30.0f);
+        return peaceful || distance > kForgetRange || (distance > 44.0 && mob.lit && mob.age > 30.0f && !mob.summoned);
     });
     populateClock += seconds;
     if (populateClock >= 0.5f) {
@@ -959,8 +1056,13 @@ bool Creatures::trySpawnMonster(const ChunkManager& world, const Quarry& player,
     const float roll = dice.unit();
     const MobKind kind = roll < 0.48f ? MobKind::Zombie : (roll < 0.76f ? MobKind::Skeleton : MobKind::Spider);
     const int pack = kind == MobKind::Zombie ? dice.between(1, 3) : 1;
-    for (int i = 0; i < pack; ++i)
-        spawn(kind, place + glm::dvec3(0.02 * i, 0.0, 0.02 * i), dice.range(-kPi, kPi));
+    for (int i = 0; i < pack; ++i) {
+        Mob* mob = spawn(kind, place + glm::dvec3(0.02 * i, 0.0, 0.02 * i), dice.range(-kPi, kPi));
+        if (i == 0 && kind != MobKind::Spider && dice.chance(0.05f)) {
+            mob->champion = true;
+            mob->health = mob->fullHealth();
+        }
+    }
     return true;
 }
 
@@ -1050,11 +1152,17 @@ void Creatures::append(std::vector<Engine::Render::AvatarInstance>& out,
         const BlockLight around = light(feet + glm::dvec3(0.0, 0.6 * mob.body.height, 0.0));
         std::uint32_t tint = 0;
         if (mob.hurt > 0.0f || !mob.alive())
-            tint = packTint(0xd02018, 0.45f);
+            tint = packTint(0xd02018, 0.34f);
+        else if (mob.exposed > 0.0f)
+            tint = packTint(0xf6e27a, 0.22f + 0.10f * std::sin(timeSeconds * 16.0f));
+        else if (mob.windup > 0.25f && traitsOf(mob.kind).hostile)
+            tint = packTint(0xff5a1e, 0.34f * mob.windup * mob.windup);
         else if (mob.burn > 0.0f)
             tint = packTint(0xff8a20, 0.25f + 0.2f * std::sin(timeSeconds * 21.0f));
         else if (mob.love > 0.0f)
             tint = packTint(0xff7090, 0.12f + 0.08f * std::sin(timeSeconds * 5.0f));
+        else if (mob.champion)
+            tint = packTint(mob.summoned ? 0x40c8f0 : 0xd8b04a, 0.20f + 0.06f * std::sin(timeSeconds * 3.0f));
         appendMob(out, mob.kind, pose, glm::vec3(feet - origin), around, tint);
         if (mob.kind == MobKind::Skeleton && mob.alive()) {
             const glm::vec3 facing(std::cos(pose.heading), 0.0f, std::sin(pose.heading));
@@ -1077,7 +1185,10 @@ void Creatures::append(std::vector<Engine::Render::AvatarInstance>& out,
         const float length = glm::length(axis);
         const glm::quat turn =
             length < 1.0e-4f ? glm::quat(1.0f, 0.0f, 0.0f, 0.0f) : glm::angleAxis(std::acos(std::clamp(way.y, -1.0f, 1.0f)), axis / length);
-        appendItem(out, itemModel(Items::Arrow), { glm::vec3(position - origin) - way * 0.25f, turn, 0.62f }, light(position));
+        if (arrow.bolt)
+            appendItem(out, itemModel(Items::AetherShard), { glm::vec3(position - origin), turn, 0.42f }, { 1.0f, 1.0f });
+        else
+            appendItem(out, itemModel(Items::Arrow), { glm::vec3(position - origin) - way * 0.25f, turn, 0.62f }, light(position));
     }
 }
 
@@ -1122,7 +1233,7 @@ void Creatures::load(const std::string& text)
             continue;
         Mob* mob = spawn(*kind, feet, heading);
         mob->tame = line.get("tame", false);
-        mob->health = std::clamp(life, 1.0f, traitsOf(*kind).health + (mob->tame ? 10.0f : 0.0f));
+        mob->health = std::clamp(life, 1.0f, mob->fullHealth());
         mob->childhood = std::clamp(young, 0.0f, kChildhood);
     }
 }

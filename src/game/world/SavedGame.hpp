@@ -34,6 +34,7 @@ struct WorldRules {
     bool weather = true;
     bool daylightCycle = true;
     bool starterKit = false;
+    bool waystones = true;
     int dayMinutes = 20;
 
     friend bool operator==(const WorldRules&, const WorldRules&) = default;

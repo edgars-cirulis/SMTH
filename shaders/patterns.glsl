@@ -233,7 +233,6 @@ Pattern patternAvatar(Cell c) {
         vec3 hair = mix(m.base0.rgb, m.base1.rgb, mix(strand, toneAt(c, 5u), 0.35));
         p.color = jitterLuma(hair, 0.25, r);
         p.roughness = m.base0.a;
-        if (kind == AVATAR_HAIR_SIDE)
         return p;
     }
     if (kind == AVATAR_HAIR_SIDE) {

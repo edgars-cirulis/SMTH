@@ -4,6 +4,7 @@
 #include "VoxelWorld.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace Engine::Voxel {
@@ -18,6 +19,13 @@ struct TreeClearing {
     int maxZ = 0;
 };
 
+struct SitePoint {
+    int x = 0;
+    int z = 0;
+    int groundY = 0;
+    friend bool operator==(const SitePoint&, const SitePoint&) = default;
+};
+
 struct OverworldConfig {
     std::uint32_t seed = kDefaultWorldSeed;
     int seaLevel = 63;
@@ -30,6 +38,8 @@ struct OverworldConfig {
     bool generatePonds = true;
     bool grandCrypt = false;
     bool woodedSpawn = false;
+    bool waystones = false;
+    std::optional<SitePoint> firstWaystone;
     std::vector<TreeClearing> treeClearings;
 };
 
@@ -42,6 +52,7 @@ struct WorldGenerationStats {
     std::size_t oreBlocks = 0;
     std::size_t caveBlocks = 0;
     std::size_t villagePieces = 0;
+    std::size_t waystones = 0;
 
     WorldGenerationStats& operator+=(const WorldGenerationStats& other)
     {
@@ -53,6 +64,7 @@ struct WorldGenerationStats {
         oreBlocks += other.oreBlocks;
         caveBlocks += other.caveBlocks;
         villagePieces += other.villagePieces;
+        waystones += other.waystones;
         return *this;
     }
 };

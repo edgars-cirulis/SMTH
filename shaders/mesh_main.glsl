@@ -25,6 +25,11 @@ layout(location = 8) centroid in vec3 vLocalPosition;
 layout(location = 9) flat in vec3 vLocalNormal;
 layout(location = 10) flat in vec4 vRotation;
 layout(location = 11) flat in vec4 vTint;
+layout(location = 12) centroid in vec3 vBox;
+layout(location = 13) flat in vec4 vHalfSize;
+layout(location = 14) flat in vec3 vForm;
+
+layout(depth_greater) out float gl_FragDepth;
 
 const vec2 vUv = vec2(0.0);
 const float vVoxelAo = 1.0;
@@ -79,20 +84,63 @@ vec3 cascadeColor(float viewDepth) {
     return colors[cascadeForDepth(viewDepth)];
 }
 
+#ifdef AVATAR
+const int ROUNDING_STEPS = 14;
+
+bool enterRoundedBox(vec3 start, vec3 dir, vec3 halfSize, float radius, out float travelled, out vec3 normal) {
+    vec3 inner = halfSize - radius;
+    travelled = 0.0;
+    normal = vec3(0.0);
+    for (int i = 0; i < ROUNDING_STEPS; ++i) {
+        vec3 at = start + dir * travelled;
+        vec3 beyond = max(abs(at) - inner, 0.0);
+        float gap = length(beyond) - radius;
+        if (gap < 0.02 * radius) {
+            normal = normalize(beyond * sign(at) + 1e-5);
+            return true;
+        }
+        travelled += gap;
+        if (any(greaterThan(abs(at) * sign(at * dir), halfSize + 0.001)))
+            return false;
+    }
+    return false;
+}
+#endif
+
 void main() {
     vec3 faceNormal = normalize(vNormal);
-    vec3 world = vPosition + uFrame.worldOrigin.xyz;
+#ifdef AVATAR
+    vec3 position = vPosition;
+    vec3 localPosition = vLocalPosition;
+    vec3 roundNormal = vLocalNormal;
+    gl_FragDepth = gl_FragCoord.z;
+    if (vHalfSize.w > 0.0) {
+        vec3 dir = normalize(vPosition - uFrame.cameraPosition.xyz);
+        vec3 localDir = rotateByQuaternion(conjugate(vRotation), dir);
+        float travelled;
+        if (!enterRoundedBox(vBox, localDir, vHalfSize.xyz, vHalfSize.w, travelled, roundNormal))
+            discard;
+        position += dir * (travelled * vForm.x);
+        localPosition += localDir * (travelled * vForm.y / 16.0);
+        faceNormal = rotateByQuaternion(vRotation, roundNormal);
+        vec4 clip = uFrame.proj * (uFrame.view * vec4(position, 1.0));
+        gl_FragDepth = max(vForm.z * clip.z / clip.w, gl_FragCoord.z);
+    }
+#else
+    vec3 position = vPosition;
+#endif
+    vec3 world = position + uFrame.worldOrigin.xyz;
     vec3 across = dFdx(FOOTPRINT_POSITION);
     vec3 down = dFdy(FOOTPRINT_POSITION);
-    vec3 V = normalize(uFrame.cameraPosition.xyz - vPosition);
+    vec3 V = normalize(uFrame.cameraPosition.xyz - position);
     vec3 L = normalize(uFrame.sunDirection.xyz);
     vec3 foliageTint = materialHas(vTextureTile, MATERIAL_BIOME_TINT) ? biomeFactor(world.xz, TINT_PLANTS) : vec3(1.0);
 #ifdef AVATAR
-    Surface surface = evaluateMaterial(vTextureTile, vLocalPosition, vLocalNormal, vUv, across, down, rotateByQuaternion(conjugate(vRotation), V),
+    Surface surface = evaluateMaterial(vTextureTile, localPosition, vLocalNormal, vUv, across, down, rotateByQuaternion(conjugate(vRotation), V),
                                        rotateByQuaternion(conjugate(vRotation), L), uFrame.fogRange.w, foliageTint);
-    surface.normal = normalize(rotateByQuaternion(vRotation, surface.normal));
+    surface.normal = normalize(rotateByQuaternion(vRotation, roundNormal + surface.normal - vLocalNormal));
 #else
-    Surface surface = evaluateMaterial(vTextureTile, vPosition, faceNormal, vUv, across, down, V, L, uFrame.fogRange.w, foliageTint);
+    Surface surface = evaluateMaterial(vTextureTile, position, faceNormal, vUv, across, down, V, L, uFrame.fogRange.w, foliageTint);
 #endif
 #ifdef SOLID_ONLY
     const bool foliage = false;
@@ -152,11 +200,11 @@ void main() {
     bool sunReaches = NoL > 0.0 && exposure > 0.01 && uFrame.sunDirection.w > 0.02;
     float sunVisibility = 0.0;
     if (sunReaches || uFrame.debugView != 0u)
-        sunVisibility = sampleSunShadow(vPosition, faceNormal, L) * surface.selfShadow;
+        sunVisibility = sampleSunShadow(position, faceNormal, L) * surface.selfShadow;
 
     outData = vec4(0.0);
     if (uFrame.debugView == 1u) {
-        outColor = vec4(cascadeColor(-(uFrame.view * vec4(vPosition, 1.0)).z), 1.0);
+        outColor = vec4(cascadeColor(-(uFrame.view * vec4(position, 1.0)).z), 1.0);
         return;
     }
     if (uFrame.debugView == 2u) {
@@ -191,7 +239,7 @@ void main() {
         irradiance = irradiance * 1.22 + radiance * (0.035 * backlight);
     }
 
-    LampLight lamps = lampLight(vPosition, N, V, clamp(vLight.y, 0.0, 1.0), roughness, F0, foliage);
+    LampLight lamps = lampLight(position, N, V, clamp(vLight.y, 0.0, 1.0), roughness, F0, foliage);
     color += lamps.diffuse * albedo * ((1.0 - metallic) / PI) + lamps.specular;
 
     float occlusion = surface.occlusion;
@@ -200,12 +248,16 @@ void main() {
     color += ambientLight;
 
     float ambientShare = dot(ambientLight, vec3(0.2126, 0.7152, 0.0722)) / max(dot(color, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+#ifdef AVATAR
+    if (vForm.z < 1.0)
+        surface.glow *= 0.35;
+#endif
     if (surface.glow > 0.0) {
         color = color * (1.0 - min(surface.glow, 1.0)) + albedo * (2.4 * surface.glow);
         ambientShare *= 1.0 - min(surface.glow, 1.0);
     }
 
-    color = mix(color, applyFog(color, vPosition - uFrame.cameraPosition.xyz), mix(0.12, 1.0, skyBrightness));
+    color = mix(color, applyFog(color, position - uFrame.cameraPosition.xyz), mix(0.12, 1.0, skyBrightness));
     color *= max(uFrame.sunColor.w, 0.0001);
 
     outColor = vec4(toScene(color), foliage ? surface.alpha : 1.0);

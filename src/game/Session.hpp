@@ -8,6 +8,7 @@
 #include "Soundscape.hpp"
 #include "Stride.hpp"
 #include "chat/Chat.hpp"
+#include "combat/Fighter.hpp"
 #include "engine/core/Settings.hpp"
 #include "engine/render/AvatarAnimator.hpp"
 #include "engine/render/RenderScene.hpp"
@@ -18,14 +19,20 @@
 #include "engine/voxel/Raycast.hpp"
 #include "engine/voxel/WorldStorage.hpp"
 #include "items/Inventory.hpp"
+#include "items/Recipes.hpp"
 #include "mobs/Creatures.hpp"
+#include "progress/Chronicle.hpp"
+#include "progress/Skills.hpp"
 #include "survival/Containers.hpp"
 #include "survival/Drops.hpp"
 #include "survival/Goals.hpp"
 #include "survival/Mining.hpp"
 #include "survival/Vitals.hpp"
+#include "world/Regions.hpp"
+#include "world/Rift.hpp"
 #include "world/SavedGame.hpp"
 
+#include <array>
 #include <chrono>
 #include <deque>
 #include <filesystem>
@@ -33,6 +40,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Game {
 enum class CameraMode : std::uint8_t { FirstPerson, ThirdPersonBack, ThirdPersonFront };
@@ -53,6 +61,7 @@ struct Controls {
     bool dropAll = false;
     bool undo = false;
     bool redo = false;
+    bool dodge = false;
 };
 
 struct Notice {
@@ -62,6 +71,36 @@ struct Notice {
     float age = 0.0f;
     bool goal = false;
 };
+
+struct Popup {
+    enum class Kind : std::uint8_t { Damage, Strong, Guard, Harm };
+    glm::dvec3 place{ 0.0 };
+    std::string text;
+    Kind kind = Kind::Damage;
+    float age = 0.0f;
+    float drift = 0.0f;
+};
+
+struct Banner {
+    std::string title;
+    std::string text;
+    float age = 0.0f;
+    std::uint32_t color = 0xf3b53f;
+};
+
+struct Landmark {
+    enum class Kind : std::uint8_t { Home, Stone, Glimmer, Village, Crypt, Rift };
+    Kind kind = Kind::Home;
+    glm::dvec3 place{ 0.0 };
+    std::string name;
+};
+
+struct Practice {
+    float gained = 0.0f;
+    float age = 1.0e6f;
+};
+
+enum class BookPage : std::uint8_t { None, Skills, Goals, Story, Travel };
 
 enum class Station : std::uint8_t { None, Pack, Table, Furnace, Chest };
 
@@ -104,11 +143,23 @@ class Session {
     void hurtPlayer(float amount, Harm harm, const glm::dvec3& push = {});
     void give(const ItemStack& stack);
     void throwOut(ItemStack stack);
-    void craft(const ItemStack& result);
+    ItemStack finished(const ItemStack& plain) const;
+    void craft(const Recipe& recipe, const ItemStack& made);
     void notice(std::string title, std::string text, ItemId icon, bool goal);
     void feat(Feat feat, int subject = 0);
     void gainExperience(int amount);
     OpenStation takeStation();
+    BookPage takePage();
+    void practise(Skill skill, float amount);
+    void choosePerk(Boon boon);
+    void announce(std::string title, std::string text, std::uint32_t color);
+    void popup(const glm::dvec3& place, std::string text, Popup::Kind kind);
+    bool mayTravel() const;
+    bool travel(std::size_t stone);
+    bool openRift(bool nearby);
+    std::optional<glm::vec2> onScreen(const glm::dvec3& place) const;
+    float guardShare() const noexcept { return guardAmount; }
+    std::string promptFor() const;
     Chest& chestAt(Engine::Voxel::Int3 cell);
     Furnace& furnaceAt(Engine::Voxel::Int3 cell) { return containers.furnaceAt(cell); }
     bool stationInReach(const OpenStation& open) const;
@@ -134,6 +185,19 @@ class Session {
     Creatures creatures;
     Drops drops;
     Statistics statistics;
+    Skills skills;
+    Fighter fighter;
+    Chronicle chronicle;
+    Rift rift;
+    Region land;
+    std::vector<Popup> popups;
+    std::vector<Landmark> landmarks;
+    std::array<Practice, kSkills> practice{};
+    std::optional<Banner> banner;
+    std::uint32_t foe = 0;
+    float foeSeconds = 0.0f;
+    float hitMark = 0.0f;
+    bool hitStrong = false;
     Engine::Render::Weather weather;
     std::deque<Notice> notices;
     std::optional<glm::dvec3> home;
@@ -167,7 +231,31 @@ class Session {
     void act(const Controls& controls, float seconds);
     void mine(const Controls& controls, float seconds);
     void breakBlock(Engine::Voxel::Int3 cell);
-    void attack(Mob& mob);
+    void fight(const Controls& controls, float seconds, double wall);
+    void deliver(const Blow& blow, double wall);
+    void wound(Mob& mob, const Blow& blow, float riposte);
+    void castBolt();
+    void dodge(const MoveInput& move);
+    void guardAgainst(const CreatureEvents::Strike& strike);
+    void swingAs(SwingStyle style, float seconds = Engine::Render::AvatarAnimator::kSwingSeconds);
+    void showDamage(const glm::dvec3& place, float damage, bool strong);
+    void watch(const Mob& mob);
+    void tickFeel(float seconds);
+    void tickRift();
+    void spawnWave();
+    void closeRift();
+    void tickRegions();
+    void refreshLandmarks();
+    void touchWaystone(Engine::Voxel::Int3 cell);
+    std::optional<Engine::Voxel::Int3> waystoneAt(Engine::Voxel::Int3 cell) const;
+    void harvested(Engine::Voxel::Int3 cell);
+    void mined(Engine::Voxel::Int3 cell, Engine::Voxel::BlockId id, ItemId tool, float needed);
+    std::vector<Engine::Voxel::PlacedBlock> connected(Engine::Voxel::Int3 from,
+                                                      Engine::Voxel::BlockId id,
+                                                      std::size_t most,
+                                                      bool upwards) const;
+    std::optional<glm::dvec3> standingNear(const glm::dvec3& middle, double least, double most, int height);
+    float cropSeconds(float low, float high);
     bool useMob(Mob& mob);
     bool useBlock(const Engine::Voxel::RayHit& hit);
     bool useItemOnBlock(const Engine::Voxel::RayHit& hit);
@@ -196,7 +284,12 @@ class Session {
     void writeLevel();
     ItemId heldId() const noexcept { return inventory.hand().empty() ? kNoItem : inventory.hand().id; }
     void useOneHeld();
+    double reach() const noexcept { return creative() ? 6.0 : 4.6; }
     Player::Surroundings surroundings() const;
+    bool shielded() const noexcept
+    {
+        return inventory.offhand.id != kNoItem && itemDefinition(inventory.offhand.id).tool == ToolKind::Shield;
+    }
 
     Engine::Voxel::ChunkManager& world;
     Engine::Voxel::WorldStorage storage;
@@ -215,6 +308,7 @@ class Session {
     EditHistory history;
     Stride stride;
     OpenStation station;
+    BookPage page = BookPage::None;
 
     float accumulator = 0.0f;
     float fovScale = 1.0f;
@@ -222,10 +316,25 @@ class Session {
     float chipClock = 0.0f;
     float breakCooldown = 0.0f;
     float placeCooldown = 0.0f;
-    float attackCooldown = 0.0f;
     float usingSeconds = -1.0f;
     float drawing = 0.0f;
     float shake = 0.0f;
+    float guardAmount = 0.0f;
+    float sprintAmount = 0.0f;
+    float landingDip = 0.0f;
+    float craftRoll = 1.0f;
+    float regionSeconds = 0.0f;
+    float riftHum = 0.0f;
+    float strayed = 0.0f;
+    glm::vec2 handLag{ 0.0f };
+    SwingStyle swingStyle = SwingStyle::Chop;
+    bool threatened = false;
+    bool rightBusy = false;
+    bool striking = false;
+    std::uint32_t strikesSeen = 0;
+    Region candidate;
+    glm::mat4 lastView{ 1.0f };
+    glm::dvec3 lastOrigin{ 0.0 };
     std::optional<Engine::Voxel::Int3> breakingCell;
     ItemId usingItem = kNoItem;
     ItemId labelled = kNoItem;

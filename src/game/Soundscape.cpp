@@ -194,6 +194,37 @@ void Soundscape::moved(std::span<const MovementEvent> events,
     }
 }
 
+void Soundscape::queueThunder(const Engine::Render::Strike& strike)
+{
+    const float distance = strike.distance;
+    const float arrival = distance / kSoundSpeed - strike.age;
+    const double towardsX = strike.x - ears.x;
+    const double towardsZ = strike.z - ears.z;
+    const auto add = [&](Cue cue, float gain, float cutoff, double turn, float later) {
+        const std::span<const Engine::Audio::Clip> clips = bank.cue(cue);
+        const double turnedX = std::cos(turn) * towardsX - std::sin(turn) * towardsZ;
+        const double turnedZ = std::sin(turn) * towardsX + std::cos(turn) * towardsZ;
+        thunder.push_back(
+            { .delay = arrival + later,
+              .sound = {
+                  .clip = &clips[std::min(static_cast<std::size_t>(random() * static_cast<float>(clips.size())), clips.size() - 1)],
+                  .at = { ears.x + turnedX, static_cast<double>(strike.groundY) + 0.35 * static_cast<double>(distance), ears.z + turnedZ },
+                  .gain = gain * levels.weather,
+                  .pitch = 0.88f + 0.22f * random(),
+                  .fullVolumeWithin = 2.0f * distance + 400.0f,
+                  .cutoffHertz = cutoff } });
+    };
+    const float close = std::clamp((620.0f - distance) / 480.0f, 0.0f, 1.0f);
+    const float remote = std::clamp((distance - 420.0f) / 700.0f, 0.0f, 1.0f);
+    if (close > 0.02f)
+        add(Cue::ThunderCrack, 0.35f + 1.05f * close, 1400.0f + 15000.0f * close * close, 0.0, 0.0f);
+    const float roll = (0.95f - 0.45f * remote) * (0.85f + 0.30f * random());
+    add(Cue::ThunderRoll, 0.75f * roll, 1500.0f - 900.0f * remote, 0.55 + 0.5 * static_cast<double>(random()), 0.02f + 0.18f * random());
+    add(Cue::ThunderRoll, 0.60f * roll, 1200.0f - 750.0f * remote, -0.55 - 0.6 * static_cast<double>(random()), 0.25f + 0.80f * random());
+    add(Cue::ThunderRumble, 0.45f + 0.30f * remote, 900.0f, 1.8 * (static_cast<double>(random()) - 0.5),
+        0.6f + 1.6f * random() * (1.0f - 0.7f * remote));
+}
+
 void Soundscape::listenForThunder(float seconds, const Hearing& hearing, const Engine::Render::WeatherState& weather)
 {
     for (std::size_t slot = 0; slot < weather.strikes.size(); ++slot) {
@@ -201,15 +232,7 @@ void Soundscape::listenForThunder(float seconds, const Hearing& hearing, const E
         if (!strike.active || strike.seed == heardStrikes[slot])
             continue;
         heardStrikes[slot] = strike.seed;
-        const Cue cue = strike.distance < 190.0f ? Cue::ThunderNear : (strike.distance < 560.0f ? Cue::ThunderMiddle : Cue::ThunderFar);
-        const std::span<const Engine::Audio::Clip> clips = bank.cue(cue);
-        const float loud = cue == Cue::ThunderNear ? 1.5f : (cue == Cue::ThunderMiddle ? 0.95f : 0.50f);
-        thunder.push_back({ .delay = strike.distance / kSoundSpeed - strike.age,
-                            .sound = { .clip = &clips[strike.seed % clips.size()],
-                                       .at = { strike.x, static_cast<double>(strike.groundY) + 160.0, strike.z },
-                                       .gain = loud * levels.weather,
-                                       .pitch = 0.92f + 0.16f * random(),
-                                       .fullVolumeWithin = strike.distance + 400.0f } });
+        queueThunder(strike);
     }
     for (Thunderclap& clap : thunder) {
         clap.delay -= seconds;
@@ -217,7 +240,7 @@ void Soundscape::listenForThunder(float seconds, const Hearing& hearing, const E
             continue;
         const float shelter = hearing.submerged ? 0.3f : std::max(std::sqrt(around.openSky), 0.65f * around.weatherThroughRoof());
         clap.sound.gain *= std::max(shelter, 0.10f);
-        clap.sound.cutoffHertz = 260.0f + 19000.0f * shelter * shelter;
+        clap.sound.cutoffHertz = std::min(clap.sound.cutoffHertz, 260.0f + 19000.0f * shelter * shelter);
         mixer.play(clap.sound);
     }
     std::erase_if(thunder, [](const Thunderclap& clap) { return clap.delay <= 0.0f; });

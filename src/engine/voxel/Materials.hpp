@@ -427,6 +427,14 @@ constexpr MaterialDef metal(std::uint32_t low, std::uint32_t high, float roughne
     return def;
 }
 
+constexpr MaterialDef forged(std::uint32_t low, std::uint32_t high, float roughness, float metallic)
+{
+    MaterialDef def = withRelief(smooth(low, high, roughness, 0.10f), 0.0f);
+    def.metallic = metallic;
+    def.featureMetallic = metallic;
+    return def;
+}
+
 constexpr MaterialDef framed(std::uint32_t low, std::uint32_t high, std::uint32_t beam, std::uint32_t inner, float variant, float roughness)
 {
     return { .base0 = rgb(low),
@@ -680,7 +688,7 @@ inline constexpr std::array<std::uint32_t, kColorCount> kPaintedColors{ 0xd1b2a1
                                                                         0x4d3323, 0x4c532a, 0x8f3d2e, 0x251710 };
 
 inline constexpr std::size_t kNewEntryCount = kBlockTileCount - (kLastAvatarTile + 1);
-inline constexpr std::size_t kTrailingEntryCount = 30;
+inline constexpr std::size_t kTrailingEntryCount = 32;
 
 inline constexpr std::array<detail::MaterialEntry, kNewEntryCount - 3 * kColorCount - kTrailingEntryCount> kBuildingEntries{ {
     { BlockTile::BirchPlanks, detail::planks(0xceb485, 0xe3cea3, 0x8d7f54) },
@@ -878,6 +886,8 @@ inline constexpr std::array<detail::MaterialEntry, kBlockTileCount> kMaterialEnt
     entries[index++] = { BlockTile::RawMeat, hide(0xb23a38, 0xd05a54, 0xeac0b4, 0.16f, 0.45f, 0.10f) };
     entries[index++] = { BlockTile::CookedMeat, hide(0x6b3a1e, 0x8c5230, 0x4a2410, 0.18f, 0.6f, 0.12f) };
     entries[index++] = { BlockTile::RuneStone, workshop(WorkshopKind::Runes, 0x2c3038, 0x3c424c, 0x1fa8ee, 0x6fd8ff, 0.55f, 0.35f, 1.0f) };
+    entries[index++] = { BlockTile::ForgedSteel, detail::forged(0xb4bac2, 0xcdd3da, 0.34f, 0.92f) };
+    entries[index++] = { BlockTile::ForgedGem, detail::forged(0x5ad6d0, 0x84ebe5, 0.18f, 0.25f) };
     return entries;
 }();
 
@@ -908,6 +918,171 @@ inline constexpr std::array<MaterialDef, kBlockTileCount> kMaterials = [] {
 constexpr const MaterialDef& material(BlockTile tile)
 {
     return kMaterials[static_cast<std::size_t>(tile)];
+}
+
+enum class SurfaceDetail : std::uint8_t {
+    None,
+    Rock,
+    Soil,
+    Sand,
+    Wood,
+    Bark,
+    Clay,
+    Metal,
+    Cloth,
+    Grass,
+    Snow,
+    Hide,
+    Polished,
+    UprightWood,
+};
+inline constexpr std::uint32_t kSurfaceDetailShift = 8;
+
+namespace detail {
+constexpr bool within(BlockTile tile, BlockTile first, BlockTile last)
+{
+    return tile >= first && tile <= last;
+}
+
+constexpr SurfaceDetail plainDetail(BlockTile tile)
+{
+    switch (tile) {
+        case BlockTile::Dirt:
+        case BlockTile::CoarseDirt:
+        case BlockTile::PodzolTop:
+        case BlockTile::Mud:
+            return SurfaceDetail::Soil;
+        case BlockTile::Sand:
+        case BlockTile::RedSand:
+        case BlockTile::SmoothSandstone:
+            return SurfaceDetail::Sand;
+        case BlockTile::Snow:
+            return SurfaceDetail::Snow;
+        case BlockTile::Clay:
+        case BlockTile::Plaster:
+            return SurfaceDetail::Clay;
+        case BlockTile::PackedIce:
+            return SurfaceDetail::Polished;
+        case BlockTile::Water:
+        case BlockTile::Ice:
+        case BlockTile::Glowstone:
+        case BlockTile::SeaLantern:
+        case BlockTile::EyeRed:
+        case BlockTile::EyeCold:
+            return SurfaceDetail::None;
+        default:
+            break;
+    }
+    if (within(tile, BlockTile::Terracotta, BlockTile::TerracottaBrown) ||
+        within(tile, BlockTile::ConcreteWhite, BlockTile::ConcreteBlack) || within(tile, BlockTile::DyedWhite, BlockTile::DyedBlack))
+        return SurfaceDetail::Clay;
+    if (tile == BlockTile::ForgedSteel || tile == BlockTile::ForgedGem)
+        return SurfaceDetail::Metal;
+    if (tile >= BlockTile::RottenSkin || tile == BlockTile::CactusSide)
+        return SurfaceDetail::Hide;
+    return SurfaceDetail::Rock;
+}
+
+constexpr SurfaceDetail brickDetail(BlockTile tile)
+{
+    switch (tile) {
+        case BlockTile::Brick:
+        case BlockTile::MudBricks:
+        case BlockTile::RoofClay:
+            return SurfaceDetail::Clay;
+        case BlockTile::QuartzBricks:
+            return SurfaceDetail::Polished;
+        case BlockTile::CutCopper:
+            return SurfaceDetail::Metal;
+        case BlockTile::RoofBrown:
+            return SurfaceDetail::UprightWood;
+        default:
+            return SurfaceDetail::Rock;
+    }
+}
+
+constexpr SurfaceDetail workshopDetail(BlockTile tile)
+{
+    switch (tile) {
+        case BlockTile::CraftingTop:
+        case BlockTile::CraftingSide:
+        case BlockTile::BedSide:
+            return SurfaceDetail::Wood;
+        case BlockTile::BedHead:
+        case BlockTile::BedFoot:
+            return SurfaceDetail::Cloth;
+        case BlockTile::Farmland:
+            return SurfaceDetail::Soil;
+        case BlockTile::CowHide:
+            return SurfaceDetail::Hide;
+        default:
+            return SurfaceDetail::Rock;
+    }
+}
+
+constexpr SurfaceDetail figureDetail(BlockTile tile)
+{
+    switch (tile) {
+        case BlockTile::AvatarShirt:
+        case BlockTile::AvatarPants:
+            return SurfaceDetail::Cloth;
+        case BlockTile::AvatarShoe:
+            return SurfaceDetail::Hide;
+        case BlockTile::AvatarHair:
+        case BlockTile::AvatarHairSide:
+            return SurfaceDetail::UprightWood;
+        default:
+            return SurfaceDetail::None;
+    }
+}
+}
+
+constexpr SurfaceDetail surfaceDetail(BlockTile tile)
+{
+    switch (material(tile).pattern) {
+        case MaterialPattern::Speckle:
+            return detail::plainDetail(tile);
+        case MaterialPattern::Brick:
+            return detail::brickDetail(tile);
+        case MaterialPattern::Workshop:
+            return detail::workshopDetail(tile);
+        case MaterialPattern::Avatar:
+            return detail::figureDetail(tile);
+        case MaterialPattern::Planks:
+        case MaterialPattern::Chest:
+        case MaterialPattern::Books:
+            return SurfaceDetail::Wood;
+        case MaterialPattern::Door:
+        case MaterialPattern::Ladder:
+        case MaterialPattern::Torch:
+            return SurfaceDetail::UprightWood;
+        case MaterialPattern::LogSide:
+        case MaterialPattern::Birch:
+            return tile >= BlockTile::StrippedOak && tile <= BlockTile::StrippedAcacia ? SurfaceDetail::UprightWood : SurfaceDetail::Bark;
+        case MaterialPattern::LogEnd:
+            return SurfaceDetail::Clay;
+        case MaterialPattern::GrassSide:
+            return SurfaceDetail::Soil;
+        case MaterialPattern::Strata:
+            return SurfaceDetail::Sand;
+        case MaterialPattern::Ore:
+        case MaterialPattern::Cobble:
+            return SurfaceDetail::Rock;
+        case MaterialPattern::Turf:
+            return SurfaceDetail::Grass;
+        case MaterialPattern::Frame:
+            return tile == BlockTile::ChiseledStoneBricks ? SurfaceDetail::Rock : SurfaceDetail::Clay;
+        case MaterialPattern::Lantern:
+            return SurfaceDetail::Metal;
+        case MaterialPattern::Panel:
+            if (material(tile).metallic > 0.2f)
+                return SurfaceDetail::Metal;
+            return tile == BlockTile::CutSandstone ? SurfaceDetail::Sand : SurfaceDetail::Polished;
+        case MaterialPattern::Weave:
+            return tile == BlockTile::HayBaleSide ? SurfaceDetail::UprightWood : SurfaceDetail::Cloth;
+        default:
+            return SurfaceDetail::None;
+    }
 }
 
 constexpr float spriteCoverage(BlockTile tile)

@@ -18,6 +18,7 @@ struct ModelPart {
     glm::vec3 base{ 0.0f };
     std::array<Engine::Voxel::BlockTile, 6> tiles{};
     std::uint32_t tint = 0;
+    std::uint32_t form = 0;
     bool iconOnly = false;
 };
 

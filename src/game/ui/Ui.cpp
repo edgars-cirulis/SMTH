@@ -73,12 +73,26 @@ void Ui::window(const Area& area, std::string_view title)
     canvas.glow({ area.x, area.y + px(8), area.width, area.height }, px(26), { 0.0f, 0.0f, 0.0f, 0.55f });
     canvas.panel(area, px(12), Palette::kPanel);
     canvas.frame(area, px(12), std::max(1.0f, px(1.2f)), Palette::kLine);
+    brackets(area.inset(-px(5)), px(26), faded(Palette::kCyan, 0.75f));
     if (title.empty())
         return;
     const Lettering heading = style(21, Palette::kInk, Face::Title);
     canvas.letters(area.x + px(24), area.y + px(38), title, heading);
-    canvas.sideways({ area.x + px(24), area.y + px(50), area.width - px(48), std::max(1.0f, px(1.6f)) }, faded(Palette::kGold, 0.9f),
-                    faded(Palette::kGold, 0.0f));
+    canvas.sideways({ area.x + px(24), area.y + px(50), area.width - px(48), std::max(1.0f, px(1.6f)) }, faded(Palette::kCyan, 0.8f),
+                    faded(Palette::kCyan, 0.0f));
+}
+
+void Ui::brackets(const Area& area, float length, Color color)
+{
+    const float thick = std::max(1.0f, px(1.6f));
+    for (const bool right : { false, true }) {
+        for (const bool low : { false, true }) {
+            const float x = right ? area.right() - length : area.x;
+            const float y = low ? area.bottom() - thick : area.y;
+            canvas.rect(x, y, length, thick, color);
+            canvas.rect(right ? area.right() - thick : area.x, low ? area.bottom() - length : area.y, thick, length, color);
+        }
+    }
 }
 
 bool Ui::button(const Area& area, std::string_view label, ButtonLook look, bool enabled, std::optional<Icon> symbol)
@@ -299,8 +313,8 @@ void Ui::stackLabel(const Area& area, const ItemStack& stack)
         const Lettering count = style(14.5f, Palette::kInk, Face::Title, 0.9f);
         canvas.rightAligned(area.right() - px(3.5f), area.bottom() - px(4.5f), std::to_string(stack.count), count);
     }
-    const std::uint16_t durability = itemDefinition(stack.id).durability;
-    if (durability > 0 && stack.wear > 0) {
+    const int durability = stack.wear > 0 ? durabilityOf(stack) : 0;
+    if (durability > 0) {
         const float share = 1.0f - static_cast<float>(stack.wear) / static_cast<float>(durability);
         const Area bar{ area.x + px(6), area.bottom() - px(7), area.width - px(12), px(3) };
         canvas.panel(bar, px(1.5f), { 0.0f, 0.0f, 0.0f, 0.8f });
@@ -318,6 +332,9 @@ bool Ui::slot(const Area& area, const ItemStack& stack, bool selected)
     if (over)
         canvas.panel(area.inset(px(1)), px(5), { 1.0f, 1.0f, 1.0f, 0.07f });
     if (!stack.empty()) {
+        if (stack.quality != Quality::Common)
+            canvas.frame(area.inset(px(2)), px(5), std::max(1.0f, px(1.4f)),
+                         faded(Engine::Render::colorOf(qualityColor(stack.quality)), 0.75f));
         drawItemIcon(canvas, area.inset(area.width * 0.12f), stack.id);
         stackLabel(area, stack);
         if (over)
@@ -371,28 +388,37 @@ void Ui::drawTooltip()
 
 std::vector<std::string> describeStack(const ItemStack& stack)
 {
-    std::vector<std::string> lines{ itemName(stack.id) };
+    std::vector<std::string> lines{ stackName(stack) };
     const ItemDefinition& item = itemDefinition(stack.id);
     const auto number = [](float value) {
         std::string text = std::to_string(value);
         text.resize(text.find('.') + 2);
         return text.ends_with(".0") ? text.substr(0, text.size() - 2) : text;
     };
-    if (item.tool != ToolKind::None && item.tool != ToolKind::Bow)
-        lines.push_back(number(item.damage) + " damage" +
-                        (item.tool == ToolKind::Sword ? "" : ", works " + number(item.speed) + "x faster"));
+    const auto points = [](float value) { return std::to_string(static_cast<int>(std::lround(5.0f * value))); };
+    if (strikes(item.tool) || item.tool == ToolKind::Staff)
+        lines.push_back(points(damageOf(stack)) + " damage" +
+                        (isBlade(item.tool) || item.tool == ToolKind::Staff ? "" : ", works " + number(item.speed) + "x faster"));
+    if (item.tool == ToolKind::Dagger)
+        lines.emplace_back("Fast. Nearly double damage from behind");
+    if (item.tool == ToolKind::Greatsword)
+        lines.emplace_back("Slow and wide. Hits everyone in reach");
+    if (item.tool == ToolKind::Shield)
+        lines.emplace_back("Goes in the other hand. Right button to block");
+    if (item.tool == ToolKind::Staff)
+        lines.emplace_back("Left button throws a bolt of aether, for stamina");
     if (item.tool == ToolKind::Bow)
         lines.emplace_back("Hold the right button to draw, release to shoot");
     if (item.armor != ArmorSlot::None)
-        lines.push_back("+" + std::to_string(item.protection) + " armor");
+        lines.push_back("+" + std::to_string(protectionOf(stack)) + " armor");
     if (item.hunger > 0)
-        lines.push_back("Restores " + number(0.5f * static_cast<float>(item.hunger)) + " food");
+        lines.push_back("Restores " + points(static_cast<float>(item.hunger)) + " food");
     if (stack.id == Items::RecallCrystal)
         lines.emplace_back("Hold the right button to return home");
     if (stack.id == Items::WardenHeart)
-        lines.emplace_back("Use it to gain two hearts for good");
+        lines.emplace_back("Use it to gain 20 health for good");
     if (item.durability > 0)
-        lines.push_back("Uses left: " + std::to_string(item.durability - stack.wear) + " / " + std::to_string(item.durability));
+        lines.push_back("Uses left: " + std::to_string(durabilityOf(stack) - stack.wear) + " / " + std::to_string(durabilityOf(stack)));
     if (const float fuel = fuelSecondsOf(stack.id); fuel > 0.0f)
         lines.push_back("Burns for " + number(fuel) + " s in a furnace");
     return lines;

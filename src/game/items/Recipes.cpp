@@ -114,6 +114,16 @@ void addTools(Book& book)
         book.shaped(page, set.tools[3], 1, { "x", "x", "/" }, { head, handle });
         book.shaped(page, set.tools[4], 1, { "xx", " /", " /" }, { head, handle });
     }
+    const std::array<std::pair<Ingredient, int>, 3> blades{ { { any(ItemGroup::Cobble), 0 }, { one(IronIngot), 1 }, { one(Diamond), 2 } } };
+    for (const auto& [metal, tier] : blades) {
+        const Key head{ 'x', metal };
+        const Key handle{ '/', stick };
+        book.shaped(page, static_cast<ItemId>(StoneDagger + tier), 1, { "x", "/" }, { head, handle });
+        book.shaped(page, static_cast<ItemId>(StoneGreatsword + tier), 1, { " x ", " x ", "x/x" }, { head, handle });
+    }
+    book.shaped(page, WoodShield, 1, { "xix", "xxx", " x " }, { { 'x', any(ItemGroup::Planks) }, { 'i', one(IronIngot) } });
+    book.shaped(page, IronShield, 1, { "xpx", "xxx", " x " }, { { 'x', one(IronIngot) }, { 'p', any(ItemGroup::Planks) } });
+    book.shaped(page, AetherStaff, 1, { " a ", "gsg", " s " }, { { 'a', one(AetherShard) }, { 'g', one(GoldIngot) }, { 's', stick } });
     const std::array<ArmorSet, 3> armor{ { { Leather, LeatherCap }, { IronIngot, IronHelmet }, { Diamond, DiamondHelmet } } };
     for (const ArmorSet& set : armor) {
         const Key plate{ 'x', one(set.material) };
@@ -454,15 +464,15 @@ bool canCraft(const Recipe& recipe, const Inventory& inventory)
     return true;
 }
 
-bool craftFromPack(const Recipe& recipe, Inventory& inventory)
+bool craftFromPack(const Recipe& recipe, Inventory& inventory, const ItemStack& made)
 {
     Inventory trial = inventory;
     for (const Need& need : needsOf(recipe))
         if (!trial.take([&](ItemId id) { return need.what.accepts(id); }, need.amount))
             return false;
-    if (!trial.hasRoomFor(recipe.result))
+    if (!trial.hasRoomFor(made))
         return false;
-    trial.add(recipe.result);
+    trial.add(made);
     inventory = trial;
     return true;
 }

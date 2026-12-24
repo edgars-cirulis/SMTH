@@ -1,11 +1,14 @@
 #pragma once
 
+#include "JournalScreen.hpp"
 #include "Ui.hpp"
 #include "game/Session.hpp"
 #include "game/items/Recipes.hpp"
 
 #include <array>
+#include <optional>
 #include <string>
+#include <utility>
 
 namespace Game {
 class PackScreen {
@@ -14,6 +17,7 @@ class PackScreen {
     bool isOpen() const noexcept { return station.kind != Station::None; }
     void close(Session& session);
     void update(Ui& ui, Session& session);
+    std::optional<CharacterTab> takeTabWish() noexcept { return std::exchange(tabWanted, std::nullopt); }
 
    private:
     void survival(Ui& ui, Session& session);
@@ -36,5 +40,6 @@ class PackScreen {
     int offset = 0;
     std::string search;
     bool onlyReady = false;
+    std::optional<CharacterTab> tabWanted;
 };
 }

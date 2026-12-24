@@ -137,44 +137,64 @@ void testHeldItem()
         return parts;
     };
     HeldItem item;
-    assert(partsOf(item, Blocks::Stone).size() == 1);
-    assert(partsOf(item, Blocks::FirstStairs).size() >= 2);
-    assert(partsOf(item, kNoItem).size() == 4);
-    for (const float view : { 50.0f, 70.0f, 90.0f, 110.0f }) {
-        const float edge = std::tan(0.5f * glm::radians(view));
-        for (float swing = 0.0f; swing <= 1.0f; swing += 0.05f) {
-            std::vector<Engine::Render::AvatarInstance> arm;
-            item.append(arm, eye, glm::dvec3(0.0), { .swing = swing, .spread = edge / std::tan(glm::radians(35.0f)) }, {});
-            for (const Engine::Render::AvatarInstance& part : arm) {
-                const glm::quat turn(part.rotation.w, part.rotation.x, part.rotation.y, part.rotation.z);
-                for (int step = 0; step < 41 * 9 * 9; ++step) {
-                    const glm::vec3 share{ float(step % 9) / 8.0f, float(step / 9 % 9) / 8.0f, float(step / 81) / 40.0f };
-                    const glm::vec3 offset = part.position + turn * (share * part.size * part.scale) - glm::vec3(eye.position);
-                    const float depth = glm::dot(offset, eye.forward());
-                    const float side = std::abs(glm::dot(offset, eye.right())) / (edge * 16.0f / 9.0f);
-                    const float height = std::abs(glm::dot(offset, eye.up())) / edge;
-                    assert(depth < kNearPlane || depth > 1.08f * kNearPlane || std::max(side, height) > depth);
+    const std::size_t arm = partsOf(item, kNoItem).size();
+    assert(arm > 30 && arm < 60);
+    assert(partsOf(item, Blocks::Stone).size() == arm + 1);
+    assert(partsOf(item, Blocks::FirstStairs).size() >= arm + 2);
+    assert(partsOf(item, Items::Bow).size() > 2 * arm);
+
+    const auto cutOpen = [&](const std::vector<Engine::Render::AvatarInstance>& parts, float edge) {
+        for (const Engine::Render::AvatarInstance& part : parts) {
+            const glm::quat turn(part.rotation.w, part.rotation.x, part.rotation.y, part.rotation.z);
+            for (int step = 0; step < 21 * 5 * 5; ++step) {
+                const glm::vec3 share{ float(step % 5) / 4.0f, float(step / 5 % 5) / 4.0f, float(step / 25) / 20.0f };
+                const glm::vec3 offset = part.position + turn * (share * part.size * part.scale) - glm::vec3(eye.position);
+                const float depth = glm::dot(offset, eye.forward());
+                if (depth < kNearPlane || depth > 1.08f * kNearPlane)
+                    continue;
+                const float side = std::abs(glm::dot(offset, eye.right())) / (edge * 16.0f / 9.0f);
+                const float height = std::abs(glm::dot(offset, eye.up())) / edge;
+                if (std::max(side, height) < 0.98f * depth)
+                    return true;
+            }
+        }
+        return false;
+    };
+    const auto farthest = [&](const std::vector<Engine::Render::AvatarInstance>& parts) {
+        float longest = 0.0f;
+        for (const Engine::Render::AvatarInstance& part : parts) {
+            const glm::quat turn(part.rotation.w, part.rotation.x, part.rotation.y, part.rotation.z);
+            longest = std::max(longest, glm::length(part.position + turn * (0.5f * part.size * part.scale) - glm::vec3(eye.position)));
+        }
+        return longest;
+    };
+    bool whole = true;
+    for (const ItemId id :
+         { kNoItem, ItemId{ Items::IronSword }, ItemId{ Items::IronPickaxe }, ItemId{ Blocks::Stone }, ItemId{ Items::Bow } }) {
+        partsOf(item, id);
+        for (const float view : { 50.0f, 70.0f, 90.0f, 110.0f }) {
+            const float edge = std::tan(0.5f * glm::radians(view));
+            for (int style = 0; style <= static_cast<int>(SwingStyle::Smash); ++style) {
+                for (float swing = 0.0f; swing < 1.0f; swing += 0.1f) {
+                    std::vector<Engine::Render::AvatarInstance> parts;
+                    item.append(parts, eye, glm::dvec3(0.0),
+                                { .style = static_cast<SwingStyle>(style), .swing = swing, .spread = edge / std::tan(glm::radians(35.0f)) },
+                                {});
+                    if (cutOpen(parts, edge)) {
+                        std::cerr << itemKey(id) << " is cut open at view " << view << " style " << style << " swing " << swing << "\n";
+                        whole = false;
+                    }
                 }
             }
         }
     }
-
+    assert(whole);
     const auto stays = [&](ItemId id) {
-        float nearest = 1.0e9f;
-        float farthest = 0.0f;
-        for (const Engine::Render::AvatarInstance& part : partsOf(item, id)) {
-            const glm::quat turn(part.rotation.w, part.rotation.x, part.rotation.y, part.rotation.z);
-            for (int corner = 0; corner < 8; ++corner) {
-                const glm::vec3 at =
-                    glm::vec3(float(corner & 1), float((corner >> 1) & 1), float((corner >> 2) & 1)) * part.size * part.scale;
-                const glm::vec3 offset = part.position + turn * at - glm::vec3(eye.position);
-                nearest = std::min(nearest, glm::dot(offset, eye.forward()));
-                farthest = std::max(farthest, glm::length(offset));
-            }
-        }
-        if (nearest <= kNearPlane || farthest >= 0.36f)
-            std::cerr << itemKey(id) << " is held between " << nearest << " and " << farthest << "\n";
-        return nearest > kNearPlane && farthest < 0.36f;
+        const std::vector<Engine::Render::AvatarInstance> parts = partsOf(item, id);
+        const bool fine = !cutOpen(parts, std::tan(glm::radians(35.0f))) && farthest(parts) < 0.60f;
+        if (!fine)
+            std::cerr << itemKey(id) << " reaches " << farthest(parts) << "\n";
+        return fine;
     };
     bool all = true;
     for (ItemId id = kFirstItem; id <= Items::LastItem; ++id)

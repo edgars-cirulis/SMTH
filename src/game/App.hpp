@@ -12,6 +12,7 @@
 #include "engine/render/InterfaceAssets.hpp"
 #include "engine/voxel/ChunkManager.hpp"
 #include "ui/GameHud.hpp"
+#include "ui/JournalScreen.hpp"
 #include "ui/Menus.hpp"
 #include "ui/PackScreen.hpp"
 #include "world/WorldLibrary.hpp"
@@ -70,6 +71,7 @@ class App {
     Ui ui{ font };
     Menus menus{ library };
     PackScreen pack;
+    JournalScreen journal;
     ChatBox chat;
 
     struct Settling {

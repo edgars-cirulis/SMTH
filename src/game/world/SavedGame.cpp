@@ -32,9 +32,13 @@ std::string encodeStack(const ItemStack& stack)
     std::string text(itemKey(stack.id));
     text += kStackSeparator;
     text += std::to_string(stack.count);
-    if (stack.wear > 0) {
+    if (stack.wear > 0 || stack.quality != Quality::Common) {
         text += kStackSeparator;
         text += std::to_string(stack.wear);
+    }
+    if (stack.quality != Quality::Common) {
+        text += kStackSeparator;
+        text += std::to_string(static_cast<int>(stack.quality));
     }
     return text;
 }
@@ -50,6 +54,8 @@ ItemStack decodeStack(std::string_view text)
         stack.count = static_cast<std::uint8_t>(std::clamp<int>(Record::number<int>(parts[1], 1), 0, maxStackOf(*id)));
     if (parts.size() > 2)
         stack.wear = Record::number<std::uint16_t>(parts[2], 0);
+    if (parts.size() > 3 && hasQuality(*id))
+        stack.quality = static_cast<Quality>(std::clamp<int>(Record::number<int>(parts[3], 0), 0, static_cast<int>(kQualities) - 1));
     return stack.count == 0 ? ItemStack{} : stack;
 }
 
@@ -93,6 +99,7 @@ std::string encodeGame(const SavedGame& game)
     record.set("weather", rules.weather);
     record.set("daylight_cycle", rules.daylightCycle);
     record.set("starter_kit", rules.starterKit);
+    record.set("waystones", rules.waystones);
     record.set("day_minutes", rules.dayMinutes);
 
     record.set("health", game.vitals.health);
@@ -104,6 +111,7 @@ std::string encodeGame(const SavedGame& game)
     record.set("bonus_health", game.vitals.bonusHealth);
     record.set("pack", encodeStacks(game.inventory.slots));
     record.set("armor", encodeStacks(game.inventory.armor));
+    record.set("offhand", encodeStack(game.inventory.offhand));
     record.set("selected", game.inventory.selected);
     if (game.home) {
         record.set("home_x", game.home->x);
@@ -146,6 +154,7 @@ SavedGame decodeGame(const std::string& text)
     rules.weather = record.get("weather", true);
     rules.daylightCycle = record.get("daylight_cycle", true);
     rules.starterKit = record.get("starter_kit", false);
+    rules.waystones = record.get("waystones", false);
     rules.dayMinutes = std::clamp(record.get("day_minutes", 20), 5, 120);
 
     const auto bounded = [&](std::string_view key, float missing, float low, float high) {
@@ -161,6 +170,7 @@ SavedGame decodeGame(const std::string& text)
     game.vitals.air = bounded("air", 1.0f, 0.0f, 1.0f);
     decodeStacks(record.get("pack", ""), game.inventory.slots);
     decodeStacks(record.get("armor", ""), game.inventory.armor);
+    game.inventory.offhand = decodeStack(record.get("offhand", ""));
     game.inventory.selected = std::min<std::size_t>(record.get<std::size_t>("selected", 0), kHotbarSize - 1);
     if (record.find("home_x")) {
         const glm::dvec3 home{ record.get("home_x", 0.0), record.get("home_y", 0.0), record.get("home_z", 0.0) };

@@ -20,6 +20,7 @@ class MaterialLibrary {
     void createLayout();
     void uploadTable(Uploader& uploader);
     void bakeSurfaces(Uploader& uploader);
+    void bakeDetails(Uploader& uploader);
     UniqueSampler createSampler(float anisotropy) const;
     void writeTextures();
 
@@ -27,8 +28,10 @@ class MaterialLibrary {
     Buffer table;
     Image colors;
     Image finishes;
+    Image details;
     UniqueSampler colorSampler;
     UniqueSampler finishSampler;
+    UniqueSampler detailSampler;
     UniqueDescriptorSetLayout layout;
     UniqueDescriptorPool pool;
     VkDescriptorSet descriptor{};

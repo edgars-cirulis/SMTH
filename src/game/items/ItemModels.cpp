@@ -94,12 +94,61 @@ void buildTool(Builder& b)
             b.box({ 0, 1.6f, 0 }, { 0.6f, 10.4f, 0.95f }, b.item.surface, packTint(b.item.colors.dark, 0.45f));
             b.box({ 0, 7.6f, 0 }, { 1.48f, 1.48f, 0.68f }, b.item.surface, edge, 45.0f);
             break;
+        case ItemLook::Dagger:
+            b.wood({ 0, -6.6f, 0 }, { 1.2f, 3.4f, 1.2f });
+            b.box({ 0, -8.6f, 0 }, { 1.6f, 1.0f, 1.4f });
+            b.box({ 0, -4.5f, 0 }, { 3.6f, 0.9f, 1.5f });
+            b.box({ 0, -1.2f, 0 }, { 1.8f, 6.0f, 0.6f });
+            b.box({ 0, -1.4f, 0 }, { 0.5f, 5.0f, 0.85f }, b.item.surface, packTint(b.item.colors.dark, 0.45f));
+            b.box({ 0, 1.8f, 0 }, { 1.27f, 1.27f, 0.58f }, b.item.surface, edge, 45.0f);
+            break;
+        case ItemLook::Greatsword:
+            b.box({ 0, -9.6f, 0 }, { 1.4f, 7.2f, 1.4f }, BlockTile::Leather, 0);
+            b.box({ 0, -13.6f, 0 }, { 2.2f, 1.5f, 2.0f });
+            b.box({ 0, -5.6f, 0 }, { 8.2f, 1.3f, 2.0f });
+            for (const float side : { -1.0f, 1.0f })
+                b.box({ side * 3.9f, -4.9f, 0 }, { 1.2f, 2.2f, 1.8f }, side * 18.0f);
+            b.box({ 0, 3.4f, 0 }, { 3.2f, 17.0f, 0.9f });
+            b.box({ 0, 2.6f, 0 }, { 0.9f, 15.0f, 1.2f }, b.item.surface, packTint(b.item.colors.dark, 0.45f));
+            b.box({ 0, 11.9f, 0 }, { 2.26f, 2.26f, 0.86f }, b.item.surface, edge, 45.0f);
+            break;
+        case ItemLook::Staff:
+            b.wood({ 0, -3.0f, 0 }, { 1.4f, 21.0f, 1.4f });
+            b.box({ 0, -13.0f, 0 }, { 1.9f, 1.3f, 1.9f }, BlockTile::GoldBlock, 0);
+            b.box({ 0, 7.2f, 0 }, { 2.4f, 1.2f, 2.4f }, BlockTile::GoldBlock, 0);
+            for (const float side : { -1.0f, 1.0f }) {
+                b.box({ side * 2.1f, 9.4f, 0 }, { 0.8f, 4.2f, 0.9f }, BlockTile::GoldBlock, 0, side * -16.0f);
+                b.box({ side * 1.9f, 12.4f, 0 }, { 0.7f, 2.6f, 0.8f }, BlockTile::GoldBlock, 0, side * 24.0f);
+            }
+            turned(b.box({ 0, 10.8f, 0 }, { 2.2f, 4.6f, 2.2f }), about(kY, 45.0f));
+            break;
         default:
             b.wood({ 0, -1, 0 }, { 1.3f, 14, 1.3f });
             b.box({ 1.4f, 5.8f, 0 }, { 5.0f, 1.5f, 1.6f });
             b.box({ 4.4f, 4.9f, 0 }, { 1.4f, 3.0f, 1.7f }, b.item.surface, edge, 14.0f);
             break;
     }
+}
+
+void buildShield(Builder& b)
+{
+    const std::uint32_t rim = packTint(b.item.colors.dark, 0.5f);
+    const std::uint32_t shine = packTint(b.item.colors.light, 0.4f);
+    b.model.grip = Grip::Flat;
+    b.model.iconTurn = about(kX, 8.0f) * about(kY, 158.0f);
+    for (int plank = -1; plank <= 1; ++plank) {
+        const auto side = static_cast<float>(plank);
+        b.box({ side * 3.7f, plank == 0 ? -0.4f : 0.6f, 0.25f * std::abs(side) }, { 3.6f, plank == 0 ? 14.6f : 12.0f, 1.1f },
+              b.item.surface, packTint(plank == 0 ? b.item.colors.middle : b.item.colors.dark, 0.35f));
+    }
+    b.box({ 0, 7.2f, 0 }, { 11.6f, 1.1f, 1.7f }, BlockTile::ForgedSteel, rim);
+    for (const float side : { -1.0f, 1.0f }) {
+        b.box({ side * 5.6f, 1.4f, 0.2f }, { 1.0f, 11.6f, 1.7f }, BlockTile::ForgedSteel, rim);
+        b.box({ side * 2.9f, -6.6f, 0.1f }, { 7.4f, 1.0f, 1.6f }, BlockTile::ForgedSteel, rim, side * 24.0f);
+    }
+    b.box({ 0, 0.8f, -0.9f }, { 4.4f, 4.4f, 1.0f }, BlockTile::ForgedSteel, 0);
+    turned(b.box({ 0, 0.8f, -1.5f }, { 2.4f, 2.4f, 1.4f }, BlockTile::ForgedSteel, shine), about(kZ, 45.0f));
+    b.box({ 0, 0.8f, 1.0f }, { 1.6f, 6.4f, 0.8f }, BlockTile::Leather, 0);
 }
 
 void buildBow(Builder& b)
@@ -430,7 +479,13 @@ ItemModel makeModel(ItemId id)
             case ItemLook::Shovel:
             case ItemLook::Sword:
             case ItemLook::Hoe:
+            case ItemLook::Dagger:
+            case ItemLook::Greatsword:
+            case ItemLook::Staff:
                 buildTool(builder);
+                break;
+            case ItemLook::Shield:
+                buildShield(builder);
                 break;
             case ItemLook::Bow:
                 buildBow(builder);
@@ -568,6 +623,7 @@ void appendItem(std::vector<Engine::Render::AvatarInstance>& out, const ItemMode
         instance.tilesLow = packTiles(part.tiles, 0);
         instance.tilesHigh = packTiles(part.tiles, 4);
         instance.tint = part.tint;
+        instance.form = part.form != 0 ? part.form : Engine::Render::softForm(part.size, 0.14f, 0.45f);
         out.push_back(instance);
     }
 }

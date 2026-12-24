@@ -307,9 +307,11 @@ Clip makeBite(std::uint32_t seed)
 {
     Random random(seed * 311u + 41u);
     std::vector<float> out = silence(0.24f);
-    for (int i = 0; i < 9; ++i)
-        addNoise(out, random.between(0.0f, 0.10f), 0.001f, random.between(0.006f, 0.02f), 900.0f, 5200.0f, random.between(0.3f, 0.9f),
-                 random);
+    for (int i = 0; i < 9; ++i) {
+        const float loud = random.between(0.3f, 0.9f);
+        const float decay = random.between(0.006f, 0.02f);
+        addNoise(out, random.between(0.0f, 0.10f), 0.001f, decay, 900.0f, 5200.0f, loud, random);
+    }
     addMode(out, 0.004f, { random.between(190.0f, 240.0f), 0.035f, 0.35f });
     return finish(std::move(out), 0.085f, 0.03f);
 }
@@ -415,5 +417,93 @@ Clip makePunch(std::uint32_t seed)
     addTone(out, 0.001f, 0.09f, random.between(170.0f, 200.0f), 70.0f, 0.9f, 0.10f);
     addNoise(out, 0.001f, 0.001f, 0.018f, 300.0f, 3800.0f, 0.8f, random);
     return finish(std::move(out), 0.13f, 0.03f);
+}
+
+Clip makeSwish(std::uint32_t seed)
+{
+    Random random(seed * 433u + 71u);
+    std::vector<float> out = silence(0.34f);
+    OnePole low;
+    OnePole high;
+    const float top = random.between(3200.0f, 4200.0f);
+    const std::size_t count = samplesIn(0.24f);
+    for (std::size_t i = 0; i < count; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(count);
+        const float arc = std::sin(0.5f * kTau * std::pow(t, 0.72f));
+        low.setCutoff(500.0f + top * arc);
+        high.setCutoff(260.0f + 900.0f * arc);
+        out[i] = arc * arc * high.high(low.low(random.noise()));
+    }
+    return finish(std::move(out), 0.050f, 0.04f);
+}
+
+Clip makeClang(std::uint32_t seed)
+{
+    Random random(seed * 547u + 83u);
+    std::vector<float> out = silence(0.8f);
+    addStrike(out, impactRecipe(SoundMaterial::Metal), { .start = 0.001f, .weight = 0.8f, .pitch = 0.82f }, random);
+    addStrike(out, impactRecipe(SoundMaterial::Wood), { .start = 0.003f, .weight = 1.1f, .pitch = 0.7f, .thud = 1.2f }, random);
+    return finish(std::move(out), 0.13f, 0.08f);
+}
+
+Clip makeParry(std::uint32_t seed)
+{
+    Random random(seed * 619u + 97u);
+    std::vector<float> out = silence(1.5f);
+    const float key = random.between(1240.0f, 1330.0f);
+    constexpr std::array<Mode, 6> ring{ { { 1.0f, 0.9f, 0.7f },
+                                          { 1.52f, 0.7f, 0.5f },
+                                          { 2.31f, 0.5f, 0.42f },
+                                          { 3.17f, 0.32f, 0.3f },
+                                          { 4.4f, 0.2f, 0.2f },
+                                          { 6.1f, 0.1f, 0.12f } } };
+    for (const Mode& mode : ring) {
+        addMode(out, 0.001f, { key * mode.hertz, mode.seconds, mode.gain });
+        addMode(out, 0.002f, { key * mode.hertz * 1.004f, 0.9f * mode.seconds, 0.7f * mode.gain });
+    }
+    addNoise(out, 0.0f, 0.001f, 0.012f, 1800.0f, 9000.0f, 0.9f, random);
+    return finish(std::move(out), 0.12f, 0.2f);
+}
+
+Clip makeBolt(std::uint32_t seed)
+{
+    Random random(seed * 701u + 11u);
+    std::vector<float> out = silence(0.7f);
+    const float key = random.vary(1.0f, 0.05f);
+    addTone(out, 0.001f, 0.34f, 1180.0f * key, 240.0f * key, 0.6f, 0.30f);
+    addTone(out, 0.004f, 0.30f, 1770.0f * key, 380.0f * key, 0.28f, 0.24f);
+    addNoise(out, 0.0f, 0.012f, 0.12f, 900.0f, 6400.0f, 0.4f, random);
+    return finish(std::move(out), 0.10f, 0.1f);
+}
+
+Clip makeRiftHum(std::uint32_t seed)
+{
+    Random random(seed * 787u + 19u);
+    std::vector<float> out = silence(3.2f);
+    const float key = random.between(52.0f, 58.0f);
+    for (const float part : { 1.0f, 1.006f, 1.498f, 2.01f, 2.99f }) {
+        const std::size_t count = out.size();
+        float phase = random.unit();
+        for (std::size_t i = 0; i < count; ++i) {
+            const float t = static_cast<float>(i) / static_cast<float>(count);
+            const float swell = std::sin(0.5f * kTau * t);
+            phase += key * part * (1.0f + 0.012f * std::sin(kTau * 3.0f * t)) / kSampleRateF;
+            phase -= std::floor(phase);
+            out[i] += swell * swell * std::sin(kTau * phase) / part;
+        }
+    }
+    addNoise(out, 0.2f, 1.1f, 0.7f, 200.0f, 1400.0f, 0.12f, random);
+    return finish(std::move(out), 0.12f, 0.4f);
+}
+
+Clip makeChime(std::uint32_t seed)
+{
+    std::vector<float> out = silence(3.4f);
+    const float root = seed % 2 == 0 ? 293.66f : 329.63f;
+    constexpr std::array<float, 5> steps{ 1.0f, 1.4983f, 2.0f, 2.2449f, 2.9966f };
+    for (std::size_t i = 0; i < steps.size(); ++i)
+        addBell(out, 0.16f * static_cast<float>(i), root * steps[i], 0.5f - 0.05f * static_cast<float>(i), 2.2f);
+    addTone(out, 0.0f, 2.6f, 0.5f * root, 0.5f * root, 0.30f, 2.2f);
+    return finish(std::move(out), 0.09f, 0.4f);
 }
 }

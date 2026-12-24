@@ -67,7 +67,6 @@ enum class TreeKind : std::uint8_t {
     Cherry,
     Cactus,
     IceSpike,
-    Boulder,
 };
 
 struct Vegetation {

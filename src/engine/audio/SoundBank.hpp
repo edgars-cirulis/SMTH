@@ -14,9 +14,9 @@ enum class Cue : std::uint8_t {
     SplashSmall,
     SplashBig,
     SwimStroke,
-    ThunderNear,
-    ThunderMiddle,
-    ThunderFar,
+    ThunderCrack,
+    ThunderRoll,
+    ThunderRumble,
     Bite,
     Pickup,
     Sparkle,
@@ -29,8 +29,14 @@ enum class Cue : std::uint8_t {
     Warp,
     Tick,
     Punch,
+    Swish,
+    Clang,
+    Parry,
+    Bolt,
+    RiftHum,
+    Chime,
 };
-inline constexpr std::size_t kCueCount = static_cast<std::size_t>(Cue::Punch) + 1;
+inline constexpr std::size_t kCueCount = static_cast<std::size_t>(Cue::Chime) + 1;
 
 enum class Loop : std::uint8_t {
     Rain,

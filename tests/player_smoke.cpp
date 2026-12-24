@@ -469,8 +469,6 @@ int main()
     const Pose after = glider.poseAt(1.0f);
     assert(before.position.x < after.position.x);
     assert(near(glider.poseAt(0.5f).position.x, 0.5 * (before.position.x + after.position.x), 1.0e-9));
-    const Pose halfway = interpolate({ {}, 3.0f, 0.0f }, { {}, -3.0f, 0.0f }, 0.5f);
-    assert(near(std::abs(halfway.yaw), std::numbers::pi, 1.0e-3));
 
     testShapedCollision();
     std::cout << "Player smoke passed\n";

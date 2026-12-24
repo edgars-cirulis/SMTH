@@ -247,9 +247,11 @@ enum class BlockTile : std::uint8_t {
     RawMeat,
     CookedMeat,
     RuneStone,
+    ForgedSteel,
+    ForgedGem,
 };
 
-inline constexpr std::uint32_t kBlockTileCount = static_cast<std::uint32_t>(BlockTile::RuneStone) + 1;
+inline constexpr std::uint32_t kBlockTileCount = static_cast<std::uint32_t>(BlockTile::ForgedGem) + 1;
 inline constexpr std::uint32_t kFirstAvatarTile = static_cast<std::uint32_t>(BlockTile::AvatarSkin);
 inline constexpr std::uint32_t kLastAvatarTile = static_cast<std::uint32_t>(BlockTile::AvatarShoe);
 inline constexpr std::uint32_t kFirstPlantTile = static_cast<std::uint32_t>(BlockTile::ShortGrass);

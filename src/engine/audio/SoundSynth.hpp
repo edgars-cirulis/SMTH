@@ -24,8 +24,6 @@ Clip makeDoorClose(std::uint32_t seed);
 Clip makeSplash(float size, std::uint32_t seed);
 Clip makeSwimStroke(std::uint32_t seed);
 
-Clip makeThunder(float distance, std::uint32_t seed);
-
 Clip makeRainLoop(std::uint32_t seed);
 Clip makeRoofRainLoop(std::uint32_t seed);
 Clip makeWindLoop(std::uint32_t seed);

@@ -64,6 +64,7 @@ class Soundscape {
                         const Hearing& hearing,
                         const Engine::Render::WeatherState& weather,
                         Engine::Voxel::ChunkManager& world);
+    void queueThunder(const Engine::Render::Strike& strike);
     void listenForThunder(float seconds, const Hearing& hearing, const Engine::Render::WeatherState& weather);
     void setWeatherLoops(const Hearing& hearing, const Engine::Render::WeatherState& weather);
 

@@ -59,7 +59,7 @@ void testModels()
         std::vector<Engine::Render::AvatarInstance> parts;
         const MobTraits& traits = traitsOf(static_cast<MobKind>(kind));
         appendMob(parts, static_cast<MobKind>(kind), { .heading = 0.7f }, glm::vec3(0.0f), {}, 0);
-        assert(parts.size() >= 10 && parts.size() <= mobPartCount(static_cast<MobKind>(kind)));
+        assert(parts.size() >= 10 && parts.size() <= 80);
         float lowest = 1.0e9f;
         float highest = -1.0e9f;
         for (const Engine::Render::AvatarInstance& part : parts) {

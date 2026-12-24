@@ -47,6 +47,31 @@ double brightness(const std::vector<float>& samples, std::size_t stride = 1)
     return std::sqrt(change / std::max(level, 1.0e-12));
 }
 
+double buzzOf(const std::vector<float>& samples)
+{
+    constexpr std::size_t kStep = 8;
+    std::vector<double> slow;
+    double low = 0.0;
+    for (std::size_t i = 0; i + kStep < samples.size() && i < samplesIn(3.0f); i += kStep) {
+        double sum = 0.0;
+        for (std::size_t k = 0; k < kStep; ++k)
+            sum += static_cast<double>(samples[i + k]);
+        low += 0.06 * (sum - low);
+        slow.push_back(sum - low);
+    }
+    double level = 1.0e-12;
+    for (const double sample : slow)
+        level += sample * sample;
+    double strongest = 0.0;
+    for (std::size_t lag = samplesIn(0.006f) / kStep; lag < samplesIn(0.040f) / kStep; ++lag) {
+        double shared = 0.0;
+        for (std::size_t i = lag; i < slow.size(); ++i)
+            shared += slow[i] * slow[i - lag];
+        strongest = std::max(strongest, shared / level);
+    }
+    return strongest;
+}
+
 std::vector<float> render(Mixer& mixer, float seconds)
 {
     std::vector<float> out(2 * samplesIn(seconds));
@@ -99,7 +124,13 @@ void testClips(const SoundBank& bank)
     assert(stepBrightness(SoundMaterial::Leaves) > stepBrightness(SoundMaterial::Soil));
     assert(stepBrightness(SoundMaterial::Glass) > stepBrightness(SoundMaterial::Wood));
     assert(stepBrightness(SoundMaterial::Sand) > stepBrightness(SoundMaterial::Cloth));
-    assert(brightness(bank.cue(Cue::ThunderNear)[0].samples) > brightness(bank.cue(Cue::ThunderFar)[0].samples));
+    for (std::size_t i = 0; i < SoundBank::kCueVariants; ++i) {
+        const auto thunder = [&](Cue cue) { return brightness(bank.cue(cue)[i].samples); };
+        assert(thunder(Cue::ThunderCrack) > 2.0 * thunder(Cue::ThunderRoll) && thunder(Cue::ThunderRoll) > thunder(Cue::ThunderRumble));
+        for (const Cue cue : { Cue::ThunderCrack, Cue::ThunderRoll, Cue::ThunderRumble })
+            assert(buzzOf(bank.cue(cue)[i].samples) < 0.30);
+        assert(bank.cue(Cue::ThunderRoll)[i].frames() > samplesIn(5.0f) && bank.cue(Cue::ThunderRumble)[i].frames() > samplesIn(5.0f));
+    }
 }
 
 void testLoops(const SoundBank& bank)

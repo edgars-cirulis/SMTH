@@ -12,10 +12,10 @@
 namespace Game {
 class Session;
 
-enum class Page : std::uint8_t { None, Title, Worlds, Create, Rename, Delete, Options, Pause, Death, Goals };
+enum class Page : std::uint8_t { None, Title, Worlds, Create, Rename, Delete, Options, Pause, Death };
 
 struct MenuResult {
-    enum class Kind : std::uint8_t { None, Play, Leave, Quit, Resume, Respawn, SettingsChanged, SettingsClosed };
+    enum class Kind : std::uint8_t { None, Play, Leave, Quit, Resume, Respawn, Journal, SettingsChanged, SettingsClosed };
     Kind kind = Kind::None;
     std::filesystem::path folder;
 };
@@ -40,8 +40,6 @@ class Menus {
     MenuResult options(Ui& ui, Engine::GraphicsSettings& settings, bool playing);
     MenuResult pause(Ui& ui, Session& session);
     MenuResult death(Ui& ui, Session& session);
-    MenuResult goalList(Ui& ui, const Session& session);
-    void backdropShade(Ui& ui) const;
     void showProblem(Ui& ui);
 
     const WorldLibrary& library;

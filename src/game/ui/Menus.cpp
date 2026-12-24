@@ -14,10 +14,17 @@ using Engine::Render::colorOf;
 using Engine::Render::faded;
 using Kind = MenuResult::Kind;
 
-constexpr std::array<std::string_view, 5> kTips{
-    "Torches and lanterns keep monsters from appearing nearby.", "Sleep in a bed to skip the night and to set your home.",
-    "Tools work much faster on the blocks they are made for.",   "Feed two animals of one kind and a young one will join them.",
+constexpr std::array<std::string_view, 10> kTips{
+    "Torches and lanterns keep monsters from appearing nearby.",
+    "Sleep in a bed to skip the night and to set your home.",
+    "Tools work much faster on the blocks they are made for.",
+    "Feed two animals of one kind and a young one will join them.",
     "The crypt holds treasure, and something that guards it.",
+    "Raise your guard just before a blow lands to parry it. The attacker is left wide open.",
+    "Hold the left button after a strike to charge a heavy one.",
+    "Press F to dodge. For a moment nothing can touch you.",
+    "Skills grow by doing. Press K to see what they unlock.",
+    "The pale mark on the compass leads to a standing stone that nobody has touched yet.",
 };
 
 constexpr std::array<std::string_view, 3> kModeChoices{ "Survival", "Creative", "Hardcore" };
@@ -85,16 +92,6 @@ void Menus::show(Page wanted)
     }
 }
 
-void Menus::backdropShade(Ui& ui) const
-{
-    const float w = ui.width();
-    const float h = ui.height();
-    const Color dark{ 0.004f, 0.008f, 0.014f, 0.62f };
-    const Color clear{ 0.004f, 0.008f, 0.014f, 0.0f };
-    ui.canvas.gradient({ 0, 0, w, 0.42f * h }, faded(dark, 0.55f), clear);
-    ui.canvas.gradient({ 0, 0.45f * h, w, 0.55f * h }, clear, dark);
-}
-
 void Menus::showProblem(Ui& ui)
 {
     const Area box = centred(ui, 460, 180);
@@ -146,10 +143,6 @@ MenuResult Menus::draw(Ui& ui, Session* session, Engine::GraphicsSettings& setti
             if (session)
                 result = death(ui, *session);
             break;
-        case Page::Goals:
-            if (session)
-                result = goalList(ui, *session);
-            break;
     }
     if (blocked)
         showProblem(ui);
@@ -159,34 +152,38 @@ MenuResult Menus::draw(Ui& ui, Session* session, Engine::GraphicsSettings& setti
 MenuResult Menus::title(Ui& ui)
 {
     MenuResult result;
-    backdropShade(ui);
-    const float width = ui.px(340);
-    const float x = std::round(0.5f * (ui.width() - width));
+    const Color night{ 0.006f, 0.012f, 0.020f, 0.86f };
+    ui.canvas.sideways({ 0, 0, 0.62f * ui.width(), ui.height() }, night, faded(night, 0.0f));
+    const float width = ui.px(330);
+    const float x = ui.px(72);
     const WorldEntry* latest = nullptr;
     for (const WorldEntry& entry : worlds)
         if (entry.playable && !latest)
             latest = &entry;
-    const float column = ui.px(latest ? 220.0f : 158.0f);
-    float y = std::max(ui.px(130), 0.5f * (ui.height() - column) + ui.px(24));
-    ui.canvas.centered(0.5f * ui.width(), y - ui.px(48), "ARKVION", ui.style(68, Palette::kInk, Face::Title, 0.3f));
-    if (latest) {
-        if (ui.button({ x, y, width, ui.px(52) }, "Continue: " + latest->rules.name, ButtonLook::Primary, true, Icon::Play))
-            result = { Kind::Play, latest->folder };
-        y += ui.px(62);
-    }
-    if (ui.button({ x, y, width, ui.px(46) }, "Singleplayer", latest ? ButtonLook::Plain : ButtonLook::Primary, true, Icon::Globe))
+    float y = std::max(ui.px(170), 0.5f * ui.height() - ui.px(70));
+    ui.canvas.letters(x - ui.px(3), y - ui.px(64), "ARKVION", ui.style(76, Palette::kInk, Face::Title, 0.3f));
+    ui.canvas.letters(x, y - ui.px(34), "A universe without limits", ui.style(16, faded(Palette::kCyan, 0.95f)));
+    ui.canvas.sideways({ x, y - ui.px(20), ui.px(420), std::max(1.0f, ui.px(1.6f)) }, faded(Palette::kCyan, 0.8f),
+                       faded(Palette::kCyan, 0.0f));
+    const auto entry = [&](std::string_view label, ButtonLook look, Icon icon, float height) {
+        const Area area{ x, y, width, ui.px(height) };
+        y += ui.px(height + 10.0f);
+        if (ui.hovered(area))
+            ui.brackets(area.inset(-ui.px(5)), ui.px(14), Palette::kCyan);
+        return ui.button(area, label, look, true, icon);
+    };
+    if (latest && entry("Continue: " + latest->rules.name, ButtonLook::Primary, Icon::Play, 52.0f))
+        result = { Kind::Play, latest->folder };
+    if (entry("Worlds", latest ? ButtonLook::Plain : ButtonLook::Primary, Icon::Globe, 46.0f))
         show(Page::Worlds);
-    y += ui.px(56);
-    if (ui.button({ x, y, width, ui.px(46) }, "Options", ButtonLook::Plain, true, Icon::Gear)) {
+    if (entry("Options", ButtonLook::Plain, Icon::Gear, 46.0f)) {
         optionsReturn = Page::Title;
         show(Page::Options);
     }
-    y += ui.px(56);
-    if (ui.button({ x, y, width, ui.px(46) }, "Quit", ButtonLook::Plain, true, Icon::Cross))
+    if (entry("Quit", ButtonLook::Plain, Icon::Cross, 46.0f))
         result.kind = Kind::Quit;
     const std::size_t tip = static_cast<std::size_t>(ui.clock() / 9.0f) % kTips.size();
-    ui.canvas.centered(0.5f * ui.width(), ui.height() - ui.px(22), kTips[tip],
-                       ui.style(13.5f, faded(Palette::kInk, 0.8f), Face::Text, 0.7f));
+    ui.canvas.letters(x, ui.height() - ui.px(34), kTips[tip], ui.style(13.5f, faded(Palette::kInk, 0.8f), Face::Text, 0.7f));
     return result;
 }
 
@@ -470,29 +467,30 @@ MenuResult Menus::options(Ui& ui, Engine::GraphicsSettings& settings, bool playi
         ui.slider(cell(1, kTall), "Rain, wind and thunder", settings.weatherVolume, 0.0f, 1.0f, 0.05f, percent(settings.weatherVolume));
     } else {
         ui.slider(cell(0, kTall), "Mouse speed", settings.mouseSensitivity, 0.1f, 3.0f, 0.05f, percent(settings.mouseSensitivity));
-        constexpr std::array<std::array<std::string_view, 2>, 18> keys{ {
+        constexpr std::array<std::array<std::string_view, 2>, 20> keys{ {
             { "W A S D", "Move" },
             { "Space", "Jump, swim up" },
             { "Shift", "Sneak" },
             { "Ctrl", "Sprint" },
-            { "Left button", "Mine, attack" },
-            { "Right button", "Use, place, eat" },
+            { "Left button", "Mine, attack, hold to charge" },
+            { "Right button", "Use, place, eat, block" },
             { "Middle button", "Pick a block" },
             { "E", "Pack and crafting" },
             { "Q", "Drop an item" },
             { "T or /", "Chat and commands" },
-            { "J", "Goals" },
+            { "K", "Skills" },
+            { "J", "Goals and chronicle" },
+            { "F", "Dodge" },
             { "C", "Look closer" },
             { "F5", "Change the camera" },
             { "F3", "Show details" },
-            { "F6", "Change the weather" },
             { "F11", "Full screen" },
             { "M", "Mute" },
             { "Ctrl+Z / Ctrl+Y", "Undo, redo (creative)" },
         } };
         for (std::size_t i = 0; i < keys.size(); ++i) {
             const float x = i % 2 == 0 ? left : left + half + ui.px(12);
-            const float y = box.y + ui.px(190.0f + 32.0f * static_cast<float>(i / 2));
+            const float y = box.y + ui.px(188.0f + 29.0f * static_cast<float>(i / 2));
             ui.canvas.letters(x + ui.px(4), y, keys[i][0], ui.style(13.5f, Palette::kGold));
             ui.canvas.letters(x + ui.px(140), y, keys[i][1], ui.style(13.5f, Palette::kInk));
         }
@@ -526,8 +524,8 @@ MenuResult Menus::pause(Ui& ui, Session& session)
     };
     if (ui.button(next(46), "Back to the Game", ButtonLook::Primary, true, Icon::Play) || ui.pressed(UiKey::Escape))
         result.kind = Kind::Resume;
-    if (ui.button(next(42), "Goals", ButtonLook::Plain, true, Icon::Star))
-        show(Page::Goals);
+    if (ui.button(next(42), "Skills and Journal", ButtonLook::Plain, true, Icon::Star))
+        result.kind = Kind::Journal;
     if (ui.button(next(42), "Options", ButtonLook::Plain, true, Icon::Gear)) {
         optionsReturn = Page::Pause;
         show(Page::Options);
@@ -570,53 +568,6 @@ MenuResult Menus::death(Ui& ui, Session& session)
         result.kind = Kind::Respawn;
     if (ui.button({ middle - 0.5f * width, y + ui.px(56), width, ui.px(42) }, "Save and Leave"))
         result.kind = Kind::Leave;
-    return result;
-}
-
-MenuResult Menus::goalList(Ui& ui, const Session& session)
-{
-    MenuResult result;
-    ui.dim(0.55f);
-    const Area box = centred(ui, 840, 580);
-    ui.window(box, "Goals");
-    ui.canvas.rightAligned(box.right() - ui.px(24), box.y + ui.px(38),
-                           std::to_string(session.journal.doneCount()) + " of " + std::to_string(goals().size()),
-                           ui.style(16, Palette::kGold, Face::Title));
-    const float left = box.x + ui.px(24);
-    const float width = box.width - ui.px(48);
-    const float rowHeight = ui.px(62);
-    const Area list{ left, box.y + ui.px(66), width, box.height - ui.px(132) };
-    const int rows = static_cast<int>((goals().size() + 1) / 2);
-    const int shown = std::max(1, static_cast<int>(list.height / rowHeight));
-    offset = ui.scrolled(list, offset, rows, shown);
-    const Goal* next = session.journal.next();
-    for (int i = 0; i < shown * 2; ++i) {
-        const auto index = static_cast<std::size_t>(offset * 2 + i);
-        if (index >= goals().size())
-            break;
-        const Goal& goal = goals()[index];
-        const bool done = session.journal.done(goal);
-        const float half = 0.5f * (width - ui.px(24));
-        const Area cell{ left + static_cast<float>(i % 2) * (half + ui.px(8)), list.y + static_cast<float>(i / 2) * rowHeight, half,
-                         rowHeight - ui.px(8) };
-        ui.canvas.panel(cell, ui.px(8), colorOf(done ? 0x1d3324 : 0x18202a, 0.92f));
-        ui.canvas.frame(cell, ui.px(8), std::max(1.0f, ui.px(1.2f)),
-                        done ? faded(Palette::kGreen, 0.55f) : (&goal == next ? faded(Palette::kGold, 0.8f) : Palette::kLine));
-        drawItemIcon(ui.canvas, { cell.x + ui.px(9), cell.y + ui.px(8), ui.px(38), ui.px(38) }, goal.icon,
-                     done || &goal == next ? 1.0f : 0.6f);
-        const Lettering title = ui.style(14.5f, done ? Palette::kGreen : Palette::kInk);
-        ui.canvas.letters(cell.x + ui.px(58), cell.y + ui.px(22), goal.title, title);
-        const Lettering hint = ui.style(12, Palette::kSoft);
-        ui.canvas.letters(cell.x + ui.px(58), cell.y + ui.px(41), ui.canvas.fitted(goal.hint, hint, cell.width - ui.px(70)), hint);
-        if (done)
-            ui.icon(Icon::Check, { cell.right() - ui.px(26), cell.y + ui.px(10), ui.px(14), ui.px(14) }, Palette::kGreen);
-        else if (ui.hovered(cell))
-            ui.tooltip({ std::string(goal.title), std::string(goal.hint), "+" + std::to_string(goal.experience) + " experience" });
-    }
-    if (ui.button({ box.centerX() - ui.px(110), box.bottom() - ui.px(54), ui.px(220), ui.px(40) }, "Back to the Game",
-                  ButtonLook::Primary) ||
-        ui.pressed(UiKey::Escape))
-        result.kind = Kind::Resume;
     return result;
 }
 

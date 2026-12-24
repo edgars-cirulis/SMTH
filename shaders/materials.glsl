@@ -3,9 +3,11 @@
 
 #include "material_records.glsl"
 #include "shared.glsl"
+#include "detail_kinds.glsl"
 
 layout(set = 1, binding = 1) uniform sampler2DArray tMaterialColor;
 layout(set = 1, binding = 2) uniform sampler2DArray tMaterialSurface;
+layout(set = 1, binding = 3) uniform sampler2DArray tMaterialDetail;
 
 const int MATERIAL_TEXELS = 128;
 const int BLOCK_CELLS = 16;
@@ -279,6 +281,28 @@ bool materialHas(uint tile, uint flag) {
 }
 
 const float SHALLOWEST_VIEW = 0.13;
+const float DETAIL_GONE = 1.15;
+
+void addDetail(uint kind, FaceFrame f, vec2 plane, FaceSpan span, inout Surface s) {
+    if (kind == DETAIL_NONE || span.wide >= DETAIL_GONE)
+        return;
+    bool upright = kind == DETAIL_UPRIGHT_WOOD;
+    vec2 at = (plane + vec2(f.shift)) / DETAIL_SPAN;
+    vec2 gradX = span.dx / DETAIL_SPAN;
+    vec2 gradY = span.dy / DETAIL_SPAN;
+    vec4 sampled = upright ? textureGrad(tMaterialDetail, vec3(at.yx, float(DETAIL_WOOD)), gradX.yx, gradY.yx)
+                           : textureGrad(tMaterialDetail, vec3(at, float(kind)), gradX, gradY);
+    float near = 1.0 - smoothstep(0.25, DETAIL_GONE, span.wide);
+    vec2 tilt = (sampled.yz * 2.0 - 1.0) * near;
+    if (upright)
+        tilt = tilt.yx;
+    vec3 du = f.axis == 0 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    vec3 dv = f.axis == 1 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+    s.normal = normalize(s.normal + du * tilt.x + dv * tilt.y);
+    s.albedo *= 1.0 + (sampled.x - 0.5) * 1.5 * near;
+    s.occlusion *= 1.0 - 0.55 * near * smoothstep(0.62, 0.42, sampled.w);
+    s.roughness = clamp(s.roughness + (0.5 - sampled.x) * 0.30 * near, 0.04, 1.0);
+}
 
 Surface evaluateMaterial(uint tile, vec3 position, vec3 normal, vec2 uv, vec3 dx, vec3 dy, vec3 viewDir, vec3 lightDir, float time,
                          vec3 foliageTint) {
@@ -304,6 +328,7 @@ Surface evaluateMaterial(uint tile, vec3 position, vec3 normal, vec2 uv, vec3 dx
     s.depth = 0.5;
     vec2 plane = f.plane;
     ivec2 cell = f.cell;
+    vec2 detailPlane = f.plane;
     float heightTone = 1.0;
 
     if (amplitude > 0.02) {
@@ -311,6 +336,7 @@ Surface evaluateMaterial(uint tile, vec3 position, vec3 normal, vec2 uv, vec3 dx
         ReliefHit h = marchRelief(f, amplitude, -onPlane(f.axis, viewDir) / max(facing, SHALLOWEST_VIEW), normal);
         plane = h.plane;
         cell = h.cell;
+        detailPlane = h.wall ? h.plane + h.depth : h.plane;
         s.depth = mix(0.5, h.top, reliefFade);
         heightTone = 1.0 + (0.5 - h.top) * 0.55 * relief;
         if (h.wall) {
@@ -350,6 +376,7 @@ Surface evaluateMaterial(uint tile, vec3 position, vec3 normal, vec2 uv, vec3 dx
     s.alpha = 1.0;
     s.flags = uint(m.extra.y + 0.5);
     s.pools = f.axis == 1 ? holdsPuddles(pattern, m.shape.w) : 0.0;
+    addDetail((s.flags >> 8u) & 15u, f, detailPlane, span, s);
     if (pattern == PATTERN_LAVA)
         lavaSurface(m, (cell + f.shift) & (MATERIAL_TEXELS - 1), time, s);
 #ifndef SOLID_ONLY

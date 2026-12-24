@@ -25,7 +25,6 @@ struct Pose {
     glm::mat4 viewMatrix(const glm::dvec3& renderOrigin) const;
 };
 
-Pose interpolate(const Pose& from, const Pose& to, float t);
 glm::mat4 projectionMatrix(float aspect, float verticalFovDegrees = kVerticalFovDegrees);
 
 struct MoveInput {

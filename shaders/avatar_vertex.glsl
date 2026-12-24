@@ -28,6 +28,19 @@ AvatarCorner avatarCorner(uint vertexIndex) {
     return c;
 }
 
+float avatarRoundness(uvec4 tiles) {
+    return float(tiles.w & 255u) / 16.0;
+}
+
+float avatarDetail(uvec4 tiles) {
+    uint detail = (tiles.w >> 8u) & 255u;
+    return detail == 0u ? 1.0 : float(detail) / 16.0;
+}
+
+float avatarDepthScale(uvec4 tiles) {
+    return (tiles.w & 65536u) != 0u ? 0.5 : 1.0;
+}
+
 uint avatarTile(uvec4 tiles, uint face) {
     uint bits = face < 4u ? tiles.x : tiles.y;
     return (bits >> (8u * (face & 3u))) & 255u;

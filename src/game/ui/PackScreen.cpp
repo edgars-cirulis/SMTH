@@ -121,6 +121,10 @@ void PackScreen::quickMove(Session& session, ItemStack& stack, bool own, std::si
         std::swap(stack, pack.armor[static_cast<std::size_t>(item.armor)]);
         return;
     }
+    if (item.tool == ToolKind::Shield && pack.offhand.empty()) {
+        std::swap(stack, pack.offhand);
+        return;
+    }
     const std::span<ItemStack> slots(pack.slots);
     moveInto(index < kHotbarSize ? slots.subspan(kHotbarSize) : slots.first(kHotbarSize), stack);
 }
@@ -188,19 +192,21 @@ void PackScreen::craftingGrid(Ui& ui, Session& session, float x, float y, std::s
     ui.icon(Icon::Arrow, { after, middle - ui.px(13), ui.px(26), ui.px(26) }, Palette::kSoft);
     const std::span<ItemStack> cells(grid.data(), side * side);
     const Recipe* recipe = matchRecipe(cells, side);
-    ItemStack result = recipe ? recipe->result : ItemStack{};
+    ItemStack result = recipe ? session.finished(recipe->result) : ItemStack{};
     const Area out{ after + ui.px(38), middle - ui.px(28), ui.px(56), ui.px(56) };
-    const ItemStack made = result;
     if (!ui.slot(out, result, recipe != nullptr) || !recipe)
         return;
     int rounds = ui.input().shift ? 64 : 1;
-    while (rounds-- > 0 && recipe && takeResult(ui, session, result)) {
+    while (rounds-- > 0) {
+        const ItemStack made = result;
+        if (!takeResult(ui, session, result))
+            break;
         consumeGrid(cells);
-        session.craft(made);
+        session.craft(*recipe, made);
         recipe = matchRecipe(cells, side);
         if (!recipe || recipe->result.id != made.id)
             break;
-        result = recipe->result;
+        result = session.finished(recipe->result);
     }
 }
 
@@ -267,7 +273,7 @@ void PackScreen::recipeBook(Ui& ui, Session& session, const Area& area)
         }
         if (!over)
             continue;
-        std::vector<std::string> lines = describeStack(recipe.result);
+        std::vector<std::string> lines = describeStack(session.finished(recipe.result));
         for (const Need& need : needs) {
             const int have = session.inventory.count([&need](ItemId id) { return need.what.accepts(id); });
             lines.push_back(std::to_string(need.amount) + " x " + need.what.name() + "  (you have " + std::to_string(have) + ")");
@@ -280,8 +286,12 @@ void PackScreen::recipeBook(Ui& ui, Session& session, const Area& area)
         if (!row.ready || !ui.input().clicked)
             continue;
         int rounds = ui.input().shift ? std::max(1, maxStackOf(recipe.result.id) / recipe.result.count) : 1;
-        while (rounds-- > 0 && craftFromPack(recipe, session.inventory))
-            session.craft(recipe.result);
+        while (rounds-- > 0) {
+            const ItemStack made = session.finished(recipe.result);
+            if (!craftFromPack(recipe, session.inventory, made))
+                break;
+            session.craft(recipe, made);
+        }
     }
 }
 
@@ -366,10 +376,24 @@ void PackScreen::survival(Ui& ui, Session& session)
                 std::swap(worn, held);
         }
         figure(ui, session, { x + ui.px(50), top, ui.px(116), ui.px(169) });
-        ui.canvas.letters(x + ui.px(196), top + ui.px(12), "Crafting", ui.style(13.5f, Palette::kSoft));
-        craftingGrid(ui, session, x + ui.px(196), top + ui.px(28), 2);
+        const Area other{ x + ui.px(172), top + ui.px(129), ui.px(40), ui.px(40) };
+        ItemStack& offhand = session.inventory.offhand;
+        const bool overOther = ui.slot(other, offhand);
+        if (offhand.empty()) {
+            ui.icon(Icon::Shield, other.inset(ui.px(11)), colorOf(0xffffff, 0.12f));
+            if (overOther)
+                ui.tooltip({ "Other hand", "A shield goes here" });
+        }
+        if (overOther && ui.input().clicked) {
+            if (ui.input().shift && !offhand.empty())
+                quickMove(session, offhand, false, 0);
+            else if (held.empty() || itemDefinition(held.id).tool == ToolKind::Shield)
+                std::swap(offhand, held);
+        }
+        ui.canvas.letters(x + ui.px(222), top + ui.px(12), "Crafting", ui.style(13.5f, Palette::kSoft));
+        craftingGrid(ui, session, x + ui.px(222), top + ui.px(28), 2);
         const LevelProgress level = levelOf(session.vitals.state.experience);
-        ui.canvas.letters(x + ui.px(196), top + ui.px(160),
+        ui.canvas.letters(x + ui.px(222), top + ui.px(160),
                           "Level " + std::to_string(level.level) + "   Armor " + std::to_string(session.inventory.protection()) +
                               "   Day " + std::to_string(session.day),
                           ui.style(13, Palette::kFaint));
@@ -381,6 +405,8 @@ void PackScreen::survival(Ui& ui, Session& session)
         chest(ui, session, x, top + ui.px(8));
     }
     packSlots(ui, session, x, packY);
+    if (station.kind == Station::Pack)
+        tabWanted = drawCharacterTabs(ui, session, window, CharacterTab::Pack);
     if (withBook)
         recipeBook(ui, session, { x + ui.px(476), window.y + ui.px(34), window.right() - x - ui.px(500), height - ui.px(56) });
     if (!held.empty() && ui.input().clicked && !ui.hovered(window)) {
@@ -447,6 +473,7 @@ void PackScreen::creative(Ui& ui, Session& session)
         else if (ui.input().clicked)
             pack.hand() = stack;
     }
+    tabWanted = drawCharacterTabs(ui, session, window, CharacterTab::Pack);
     const float barX = window.centerX() - ui.px(0.5f * (kPitch * 9.0f - 4.0f));
     for (std::size_t i = 0; i < kHotbarSize; ++i) {
         const Area area = slotAt(ui, barX, gridY + ui.px(kPitch * kRows + 12.0f), i, 0);

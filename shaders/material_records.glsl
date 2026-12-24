@@ -3,7 +3,7 @@
 
 #include "plant_tile.glsl"
 
-const uint MATERIAL_COUNT = 243u;
+const uint MATERIAL_COUNT = 245u;
 const uint SPRITE_COUNT = 19u;
 const uint SPRITE_VECTORS = 8u;
 const int SPRITE_SIZE = 16;

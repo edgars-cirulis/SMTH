@@ -53,7 +53,7 @@ Toughness byMaterial(SoundMaterial material)
 Toughness toughnessOf(BlockId id)
 {
     const Engine::Voxel::BlockDefinition& block = Engine::Voxel::blockDefinition(id);
-    if (id == Blocks::Bedrock || Engine::Voxel::isWater(id) || id == Blocks::Lava)
+    if (id == Blocks::Bedrock || id == Blocks::Waystone || Engine::Voxel::isWater(id) || id == Blocks::Lava)
         return { .unbreakable = true };
     if (block.plant || block.shape == BlockShape::Torch)
         return tough(0.0f, ToolKind::None);

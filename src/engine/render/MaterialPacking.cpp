@@ -24,6 +24,8 @@ MaterialBlock packMaterials()
     for (std::uint32_t tile = 0; tile < kBlockTileCount; ++tile) {
         const MaterialDef& def = kMaterials[tile];
         MaterialRecord& record = block.records[tile];
+        const std::uint32_t flags = def.flags | static_cast<std::uint32_t>(surfaceDetail(static_cast<BlockTile>(tile)))
+                                                    << kSurfaceDetailShift;
         const bool plant = tile >= kFirstPlantTile && tile <= kLastPlantTile;
         record.base0 = linearColor(def.base0, def.roughness);
         record.base1 = linearColor(def.base1, def.metallic);
@@ -31,7 +33,7 @@ MaterialBlock packMaterials()
         record.detail = linearColor(def.detail, def.featureMetallic);
         record.shape = { static_cast<float>(def.cells), def.variation, static_cast<float>(def.pattern),
                          plant ? spriteCoverage(static_cast<BlockTile>(tile)) : def.param };
-        record.extra = { def.emissive, static_cast<float>(def.flags), def.bevel, def.relief };
+        record.extra = { def.emissive, static_cast<float>(flags), def.bevel, def.relief };
     }
     for (std::uint32_t sprite = 0; sprite < kPlantTileCount; ++sprite) {
         const PlantSprite& source = kPlantSprites[sprite];

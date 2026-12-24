@@ -22,4 +22,10 @@ Clip makeSlam(std::uint32_t seed);
 Clip makeWarp(std::uint32_t seed);
 Clip makeTick(std::uint32_t seed);
 Clip makePunch(std::uint32_t seed);
+Clip makeSwish(std::uint32_t seed);
+Clip makeClang(std::uint32_t seed);
+Clip makeParry(std::uint32_t seed);
+Clip makeBolt(std::uint32_t seed);
+Clip makeRiftHum(std::uint32_t seed);
+Clip makeChime(std::uint32_t seed);
 }

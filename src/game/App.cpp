@@ -133,6 +133,7 @@ void App::enterWorld(const std::filesystem::path& folder)
 void App::leaveWorld()
 {
     pack = {};
+    journal.close();
     chat = {};
     session.reset();
     backdrop.raise(world);
@@ -162,7 +163,7 @@ void App::settle(float seconds)
 
 bool App::menuOpen() const
 {
-    return settling || pendingWorld || menus.page() != Page::None || pack.isOpen() || chat.open;
+    return settling || pendingWorld || menus.page() != Page::None || pack.isOpen() || journal.isOpen() || chat.open;
 }
 
 bool App::mayChangeWorld() const
@@ -196,7 +197,10 @@ void App::handleGameKey(int key)
             openChat("/");
             break;
         case GLFW_KEY_J:
-            menus.show(Page::Goals);
+            journal.open(BookPage::Goals);
+            break;
+        case GLFW_KEY_K:
+            journal.open(BookPage::Skills);
             break;
         case GLFW_KEY_F5:
             session->cameraMode = static_cast<CameraMode>((static_cast<int>(session->cameraMode) + 1) % 3);
@@ -288,6 +292,7 @@ Controls App::readControls() const
         if (key >= GLFW_KEY_1 && key <= GLFW_KEY_9)
             controls.slot = static_cast<std::size_t>(key - GLFW_KEY_1);
         controls.dropOne |= key == GLFW_KEY_Q;
+        controls.dodge |= key == GLFW_KEY_F && !press.repeated;
         controls.undo |= control && key == GLFW_KEY_Z;
         controls.redo |= control && key == GLFW_KEY_Y;
     }
@@ -386,6 +391,10 @@ void App::follow(const MenuResult& result)
         case Kind::Resume:
             menus.show(Page::None);
             break;
+        case Kind::Journal:
+            menus.show(Page::None);
+            journal.open(BookPage::Skills);
+            break;
         case Kind::Respawn:
             session->respawn();
             menus.show(Page::None);
@@ -423,12 +432,23 @@ void App::drawInterface(float seconds)
     if (session) {
         const bool covered = menus.page() != Page::None && menus.page() != Page::Death;
         if (!covered)
-            drawHud(ui, *session, { .hint = hintSeconds > 0.0f && !showOverlay && !pack.isOpen(), .details = showOverlay });
+            drawHud(ui, *session,
+                    { .hint = hintSeconds > 0.0f && !showOverlay && !pack.isOpen() && !journal.isOpen(),
+                      .details = showOverlay || pack.isOpen() || journal.isOpen(),
+                      .chatting = chat.open });
         if (pack.isOpen())
             pack.update(ui, *session);
+        if (journal.isOpen())
+            journal.update(ui, *session);
+        if (const std::optional<CharacterTab> tab = pack.takeTabWish()) {
+            pack.close(*session);
+            journal.open(static_cast<BookPage>(*tab));
+        }
+        if (journal.takePackWish())
+            pack.open({ Station::Pack, {} });
         if (chat.open)
             chatKeys(ui);
-        if (!covered && !pack.isOpen())
+        if (!covered && !pack.isOpen() && !journal.isOpen())
             drawChat(ui, *session, chat);
         if (session->dead() && menus.page() == Page::None && !chat.open)
             menus.show(Page::Death);
@@ -524,13 +544,15 @@ void App::run()
             settle(step);
         if (session) {
             const bool paused =
-                settling || pendingWorld || menus.page() == Page::Pause || menus.page() == Page::Options || menus.page() == Page::Goals;
+                settling || pendingWorld || menus.page() == Page::Pause || menus.page() == Page::Options || journal.isOpen();
             if (paused)
                 session->updateIdle(step, sound);
             else
                 session->update(step, menuOpen() ? Controls{} : readControls(), sound);
             if (const OpenStation wanted = session->takeStation(); wanted.kind != Station::None && !menuOpen())
                 pack.open(wanted);
+            if (const BookPage page = session->takePage(); page != BookPage::None && !menuOpen())
+                journal.open(page);
         } else {
             backdrop.update(step);
         }
@@ -538,6 +560,10 @@ void App::run()
             for (const Engine::Platform::KeyEvent& press : input.keysPressed())
                 if (!press.repeated && !swallowTyped && (press.key == GLFW_KEY_ESCAPE || (press.key == GLFW_KEY_E && !ui.editing())))
                     pack.close(*session);
+        if (journal.isOpen())
+            for (const Engine::Platform::KeyEvent& press : input.keysPressed())
+                if (!press.repeated && !swallowTyped && (press.key == GLFW_KEY_J || press.key == GLFW_KEY_K || press.key == GLFW_KEY_E))
+                    journal.close();
 
         vulkan.updateSwapchain();
         drawInterface(step);

@@ -45,7 +45,6 @@ class Drops {
                 const std::function<BlockLight(const glm::dvec3&)>& light) const;
 
     std::size_t count() const noexcept { return drops.size(); }
-    void clear();
     std::string save() const;
     void load(const std::string& text);
 
